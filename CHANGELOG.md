@@ -51,6 +51,7 @@
   - **Auditoría y Catálogos (`src/pages/AuditoriaPage.tsx`, `src/pages/AdminPage.tsx`, `src/components/DataTable/DataTable.tsx`)**: columnas `Detalle` y `Sugerido` ampliadas para evitar recortes numéricos, y altura fija visible (`maxHeight="250px"`) en la tabla de Catálogos sobre `Plazas aprobadas`.
   - **Altura adaptativa real del Importador Excel (`src/components/ExcelImportWizardModal.tsx`)**: uso de `height: fit-content` en `DialogSurface` y `flex: 0 1 auto` en `DialogContent` para ajustar la altura exacta al contenido de cada paso sin espacio muerto inferior.
   - **CI sin avisos Node 20 ni errores de caché (`.github/workflows/windows-ci.yml`)**: actualización de `actions/checkout`, `actions/setup-node` y `actions/upload-artifact` a `@v6` (runtime nativo Node 24 y API de caché v2 soportada) y `npm ci --logs-max=0`.
+  - **Artefacto Windows limpio (`src-tauri/tauri.conf.json`, `.github/workflows/windows-ci.yml`)**: eliminado el instalador MSI (`targets: ["nsis"]`), asignado el icono oficial `icons/icon.ico` al instalador NSIS (`installerIcon`) y empaquetados exactamente dos archivos en la raíz de `rh-salud-tauri-windows-installers` sin carpeta `bundle`: `RH Salud Tauri (portable).exe` y `RH Salud Tauri (setup).exe`.
 
 
 

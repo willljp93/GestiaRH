@@ -24,7 +24,7 @@ Aplicación de escritorio Windows profesional, no comercial y bajo licencia **MI
 /crates/rh-core      Crate Rust puro sin UI (dominio, SQLite, Excel, auth, auditoría, respaldos)
 /public              Insignia oficial circular (SVG, PNG y vista previa)
 /docs                Documentación en español («cómo está hecha»)
-/.github/workflows   CI/CD en windows-latest con artefactos NSIS/MSI y portable
+/.github/workflows   CI/CD en windows-latest con artefactos NSIS y portable
 ```
 
 ## Funcionalidades reales conectadas a Rust + SQLite
