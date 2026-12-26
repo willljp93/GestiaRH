@@ -49,6 +49,8 @@
   - **Login estilo Windows (`src/components/AuthGate.tsx`)**: tarjetas ampliadas sin truncamiento con puntos suspensivos en nombres visibles.
   - **Grupo normalizado en vista previa (`src/api/mockData.ts`)**: `X1` ya aparece normalizado a `XI` en la tabla de plantilla (consistente con la normalización automática de Rust), conservando el registro aplicado en Auditoría.
   - **Auditoría y Catálogos (`src/pages/AuditoriaPage.tsx`, `src/pages/AdminPage.tsx`, `src/components/DataTable/DataTable.tsx`)**: columnas `Detalle` y `Sugerido` ampliadas para evitar recortes numéricos, y altura fija visible (`maxHeight="250px"`) en la tabla de Catálogos sobre `Plazas aprobadas`.
+  - **Altura adaptativa real del Importador Excel (`src/components/ExcelImportWizardModal.tsx`)**: uso de `height: fit-content` en `DialogSurface` y `flex: 0 1 auto` en `DialogContent` para ajustar la altura exacta al contenido de cada paso sin espacio muerto inferior.
+  - **CI sin avisos Node 20 ni errores de caché (`.github/workflows/windows-ci.yml`)**: actualización de `actions/checkout`, `actions/setup-node` y `actions/upload-artifact` a `@v6` (runtime nativo Node 24 y API de caché v2 soportada) y `npm ci --logs-max=0`.
 
 
 

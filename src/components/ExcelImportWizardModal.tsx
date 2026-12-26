@@ -63,12 +63,13 @@ const useStyles = makeStyles({
   surface: {
     width: 'min(1180px, 94vw)',
     maxWidth: '1180px',
-    height: 'auto',
+    height: 'fit-content',
     maxHeight: '88vh',
   },
   body: {
     display: 'flex',
     flexDirection: 'column',
+    height: 'auto',
     maxHeight: 'calc(88vh - 48px)',
     minHeight: 0,
   },
@@ -77,7 +78,7 @@ const useStyles = makeStyles({
     flexDirection: 'column',
     gap: '12px',
     overflowY: 'auto',
-    flex: 1,
+    flex: '0 1 auto',
     minHeight: 0,
     paddingRight: '4px',
   },
