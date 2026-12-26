@@ -520,7 +520,7 @@ export function DataTable<T extends { id: string }>({
   const showSettingsGear = Boolean(onToggleColumn || settingsPopoverExtra);
 
   return (
-    <div className={styles.root}>
+    <div className={styles.root} style={maxHeight ? { flex: '0 0 auto' } : undefined}>
       {/* Barra superior: agrupación/filtros izquierda, acciones + tuerquita alineada derecha */}
       <div className={styles.topBar}>
         <div className={styles.leftControls}>
@@ -648,7 +648,12 @@ export function DataTable<T extends { id: string }>({
               value={search}
               onChange={(_, d) => setSearch(d.value)}
               placeholder={searchPlaceholder}
-              style={{ width: '310px', maxWidth: '100%' }}
+              style={{
+                flex: quickFilterTags ? '1 1 380px' : '1 1 100%',
+                minWidth: '280px',
+                width: quickFilterTags ? undefined : '100%',
+                maxWidth: '100%',
+              }}
             />
           )}
           {quickFilterTags && (
@@ -660,7 +665,10 @@ export function DataTable<T extends { id: string }>({
       )}
 
       {/* Contenedor virtualizado con ancho completo para scroll horizontal limpio */}
-      <div className={styles.tableShell} style={maxHeight ? { maxHeight } : undefined}>
+      <div
+        className={styles.tableShell}
+        style={maxHeight ? { height: maxHeight, maxHeight, flex: '0 0 auto', minHeight: '180px' } : undefined}
+      >
         <div ref={scrollRef} className={styles.scrollArea}>
           <div
             className={styles.headerRow}

@@ -42,6 +42,13 @@
   - Navega y guarda 20 PNG (10 pantallas × 2 temas: `dark` y `light`): login manual, login estilo Windows, dashboard, plantilla agrupada con tags, nómina, importador Excel, auditoría, comparativo, administración/catálogos y ajustes.
   - Publica `artifacts/screenshots/` como artefacto de GitHub Actions `rh-salud-tauri-ui-screenshots` (retención 14 días, fallo explícito si faltan archivos o hay errores de consola/página).
 - **Corrección detectada al inspeccionar capturas (`src/components/DataTable/DataTable.tsx`)**: en vista agrupada, las filas usaban `item.id` en lugar del `row.id` de TanStack Table para consultar `rowsById`, dejando las secciones sin filas visibles; se corrigió preservando `gr.id` junto a `gr.original`.
+- **Pulido visual tras revisión de capturas CI**:
+  - **Importador Excel (`src/components/ExcelImportWizardModal.tsx`)**: reacomodo en cuadrícula uniforme para Año, Mes y mapeos rápidos (`Col. Nombre`, `Col. CI`, `Col. Cargo`, `Col. Sal. Escala`, `Col. Total (Z)`) sin solapes y altura adaptativa (`maxHeight: 88vh`, `height: auto`) para eliminar la mitad inferior vacía.
+  - **Buscador de tablas (`src/components/DataTable/DataTable.tsx`)**: ancho flexible completo sin recorte del texto de ayuda en `Plantilla` y vistas tabulares.
+  - **KPIs de Dashboard y Comparativo (`src/pages/DashboardPage.tsx`, `src/pages/ComparativoPage.tsx`)**: formato en una sola línea para `Nómina total` y métricas numéricas evitando saltos de línea de `CUP`.
+  - **Login estilo Windows (`src/components/AuthGate.tsx`)**: tarjetas ampliadas sin truncamiento con puntos suspensivos en nombres visibles.
+  - **Grupo normalizado en vista previa (`src/api/mockData.ts`)**: `X1` ya aparece normalizado a `XI` en la tabla de plantilla (consistente con la normalización automática de Rust), conservando el registro aplicado en Auditoría.
+  - **Auditoría y Catálogos (`src/pages/AuditoriaPage.tsx`, `src/pages/AdminPage.tsx`, `src/components/DataTable/DataTable.tsx`)**: columnas `Detalle` y `Sugerido` ampliadas para evitar recortes numéricos, y altura fija visible (`maxHeight="250px"`) en la tabla de Catálogos sobre `Plazas aprobadas`.
 
 
 

@@ -614,6 +614,7 @@ export function AdminPage() {
             rows={catRows}
             columns={catCols}
             getSearchText={(c) => `${c.code} ${c.label}`}
+            maxHeight="250px"
             canEdit
             onEditRow={(c) => setCatModal(c)}
             onDeleteRow={async (c) => {

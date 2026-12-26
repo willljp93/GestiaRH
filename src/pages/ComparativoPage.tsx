@@ -236,7 +236,7 @@ export function ComparativoPage() {
       <div className={styles.kpiStrip}>
         <Card className={styles.kpiCard}>
           <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>Variación de plantilla</Text>
-          <Text size={500} weight="semibold" className="tabular-nums">
+          <Text size={500} weight="semibold" className="tabular-nums" style={{ display: 'block', whiteSpace: 'nowrap' }}>
             {deltaCount > 0 ? `+${deltaCount}` : deltaCount} plazas
           </Text>
           <Text size={100} style={{ color: tokens.colorNeutralForeground3 }}>
@@ -245,7 +245,7 @@ export function ComparativoPage() {
         </Card>
         <Card className={styles.kpiCard}>
           <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>Diferencia en nómina</Text>
-          <Text size={500} weight="semibold" className="tabular-nums">
+          <Text size={500} weight="semibold" className="tabular-nums" style={{ display: 'block', whiteSpace: 'nowrap' }}>
             {deltaMoney > 0 ? '+' : ''}
             {formatCubanCentsCompact(deltaMoney)}
           </Text>
@@ -255,7 +255,7 @@ export function ComparativoPage() {
         </Card>
         <Card className={styles.kpiCard}>
           <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>Movimientos detectados</Text>
-          <Text size={500} weight="semibold" className="tabular-nums">
+          <Text size={500} weight="semibold" className="tabular-nums" style={{ display: 'block', whiteSpace: 'nowrap' }}>
             {altas} altas · {bajas} bajas
           </Text>
           <Text size={100} style={{ color: tokens.colorNeutralForeground3 }}>

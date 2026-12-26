@@ -58,11 +58,11 @@ const useStyles = makeStyles({
   },
   kpiGrid: {
     display: 'grid',
-    gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))',
-    gap: '12px',
+    gridTemplateColumns: 'repeat(auto-fit, minmax(195px, 1fr))',
+    gap: '10px',
   },
   kpiCard: {
-    padding: '14px 16px',
+    padding: '12px 14px',
     borderRadius: '8px',
     cursor: 'pointer',
     border: `1px solid ${tokens.colorNeutralStroke2}`,
@@ -447,21 +447,21 @@ export function DashboardPage({ effectiveMode }: { effectiveMode: 'light' | 'dar
             placeholder="Cargo exacto…"
             value={filterCargo}
             onChange={(_, d) => setFilterCargo(d.value)}
-            style={{ width: '145px' }}
+            style={{ width: '155px' }}
           />
           <Input
             size="small"
             placeholder="Plaza exacta…"
             value={filterPlaza}
             onChange={(_, d) => setFilterPlaza(d.value)}
-            style={{ width: '130px' }}
+            style={{ width: '140px' }}
           />
           <Input
             size="small"
             placeholder="Buscar trabajador / CI…"
             value={filterSearch}
             onChange={(_, d) => setFilterSearch(d.value)}
-            style={{ width: '175px' }}
+            style={{ flex: '1 1 200px', minWidth: '185px', maxWidth: '280px' }}
           />
           {activeFilterSummary.length > 0 && (
             <Button
@@ -536,7 +536,19 @@ export function DashboardPage({ effectiveMode }: { effectiveMode: 'light' | 'dar
                   <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
                     {kpi.title}
                   </Text>
-                  <Text size={600} weight="semibold" className="tabular-nums">
+                  <Text
+                    size={500}
+                    weight="semibold"
+                    className="tabular-nums"
+                    style={{
+                      display: 'block',
+                      fontSize: 'clamp(17px, 1.45vw, 21px)',
+                      lineHeight: '26px',
+                      whiteSpace: 'nowrap',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                    }}
+                  >
                     {isMoney ? formatCubanCentsCompact(val) : formatIntegerLocale(val)}
                   </Text>
                   <Text size={100} style={{ color: tokens.colorNeutralForeground3 }}>

@@ -40,7 +40,7 @@ const useStyles = makeStyles({
   },
   card: {
     width: '100%',
-    maxWidth: '520px',
+    maxWidth: '600px',
     padding: '28px',
     display: 'flex',
     flexDirection: 'column',
@@ -66,7 +66,7 @@ const useStyles = makeStyles({
   },
   profileGrid: {
     display: 'grid',
-    gridTemplateColumns: 'repeat(auto-fit, minmax(145px, 1fr))',
+    gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))',
     gap: '10px',
   },
   profileTile: {
@@ -517,9 +517,9 @@ export function AuthGate({ onAuthenticated, forceChangeSession, onLogout }: Auth
                         weight="semibold"
                         style={{
                           maxWidth: '100%',
-                          overflow: 'hidden',
-                          textOverflow: 'ellipsis',
-                          whiteSpace: 'nowrap',
+                          lineHeight: '1.25',
+                          whiteSpace: 'normal',
+                          wordBreak: 'break-word',
                         }}
                       >
                         {profile.displayName}

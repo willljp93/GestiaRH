@@ -320,7 +320,7 @@ function generateMonthWorkers(monthId: string, seedOffset: number, schema: Schem
       let grupo = esCuadro ? 'XXI' : cfg.grupo;
       let excelTotal: number | null = total;
       if (monthId === 'm-2025-02') {
-        if (rowOrder === 14) grupo = 'X1';
+        if (rowOrder === 14) grupo = 'XI';
         if (rowOrder === 31) grupo = 'X';
         if (rowOrder === 18) excelTotal = total - 35000;
         if (rowOrder === 47) excelTotal = total - 18000;
@@ -445,7 +445,7 @@ export function buildInitialAuditItems(workersMap: Record<string, WorkerRecord[]
         createdAt: now,
       });
     }
-    if (w.grupo.toUpperCase() === 'X1') {
+    if (w.rowOrder === 14 && w.monthId === 'm-2025-02') {
       items.push({
         id: `aud-grp-${w.id}`,
         monthId: 'm-2025-02',
@@ -454,11 +454,11 @@ export function buildInitialAuditItems(workersMap: Record<string, WorkerRecord[]
         ci: w.ci,
         kind: 'group_normalized',
         severity: 'warning',
-        message: `Grupo '${w.grupo}' detectado en Excel. Se sugiere normalizar a 'XI'.`,
+        message: "Grupo 'X1' normalizado automáticamente a 'XI'. Verifique escala.",
         fieldKey: 'grupo',
-        currentValue: w.grupo,
+        currentValue: 'X1',
         suggestedValue: 'XI',
-        status: 'open',
+        status: 'applied',
         createdAt: now,
       });
     }

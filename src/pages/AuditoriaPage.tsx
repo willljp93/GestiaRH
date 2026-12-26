@@ -112,7 +112,7 @@ export function AuditoriaPage() {
         id: 'severity',
         accessorKey: 'severity',
         header: 'Gravedad',
-        meta: { label: 'Gravedad', defaultWidth: 95, align: 'center' } satisfies DataTableColumnMeta,
+        meta: { label: 'Gravedad', defaultWidth: 85, align: 'center' } satisfies DataTableColumnMeta,
         cell: ({ getValue }) => {
           const s = String(getValue());
           return (
@@ -133,19 +133,40 @@ export function AuditoriaPage() {
         id: 'kind',
         accessorKey: 'kind',
         header: 'Tipo',
-        meta: { label: 'Tipo', defaultWidth: 155 } satisfies DataTableColumnMeta,
+        meta: { label: 'Tipo', defaultWidth: 145 } satisfies DataTableColumnMeta,
         cell: ({ getValue }) => KIND_LABELS[String(getValue())] ?? String(getValue()),
       },
-      { id: 'workerName', accessorKey: 'workerName', header: 'Trabajador', meta: { label: 'Trabajador', defaultWidth: 195, isName: true } satisfies DataTableColumnMeta },
-      { id: 'ci', accessorKey: 'ci', header: 'CI', meta: { label: 'CI', defaultWidth: 122, align: 'center' } satisfies DataTableColumnMeta, cell: ({ getValue }) => <span className="mono-num">{String(getValue())}</span> },
-      { id: 'message', accessorKey: 'message', header: 'Detalle de auditoría', meta: { label: 'Detalle', defaultWidth: 270 } satisfies DataTableColumnMeta },
+      { id: 'workerName', accessorKey: 'workerName', header: 'Trabajador', meta: { label: 'Trabajador', defaultWidth: 180 } satisfies DataTableColumnMeta },
+      { id: 'ci', accessorKey: 'ci', header: 'CI', meta: { label: 'CI', defaultWidth: 112, align: 'center' } satisfies DataTableColumnMeta, cell: ({ getValue }) => <span className="mono-num">{String(getValue())}</span> },
+      {
+        id: 'message',
+        accessorKey: 'message',
+        header: 'Detalle de auditoría',
+        meta: { label: 'Detalle', defaultWidth: 320, isCargo: true } satisfies DataTableColumnMeta,
+        cell: ({ getValue }) => {
+          const text = String(getValue());
+          return (
+            <span
+              title={text}
+              style={{
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap',
+                maxWidth: '100%',
+              }}
+            >
+              {text}
+            </span>
+          );
+        },
+      },
       {
         id: 'suggestedValue',
         accessorKey: 'suggestedValue',
         header: 'Sugerido',
-        meta: { label: 'Sugerido', defaultWidth: 120, align: 'right' } satisfies DataTableColumnMeta,
+        meta: { label: 'Sugerido', defaultWidth: 160, align: 'right' } satisfies DataTableColumnMeta,
         cell: ({ row }) => (
-          <span className="mono-num">
+          <span className="mono-num" style={{ whiteSpace: 'nowrap' }}>
             {row.original.currentValue} {row.original.suggestedValue ? `→ ${row.original.suggestedValue}` : ''}
           </span>
         ),
@@ -154,7 +175,7 @@ export function AuditoriaPage() {
         id: 'status',
         accessorKey: 'status',
         header: 'Estado',
-        meta: { label: 'Estado', defaultWidth: 95, align: 'center' } satisfies DataTableColumnMeta,
+        meta: { label: 'Estado', defaultWidth: 90, align: 'center' } satisfies DataTableColumnMeta,
         cell: ({ getValue }) => {
           const st = String(getValue());
           return st === 'applied' ? 'Aplicado' : st === 'ignored' ? 'Ignorado' : 'Pendiente';

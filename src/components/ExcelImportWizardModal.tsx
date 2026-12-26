@@ -61,15 +61,15 @@ interface SheetFormState {
 
 const useStyles = makeStyles({
   surface: {
-    width: '94vw',
-    maxWidth: '1220px',
-    height: '90vh',
-    maxHeight: '90vh',
+    width: 'min(1180px, 94vw)',
+    maxWidth: '1180px',
+    height: 'auto',
+    maxHeight: '88vh',
   },
   body: {
     display: 'flex',
     flexDirection: 'column',
-    height: '100%',
+    maxHeight: 'calc(88vh - 48px)',
     minHeight: 0,
   },
   content: {
@@ -671,11 +671,19 @@ export function ExcelImportWizardModal({
                           </div>
                         </div>
 
-                        <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', alignItems: 'end' }}>
-                          <Field label="Año (YYYY)" style={{ width: '96px' }}>
+                        <div
+                          style={{
+                            display: 'grid',
+                            gridTemplateColumns: 'repeat(auto-fit, minmax(125px, 1fr))',
+                            gap: '10px',
+                            alignItems: 'end',
+                          }}
+                        >
+                          <Field label="Año (YYYY)" style={{ minWidth: 0 }}>
                             <Input
                               size="small"
                               className="mono-num"
+                              style={{ width: '100%', minWidth: 0 }}
                               value={form?.year ?? ''}
                               onChange={(_, d) =>
                                 setSheetForms((prev) => ({
@@ -685,10 +693,11 @@ export function ExcelImportWizardModal({
                               }
                             />
                           </Field>
-                          <Field label="Mes (01–12)" style={{ width: '96px' }}>
+                          <Field label="Mes (01–12)" style={{ minWidth: 0 }}>
                             <Input
                               size="small"
                               className="mono-num"
+                              style={{ width: '100%', minWidth: 0 }}
                               value={form?.month ?? ''}
                               onChange={(_, d) =>
                                 setSheetForms((prev) => ({
@@ -699,10 +708,11 @@ export function ExcelImportWizardModal({
                             />
                           </Field>
                           {QUICK_OVERRIDE_KEYS.map((ov) => (
-                            <Field key={ov.key} label={`Col. ${ov.label}`} style={{ width: '88px' }}>
+                            <Field key={ov.key} label={`Col. ${ov.label}`} style={{ minWidth: 0 }}>
                               <Input
                                 size="small"
                                 className="mono-num"
+                                style={{ width: '100%', minWidth: 0 }}
                                 placeholder="Auto"
                                 value={form?.columnOverrides?.[ov.key] ?? ''}
                                 onChange={(_, d) =>
@@ -720,26 +730,13 @@ export function ExcelImportWizardModal({
                               />
                             </Field>
                           ))}
-                          <Button
-                            size="small"
-                            appearance="subtle"
-                            icon={advOpen ? <ChevronDownRegular /> : <ChevronRightRegular />}
-                            onClick={() =>
-                              setShowAdvancedMapping((p) => ({
-                                ...p,
-                                [sh.sheetName]: !p[sh.sheetName],
-                              }))
-                            }
-                          >
-                            Mapeo avanzado ({advancedOverrideFields.length})
-                          </Button>
                         </div>
 
                         {advOpen && (
                           <div
                             style={{
                               display: 'grid',
-                              gridTemplateColumns: 'repeat(auto-fill, minmax(130px, 1fr))',
+                              gridTemplateColumns: 'repeat(auto-fill, minmax(135px, 1fr))',
                               gap: '8px',
                               padding: '10px',
                               borderRadius: '6px',
@@ -748,10 +745,11 @@ export function ExcelImportWizardModal({
                             }}
                           >
                             {advancedOverrideFields.map((ov) => (
-                              <Field key={ov.key} label={ov.label} size="small">
+                              <Field key={ov.key} label={ov.label} size="small" style={{ minWidth: 0 }}>
                                 <Input
                                   size="small"
                                   className="mono-num"
+                                  style={{ width: '100%', minWidth: 0 }}
                                   placeholder="Auto"
                                   value={form?.columnOverrides?.[ov.key] ?? ''}
                                   onChange={(_, d) =>
@@ -772,10 +770,33 @@ export function ExcelImportWizardModal({
                           </div>
                         )}
 
-                        <Text size={200} className="mono-num">
-                          Calculado: {formatCubanCents(sh.totalCalculatedCents, true)} · Columna Z:{' '}
-                          {formatCubanCents(sh.totalExcelCents, true)} · Avisos: {sh.auditWarnings}
-                        </Text>
+                        <div
+                          style={{
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            alignItems: 'center',
+                            gap: '8px',
+                            flexWrap: 'wrap',
+                          }}
+                        >
+                          <Text size={200} className="mono-num">
+                            Calculado: {formatCubanCents(sh.totalCalculatedCents, true)} · Columna Z:{' '}
+                            {formatCubanCents(sh.totalExcelCents, true)} · Avisos: {sh.auditWarnings}
+                          </Text>
+                          <Button
+                            size="small"
+                            appearance="subtle"
+                            icon={advOpen ? <ChevronDownRegular /> : <ChevronRightRegular />}
+                            onClick={() =>
+                              setShowAdvancedMapping((p) => ({
+                                ...p,
+                                [sh.sheetName]: !p[sh.sheetName],
+                              }))
+                            }
+                          >
+                            Mapeo avanzado ({advancedOverrideFields.length})
+                          </Button>
+                        </div>
 
                         <Text size={100} style={{ color: tokens.colorNeutralForeground3 }}>
                           Separadores detectados (no serán trabajadores):{' '}
