@@ -110,7 +110,7 @@ export function MesesPage() {
             Meses
           </Text>
           <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
-            Ciclo mensual independiente por month_id · crear vacío, copiar transaccional, cerrar o reabrir con auditoría
+            Control mensual independiente: cree meses vacíos, copie el mes anterior, cierre o reabra periodos
           </Text>
         </div>
 
@@ -326,7 +326,7 @@ export function MesesPage() {
             <DialogTitle>Eliminar mes {deleteTarget?.label}</DialogTitle>
             <DialogContent style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
               <Text size={200}>
-                Se creará y verificará un respaldo SQLite completo antes de eliminar todos los registros de {deleteTarget?.period}.
+                Se guardará una copia de seguridad completa antes de eliminar los registros de {deleteTarget?.period}.
               </Text>
               {deleteTarget?.closed ? (
                 <Text size={200} style={{ color: tokens.colorPaletteRedForeground1 }}>
@@ -369,8 +369,8 @@ export function MesesPage() {
                     setDeleteConfirmText('');
                     pushBanner({
                       intent: 'warning',
-                      title: 'Mes eliminado tras respaldo verificado',
-                      body: `Respaldo: ${backup.path} (SHA-256: ${backup.sha256.slice(0, 12)}…)`,
+                      title: 'Mes eliminado con copia de seguridad',
+                      body: `Copia guardada en: ${backup.path}`,
                     });
                   } catch (err) {
                     pushBanner({

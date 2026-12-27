@@ -130,10 +130,10 @@ function buildInitialUiPrefs(mode) {
         guest: userVisual,
         'u-admin-preview': userVisual,
       },
-      activeMonthId: 'm-2025-02',
+    activeMonthId: 'm-2025-02',
       dashboardMonthId: 'm-2025-02',
     },
-    version: 3,
+    version: 4,
   };
 }
 
@@ -215,21 +215,45 @@ async function captureTheme(browser, theme, results) {
     await page.getByRole('button', { name: 'Iniciar sesión' }).waitFor();
     await saveShot(page, theme.folder, '01-login.png', results);
 
-    // Iniciar sesión en vista previa web con cuenta administradora ficticia
-    await page.getByRole('button', { name: 'Admin ficticio', exact: true }).click();
-    await page.getByRole('button', { name: 'Dashboard', exact: true }).waitFor();
+    // Iniciar sesión en vista previa web con cuenta administradora de ejemplo
+    await page.getByRole('button', { name: 'Administrador', exact: true }).click();
+    await page.getByRole('button', { name: 'Resumen', exact: true }).waitFor();
     await page.getByText('Nómina total').waitFor();
 
-    // 3. Dashboard (KPIs + gráficos ECharts)
+    // 3. Resumen (tarjetas + gráficos)
     await page.waitForTimeout(800);
     await saveShot(page, theme.folder, '03-dashboard.png', results);
 
-    // 4. Plantilla agrupada con tags
+    // 3b. Modal Editar resumen
+    await page.getByRole('button', { name: 'Editar resumen', exact: true }).click();
+    await page.getByRole('dialog').waitFor();
+    await saveShot(page, theme.folder, '03b-editar-resumen.png', results);
+    await dismissOpenDialogs(page);
+
+    // 3c. Campanita de avisos
+    const bellBtn = page.getByRole('button', { name: /Avisos/i });
+    if ((await bellBtn.count()) > 0) {
+      await bellBtn.click();
+      await saveShot(page, theme.folder, '03c-avisos.png', results);
+      await page.keyboard.press('Escape');
+      await page.waitForTimeout(200);
+    }
+
+    // 4. Plantilla agrupada con etiquetas
     await page.getByRole('button', { name: 'Plantilla / Nómina', exact: true }).click();
     await page.getByText('Plantilla y Nómina').waitFor();
     await page.getByText('Médicos').first().waitFor();
     await page.waitForTimeout(500);
     await saveShot(page, theme.folder, '04-plantilla-agrupada-tags.png', results);
+
+    // 4b. Carnet del trabajador (acción Ver)
+    const viewCardBtn = page.getByRole('button', { name: 'Ver carnet' }).first();
+    if ((await viewCardBtn.count()) > 0) {
+      await viewCardBtn.click();
+      await page.getByRole('dialog').waitFor();
+      await saveShot(page, theme.folder, '04b-carnet.png', results);
+      await dismissOpenDialogs(page);
+    }
 
     // 5. Nómina (vista plana sin agrupar)
     const groupDropdown = page.getByRole('combobox', { name: 'Agrupar por' });
@@ -242,20 +266,20 @@ async function captureTheme(browser, theme, results) {
     await groupDropdown.click();
     await page.getByRole('option', { name: 'Agrupar: Área', exact: true }).click();
 
-    // 6. Importador Excel (asistente de 5 pasos con análisis ficticio)
+    // 6. Importador Excel (asistente de 5 pasos con análisis de ejemplo)
     await page.getByRole('button', { name: 'Administración', exact: true }).click();
-    await page.getByText('Configuración exclusiva de Administrador').first().waitFor();
+    await page.getByText('Configuración exclusiva para cuentas de Administrador').first().waitFor();
     await page.getByRole('button', { name: 'Importar / Exportar', exact: true }).click();
     await page.getByRole('button', { name: 'Abrir Asistente de Importación Excel', exact: true }).click();
     await page.getByRole('dialog').waitFor();
-    await page.getByText('FEBRERO_2025_DEMO.xlsx').waitFor();
+    await page.getByText('FEBRERO_2025_EJEMPLO.xlsx').waitFor();
     await page.waitForTimeout(450);
     await saveShot(page, theme.folder, '06-importador-excel.png', results);
     await dismissOpenDialogs(page);
 
     // 7. Auditoría
     await page.getByRole('button', { name: 'Auditoría', exact: true }).click();
-    await page.getByText('Control de cuadre contra columna Z').waitFor();
+    await page.getByText('Revisión de diferencias con la columna Z').waitFor();
     await page.waitForTimeout(400);
     await saveShot(page, theme.folder, '07-auditoria.png', results);
 

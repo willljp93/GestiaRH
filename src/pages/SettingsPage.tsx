@@ -51,12 +51,15 @@ const useStyles = makeStyles({
     height: '100%',
     minHeight: 0,
     overflowY: 'auto',
-    paddingRight: '4px',
+    paddingRight: '6px',
+    paddingBottom: '32px',
+    boxSizing: 'border-box',
   },
   gridTwo: {
     display: 'grid',
     gridTemplateColumns: 'repeat(auto-fit, minmax(360px, 1fr))',
     gap: '14px',
+    alignItems: 'start',
   },
   card: {
     padding: '16px',
@@ -138,7 +141,7 @@ export function SettingsPage({ onOpenPasswordDialog }: SettingsPageProps) {
   const [sysDraft, setSysDraft] = useState<SystemUiSettings>({
     loginPickerEnabled: true,
     showAvatarsInLogin: true,
-    institutionName: 'Hospital Clínico Quirúrgico (Ficticio)',
+    institutionName: 'Hospital Provincial de Salud',
   });
   const [reseqYear, setReseqYear] = useState(() => String(new Date().getFullYear()));
   const [reseqBusy, setReseqBusy] = useState(false);
@@ -156,7 +159,7 @@ export function SettingsPage({ onOpenPasswordDialog }: SettingsPageProps) {
           Ajustes
         </Text>
         <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
-          Perfil propio, apariencia Fluent Windows 11 y preferencias de lectura
+          Perfil personal, colores, pantalla de inicio y preferencias de lectura
         </Text>
       </div>
 
@@ -228,7 +231,7 @@ export function SettingsPage({ onOpenPasswordDialog }: SettingsPageProps) {
           </div>
 
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
-            <Field label="Tema Windows 11">
+            <Field label="Tema visual">
               <Dropdown
                 size="small"
                 value={themeMode === 'system' ? 'Sistema' : themeMode === 'light' ? 'Claro' : 'Oscuro'}
@@ -288,7 +291,7 @@ export function SettingsPage({ onOpenPasswordDialog }: SettingsPageProps) {
             </div>
           </Field>
 
-          <Field label="Paleta de gráficos del Dashboard">
+          <Field label="Paleta de colores del Resumen">
             <Dropdown
               size="small"
               value={
@@ -316,7 +319,7 @@ export function SettingsPage({ onOpenPasswordDialog }: SettingsPageProps) {
             />
             <Switch
               checked={reduceTransparency}
-              label="Reducir transparencias Mica"
+              label="Fondo sólido (sin transparencias)"
               onChange={(_, d) => setReduceTransparency(d.checked)}
             />
           </div>
@@ -381,16 +384,30 @@ export function SettingsPage({ onOpenPasswordDialog }: SettingsPageProps) {
                 onChange={(_, d) => setSysDraft((s) => ({ ...s, institutionName: d.value }))}
               />
             </Field>
-            <Switch
-              checked={sysDraft.loginPickerEnabled}
-              label="Mostrar tarjetas de perfiles en pantalla de inicio"
-              onChange={(_, d) =>
-                setSysDraft((s) => ({ ...s, loginPickerEnabled: d.checked }))
-              }
-            />
+            <Field label="Pantalla de inicio de sesión">
+              <Dropdown
+                value={
+                  sysDraft.loginPickerEnabled
+                    ? 'Tarjetas de perfiles con avatar'
+                    : 'Usuario y contraseña clásica'
+                }
+                selectedOptions={[sysDraft.loginPickerEnabled ? 'windows' : 'classic']}
+                onOptionSelect={(_, d) =>
+                  d.optionValue &&
+                  setSysDraft((s) => ({
+                    ...s,
+                    loginPickerEnabled: d.optionValue === 'windows',
+                  }))
+                }
+              >
+                <Option value="windows">Tarjetas de perfiles con avatar</Option>
+                <Option value="classic">Usuario y contraseña clásica</Option>
+              </Dropdown>
+            </Field>
             <Switch
               checked={sysDraft.showAvatarsInLogin}
-              label="Mostrar avatares circulares en tarjetas de acceso"
+              disabled={!sysDraft.loginPickerEnabled}
+              label="Mostrar fotos circulares en las tarjetas de acceso"
               onChange={(_, d) =>
                 setSysDraft((s) => ({ ...s, showAvatarsInLogin: d.checked }))
               }

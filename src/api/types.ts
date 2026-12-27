@@ -1,5 +1,5 @@
-export const APP_VERSION = '0.4.0';
-export const APP_BUILD = 'build 2026.12.0';
+export const APP_VERSION = '0.5.0';
+export const APP_BUILD = 'Versión 0.5.0';
 
 export const ESTAMENTOS = [
   'Médicos',
@@ -136,11 +136,13 @@ export interface WorkerQuery {
   estamentos?: string[];
   vinculos?: string[];
   grupos?: string[];
+  categorias?: string[];
   cargos?: string[];
   plazas?: string[];
   plazaOcupada?: boolean;
   includeVacantes?: boolean;
   soloCuadros?: boolean;
+  auditOnly?: boolean;
   groupBy?: string;
   sortBy?: string;
   sortDir?: 'asc' | 'desc';
@@ -199,6 +201,8 @@ export interface CatalogItem {
   label: string;
   sortOrder: number;
   active: boolean;
+  description?: string;
+  altName?: string;
 }
 
 export interface ApprovedPosition {
@@ -290,9 +294,16 @@ export interface DashboardWidget {
   kind: 'kpi' | 'chart';
   title: string;
   subtitle: string;
-  metric: 'count' | 'sum' | 'avg' | 'vacantes' | 'pluriempleo' | 'mision';
+  metric: 'count' | 'sum' | 'avg' | 'vacantes' | 'pluriempleo' | 'mision' | 'cuadros';
   columnKey: string;
-  groupBy?: 'estamento' | 'estamento_con_cuadros' | 'categoria' | 'grupo' | 'vinculo';
+  groupBy?:
+    | 'estamento'
+    | 'estamento_con_cuadros'
+    | 'categoria'
+    | 'grupo'
+    | 'vinculo'
+    | 'cargo'
+    | 'plaza';
   chartType?: 'bar' | 'line' | 'pie' | 'stacked_bar';
   sortOrder: number;
   filterKey?: string;
@@ -393,11 +404,17 @@ export interface ExcelDetectedColumn {
   inferredType?: FieldType | null;
 }
 
+export interface ExcelScaleValueCount {
+  cents: number;
+  count: number;
+}
+
 export interface ExcelScaleDiff {
   grupo: string;
   currentCents: number | null;
   detectedCents: number;
   conflictValuesCents: number[];
+  valueCounts?: ExcelScaleValueCount[];
   workerCount: number;
 }
 
@@ -466,6 +483,7 @@ export interface ImportExecutionOptions {
   strategy: 'merge' | 'replace';
   legacyCuadroArea?: string | null;
   expectedFileSha256?: string | null;
+  scaleOverrides?: Record<string, number>;
 }
 
 export interface ImportSheetPreview {

@@ -3,7 +3,6 @@ import type { SortingState } from '@tanstack/react-table';
 import {
   Badge,
   Button,
-  Checkbox,
   Dialog,
   DialogActions,
   DialogBody,
@@ -12,13 +11,17 @@ import {
   DialogTitle,
   Divider,
   Dropdown,
+  Input,
   makeStyles,
   MessageBar,
   MessageBarBody,
   Option,
+  Radio,
+  RadioGroup,
   Switch,
   Text,
   tokens,
+  Tooltip,
 } from '@fluentui/react-components';
 import {
   AddRegular,
@@ -27,8 +30,11 @@ import {
   ChevronRightRegular,
   DeleteRegular,
   DismissRegular,
+  FullScreenMaximizeRegular,
+  FullScreenMinimizeRegular,
 } from '@fluentui/react-icons';
 import { DataTable, type DataColumnDef, type DataTableColumnMeta } from '../components/DataTable/DataTable';
+import { WorkerCardModal } from '../components/WorkerCardModal';
 import { WorkerModal } from '../components/WorkerModal';
 import { dataAdapter } from '../api/adapter';
 import {
@@ -40,6 +46,7 @@ import {
   useSaveCatalogMutation,
   useSaveWorkerMutation,
   useSchemaQuery,
+  useSystemUiSettingsQuery,
   useWorkersPageQuery,
 } from '../api/hooks';
 import type {
@@ -56,12 +63,13 @@ import {
   useAppStore,
 } from '../store/useAppStore';
 import { formatCubanCents, formatIntegerLocale } from '../utils/format';
+import { romanToInt } from '../utils/roman';
 
 const useStyles = makeStyles({
   page: {
     display: 'flex',
     flexDirection: 'column',
-    gap: '10px',
+    gap: '12px',
     height: '100%',
     minHeight: 0,
   },
@@ -69,8 +77,18 @@ const useStyles = makeStyles({
     display: 'flex',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: '12px',
+    gap: '14px',
     flexWrap: 'wrap',
+    paddingBottom: '4px',
+  },
+  periodPair: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: '6px',
+    padding: '4px 6px',
+    borderRadius: '8px',
+    border: `1px solid ${tokens.colorNeutralStroke2}`,
+    backgroundColor: tokens.colorNeutralBackground2,
   },
   indicatorRow: {
     display: 'flex',
@@ -84,6 +102,12 @@ const useStyles = makeStyles({
     gap: '2px',
     flexShrink: 0,
   },
+  inlineFilters: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '6px',
+    flexWrap: 'wrap',
+  },
 });
 
 const GROUP_BY_OPTIONS = [
@@ -94,6 +118,34 @@ const GROUP_BY_OPTIONS = [
   { value: 'plaza', label: 'Agrupar: Plaza' },
   { value: 'vinculo', label: 'Agrupar: Vínculo' },
   { value: 'none', label: 'Sin agrupar' },
+];
+
+const HEADER_TOOLTIPS: Record<string, string> = {
+  id_tarjeta: 'Número de tarjeta asignado al trabajador en el año',
+  ci: 'Carné de identidad (11 dígitos)',
+  categoria: 'Categoría ocupacional (pase el cursor por cada fila para ver el nombre completo)',
+  grupo: 'Grupo salarial en números romanos (pase el cursor por cada fila para ver el número normal)',
+  estamento: 'Área o departamento al que pertenece la plaza',
+  vinculo: 'Tipo de relación laboral (Plantilla, Pluriempleo, Contrato o Misión)',
+  sal_escala: 'Salario escala básico mensual en pesos cubanos (CUP)',
+  sal_cargo: 'Salario por el cargo desempeñado (CUP)',
+  antiguedad: 'Pago adicional por años de servicio (CUP)',
+  cond_lab: 'Pago por condiciones laborales especiales (CUP)',
+  pac_hosp: 'Pago por atención directa a pacientes hospitalizados (CUP)',
+  nocturnidad: 'Pago adicional por trabajo en horario nocturno (CUP)',
+  docencia: 'Pago adicional por labor docente (CUP)',
+  maestria: 'Pago adicional por grado de maestría (CUP)',
+  doctorado: 'Pago adicional por grado científico de doctorado (CUP)',
+  cat_esp: 'Pago por categoría de especialista o investigador (CUP)',
+  otros: 'Otros pagos y complementos salariales (CUP)',
+  total_calculado: 'Suma total de todos los conceptos salariales del mes (CUP)',
+};
+
+const ALT_NAME_COLUMNS = [
+  { key: 'categoria', label: 'Categoría', catalogKey: 'categorias' as const },
+  { key: 'grupo', label: 'Grupo', catalogKey: 'grupos' as const },
+  { key: 'estamento', label: 'Área', catalogKey: 'estamentos' as const },
+  { key: 'vinculo', label: 'Vínculo', catalogKey: 'vinculos' as const },
 ];
 
 const INDICATOR_COLOR: Record<
@@ -146,6 +198,26 @@ const INDICATOR_GOVERNED_SCHEMA_KEYS = new Set([
   'licencia_maternidad',
 ]);
 
+const MONTH_NAMES = [
+  'Enero',
+  'Febrero',
+  'Marzo',
+  'Abril',
+  'Mayo',
+  'Junio',
+  'Julio',
+  'Agosto',
+  'Septiembre',
+  'Octubre',
+  'Noviembre',
+  'Diciembre',
+];
+
+function getMonthShortName(period: string): string {
+  const m = Number(period.split('-')[1] ?? 0);
+  return m >= 1 && m <= 12 ? MONTH_NAMES[m - 1] : period;
+}
+
 const PAGE_SIZE = 200;
 
 export function PlantillaPage() {
@@ -160,6 +232,8 @@ export function PlantillaPage() {
     setZebraRows,
     plantillaQuickFilter,
     setPlantillaQuickFilter,
+    plantillaFullscreen,
+    setPlantillaFullscreen,
     pushBanner,
   } = useAppStore();
 
@@ -170,6 +244,8 @@ export function PlantillaPage() {
     () => ({
       ...DEFAULT_TABLE_PREFS,
       ...rawPrefs,
+      pinnedColumns: (rawPrefs?.pinnedColumns ?? 2) as 0 | 1 | 2,
+      showAltNamesByColumn: rawPrefs?.showAltNamesByColumn ?? {},
       indicatorDisplay: {
         ...DEFAULT_INDICATOR_DISPLAY,
         ...(rawPrefs?.indicatorDisplay ?? {}),
@@ -179,20 +255,47 @@ export function PlantillaPage() {
   );
 
   const { data: months = [] } = useMonthsQuery();
+  const { data: systemUi } = useSystemUiSettingsQuery();
   const currentMonthId = months.some((m) => m.monthId === activeMonthId)
     ? activeMonthId
     : months[0]?.monthId ?? '';
   const activeMonth = months.find((m) => m.monthId === currentMonthId);
+  const activeYear = (activeMonth?.period ?? '').split('-')[0] || '';
 
+  const yearsAvailable = useMemo(() => {
+    const set = new Set<string>();
+    for (const m of months) {
+      const y = m.period.split('-')[0];
+      if (y) set.add(y);
+    }
+    return Array.from(set).sort((a, b) => b.localeCompare(a));
+  }, [months]);
+
+  const monthsInActiveYear = useMemo(
+    () =>
+      months
+        .filter((m) => m.period.startsWith(`${activeYear}-`))
+        .sort((a, b) => b.period.localeCompare(a.period)),
+    [months, activeYear]
+  );
+
+  // Filtros en barra superior
   const [searchText, setSearchText] = useState('');
   const [page, setPage] = useState(1);
   const [sorting, setSorting] = useState<SortingState>([]);
-  const [filterAreas, setFilterAreas] = useState<string[]>([]);
-  const [filterVinculos, setFilterVinculos] = useState<string[]>([]);
+  const [filterGrupo, setFilterGrupo] = useState('');
+  const [filterCategoria, setFilterCategoria] = useState('');
+  const [filterArea, setFilterArea] = useState('');
+  const [filterVinculo, setFilterVinculo] = useState('');
+  const [filterCargo, setFilterCargo] = useState('');
+  const [filterVacante, setFilterVacante] = useState<'all' | 'vacante' | 'cubierta'>('all');
   const [filterSoloCuadros, setFilterSoloCuadros] = useState(false);
+  const [filterAuditOnly, setFilterAuditOnly] = useState(false);
+
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [modalOpen, setModalOpen] = useState(false);
   const [editingWorker, setEditingWorker] = useState<WorkerRecord | null>(null);
+  const [viewingWorker, setViewingWorker] = useState<WorkerRecord | null>(null);
   const [deleteTargetIds, setDeleteTargetIds] = useState<string[] | null>(null);
   const [deleteTargetSummary, setDeleteTargetSummary] = useState<string>('');
 
@@ -202,19 +305,32 @@ export function PlantillaPage() {
       : prefs.groupBy;
 
   const queryParams = useMemo<WorkerQuery>(() => {
-    const vinculos = [...filterVinculos];
+    const vinculos: string[] = [];
+    if (filterVinculo) vinculos.push(filterVinculo);
     if (plantillaQuickFilter?.key === 'vinculo' && !vinculos.includes(plantillaQuickFilter.value)) {
       vinculos.push(plantillaQuickFilter.value);
     }
+    const plazaOcupada =
+      plantillaQuickFilter?.key === 'plazaOcupada'
+        ? false
+        : filterVacante === 'vacante'
+          ? false
+          : filterVacante === 'cubierta'
+            ? true
+            : undefined;
     const primarySort = sorting[0];
     return {
       monthId: currentMonthId,
       search: searchText.trim() || undefined,
-      estamentos: filterAreas.length > 0 ? filterAreas : undefined,
+      estamentos: filterArea ? [filterArea] : undefined,
+      categorias: filterCategoria ? [filterCategoria] : undefined,
+      grupos: filterGrupo ? [filterGrupo] : undefined,
+      cargos: filterCargo.trim() ? [filterCargo.trim()] : undefined,
       vinculos: vinculos.length > 0 ? vinculos : undefined,
-      plazaOcupada: plantillaQuickFilter?.key === 'plazaOcupada' ? false : undefined,
-      includeVacantes: prefs.showVacantes,
+      plazaOcupada,
+      includeVacantes: prefs.showVacantes || filterVacante === 'vacante',
       soloCuadros: filterSoloCuadros || undefined,
+      auditOnly: filterAuditOnly || undefined,
       groupBy: effectiveGroupBy,
       sortBy: primarySort?.id || undefined,
       sortDir: primarySort ? (primarySort.desc ? 'desc' : 'asc') : undefined,
@@ -224,9 +340,14 @@ export function PlantillaPage() {
   }, [
     currentMonthId,
     searchText,
-    filterAreas,
-    filterVinculos,
+    filterArea,
+    filterCategoria,
+    filterGrupo,
+    filterCargo,
+    filterVinculo,
+    filterVacante,
     filterSoloCuadros,
+    filterAuditOnly,
     plantillaQuickFilter,
     prefs.showVacantes,
     effectiveGroupBy,
@@ -237,7 +358,10 @@ export function PlantillaPage() {
   const { data: pageResult, error: workersError } = useWorkersPageQuery(queryParams);
   const workers = pageResult?.items ?? [];
   const filteredIds = useMemo(
-    () => (pageResult?.filteredIds && pageResult.filteredIds.length > 0 ? pageResult.filteredIds : workers.map((w) => w.id)),
+    () =>
+      pageResult?.filteredIds && pageResult.filteredIds.length > 0
+        ? pageResult.filteredIds
+        : workers.map((w) => w.id),
     [pageResult?.filteredIds, workers]
   );
   const totalCount = pageResult?.totalCount ?? 0;
@@ -276,6 +400,28 @@ export function PlantillaPage() {
         .map((c) => c.label),
     [catalogs]
   );
+  const categoriaCatalogOpts = useMemo(
+    () => catalogs.filter((c) => c.catalogKey === 'categorias' && c.active),
+    [catalogs]
+  );
+  const grupoCatalogOpts = useMemo(
+    () => catalogs.filter((c) => c.catalogKey === 'grupos' && c.active),
+    [catalogs]
+  );
+  const vinculoCatalogOpts = useMemo(
+    () => catalogs.filter((c) => c.catalogKey === 'vinculos' && c.active),
+    [catalogs]
+  );
+
+  // Búsqueda rápida de catálogos para tooltips y nombres alternativos
+  const catalogLookup = useMemo(() => {
+    const byKeyAndCode = new Map<string, CatalogItem>();
+    for (const item of catalogs) {
+      byKeyAndCode.set(`${item.catalogKey}:${item.code.trim().toUpperCase()}`, item);
+      byKeyAndCode.set(`${item.catalogKey}:${item.label.trim().toUpperCase()}`, item);
+    }
+    return byKeyAndCode;
+  }, [catalogs]);
 
   const columns = useMemo<DataColumnDef<WorkerRecord>[]>(() => {
     const baseCols: DataColumnDef<WorkerRecord>[] = [];
@@ -288,8 +434,13 @@ export function PlantillaPage() {
         baseCols.push({
           id: 'id_tarjeta',
           accessorFn: (w) => w.idTarjeta ?? 999999999,
-          header: col.label || 'ID',
-          meta: { label: col.label || 'ID', defaultWidth: col.width || 72, align: 'center' } satisfies DataTableColumnMeta,
+          header: col.label || '# Tarj.',
+          meta: {
+            label: col.label || '# Tarjeta',
+            defaultWidth: col.width || 72,
+            align: 'center',
+            tooltip: HEADER_TOOLTIPS.id_tarjeta,
+          } satisfies DataTableColumnMeta,
           cell: ({ row }) => (
             <span className="mono-num">
               {row.original.idTarjeta != null ? row.original.idTarjeta : '—'}
@@ -301,7 +452,11 @@ export function PlantillaPage() {
           id: 'nombre',
           accessorKey: 'nombre',
           header: col.label,
-          meta: { label: col.label, defaultWidth: col.width, isName: true } satisfies DataTableColumnMeta,
+          meta: {
+            label: col.label,
+            defaultWidth: col.width || 240,
+            isName: true,
+          } satisfies DataTableColumnMeta,
           cell: ({ row }) => {
             const w = row.original;
             const activeTags = INDICATOR_META.filter(
@@ -363,7 +518,12 @@ export function PlantillaPage() {
           id: 'ci',
           accessorKey: 'ci',
           header: col.label,
-          meta: { label: col.label, defaultWidth: col.width, align: 'center' } satisfies DataTableColumnMeta,
+          meta: {
+            label: col.label,
+            defaultWidth: col.width,
+            align: 'center',
+            tooltip: HEADER_TOOLTIPS.ci,
+          } satisfies DataTableColumnMeta,
           cell: ({ row }) => {
             const w = row.original;
             if (!w.plazaOcupada) {
@@ -379,14 +539,72 @@ export function PlantillaPage() {
             return <span className="mono-num">{w.ci}</span>;
           },
         });
-      } else if (
-        col.key === 'plaza' ||
-        col.key === 'categoria' ||
-        col.key === 'grupo' ||
-        col.key === 'estamento' ||
-        col.key === 'vinculo'
-      ) {
+      } else if (col.key === 'categoria') {
+        const useAlt = Boolean(prefs.showAltNamesByColumn.categoria);
+        baseCols.push({
+          id: 'categoria',
+          accessorKey: 'categoria',
+          header: 'Cat.',
+          meta: {
+            label: col.label || 'Categoría',
+            defaultWidth: useAlt ? Math.max(col.width || 90, 128) : col.width || 66,
+            align: useAlt ? 'left' : 'center',
+            tooltip: HEADER_TOOLTIPS.categoria,
+          } satisfies DataTableColumnMeta,
+          cell: ({ row }) => {
+            const code = row.original.categoria || '';
+            const item = catalogLookup.get(`categorias:${code.trim().toUpperCase()}`);
+            const fullName = item?.altName || item?.label || code;
+            const tooltip = item
+              ? `${code} — ${fullName}${item.description ? ` (${item.description})` : ''}`
+              : code || 'Sin categoría';
+            const display = useAlt ? fullName : code || '—';
+            return (
+              <Tooltip content={tooltip} relationship="description">
+                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  {display}
+                </span>
+              </Tooltip>
+            );
+          },
+        });
+      } else if (col.key === 'grupo') {
+        const useAlt = Boolean(prefs.showAltNamesByColumn.grupo);
+        baseCols.push({
+          id: 'grupo',
+          accessorKey: 'grupo',
+          header: col.label || 'Grupo',
+          meta: {
+            label: col.label || 'Grupo',
+            defaultWidth: useAlt ? Math.max(col.width || 80, 130) : col.width || 68,
+            align: useAlt ? 'left' : 'center',
+            tooltip: HEADER_TOOLTIPS.grupo,
+          } satisfies DataTableColumnMeta,
+          cell: ({ row }) => {
+            const code = row.original.grupo || '';
+            const item = catalogLookup.get(`grupos:${code.trim().toUpperCase()}`);
+            const num = romanToInt(code);
+            const tooltipParts: string[] = [];
+            if (code) tooltipParts.push(num ? `${code} (${num})` : code);
+            if (item?.description) tooltipParts.push(item.description);
+            else if (item?.altName) tooltipParts.push(item.altName);
+            const tooltip = tooltipParts.join(' — ') || 'Sin grupo asignado';
+            const display = useAlt
+              ? item?.altName || (num ? `Grupo ${num}` : code)
+              : code || '—';
+            return (
+              <Tooltip content={tooltip} relationship="description">
+                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  {display}
+                </span>
+              </Tooltip>
+            );
+          },
+        });
+      } else if (col.key === 'estamento' || col.key === 'vinculo') {
         const displayLabel = col.key === 'estamento' ? 'Área' : col.label;
+        const catalogKey = col.key === 'estamento' ? 'estamentos' : 'vinculos';
+        const useAlt = Boolean(prefs.showAltNamesByColumn[col.key]);
         baseCols.push({
           id: col.key,
           accessorKey: col.key,
@@ -394,7 +612,42 @@ export function PlantillaPage() {
           meta: {
             label: displayLabel,
             defaultWidth: col.width,
-            align: col.key === 'categoria' || col.key === 'grupo' ? 'center' : 'left',
+            align: 'left',
+            tooltip: HEADER_TOOLTIPS[col.key],
+          } satisfies DataTableColumnMeta,
+          cell: ({ row }) => {
+            const raw = String(row.original[col.key as 'estamento' | 'vinculo'] ?? '');
+            const item = catalogLookup.get(`${catalogKey}:${raw.trim().toUpperCase()}`);
+            const alt = item?.altName?.trim();
+            const display = useAlt && alt ? alt : raw || '—';
+            if (item?.description || alt) {
+              const tip = item?.description
+                ? `${raw}${alt ? ` (${alt})` : ''} — ${item.description}`
+                : `${raw} (${alt})`;
+              return (
+                <Tooltip content={tip} relationship="description">
+                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {display}
+                  </span>
+                </Tooltip>
+              );
+            }
+            return (
+              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                {display}
+              </span>
+            );
+          },
+        });
+      } else if (col.key === 'plaza') {
+        baseCols.push({
+          id: 'plaza',
+          accessorKey: 'plaza',
+          header: col.label,
+          meta: {
+            label: col.label,
+            defaultWidth: col.width,
+            align: 'left',
           } satisfies DataTableColumnMeta,
         });
       } else if (col.key === 'total_calculado') {
@@ -402,7 +655,12 @@ export function PlantillaPage() {
           id: 'total_calculado',
           accessorKey: 'calculatedTotalCents',
           header: col.label,
-          meta: { label: col.label, defaultWidth: col.width, align: 'right' } satisfies DataTableColumnMeta,
+          meta: {
+            label: col.label,
+            defaultWidth: col.width,
+            align: 'right',
+            tooltip: HEADER_TOOLTIPS.total_calculado,
+          } satisfies DataTableColumnMeta,
           cell: ({ row }) => (
             <strong className="mono-num">{formatCubanCents(row.original.calculatedTotalCents)}</strong>
           ),
@@ -412,7 +670,12 @@ export function PlantillaPage() {
           id: col.key,
           accessorFn: (w) => (typeof w.fields[col.key] === 'number' ? (w.fields[col.key] as number) : 0),
           header: col.label,
-          meta: { label: col.label, defaultWidth: col.width, align: 'right' } satisfies DataTableColumnMeta,
+          meta: {
+            label: col.label,
+            defaultWidth: col.width,
+            align: 'right',
+            tooltip: HEADER_TOOLTIPS[col.key] ?? `Monto en pesos cubanos (CUP) de ${col.label}`,
+          } satisfies DataTableColumnMeta,
           cell: ({ getValue }) => {
             const cents = Number(getValue() ?? 0);
             return (
@@ -430,7 +693,12 @@ export function PlantillaPage() {
           id: col.key,
           accessorFn: (w) => w.fields[col.key] ?? '',
           header: col.label,
-          meta: { label: col.label, defaultWidth: col.width, align: 'center' } satisfies DataTableColumnMeta,
+          meta: {
+            label: col.label,
+            defaultWidth: col.width,
+            align: 'center',
+            tooltip: HEADER_TOOLTIPS[col.key],
+          } satisfies DataTableColumnMeta,
         });
       }
     }
@@ -446,6 +714,7 @@ export function PlantillaPage() {
           label: `Indicador: ${ind.label}`,
           defaultWidth: 105,
           align: 'center',
+          tooltip: ind.description,
         } satisfies DataTableColumnMeta,
         cell: ({ row }) => {
           const active = isIndicatorActive(ind.key, row.original, openAuditWorkerIds);
@@ -461,7 +730,7 @@ export function PlantillaPage() {
     }
 
     return baseCols;
-  }, [schema, prefs.cargoMode, prefs.indicatorDisplay, openAuditWorkerIds]);
+  }, [schema, prefs.cargoMode, prefs.indicatorDisplay, prefs.showAltNamesByColumn, openAuditWorkerIds, catalogLookup]);
 
   const effectiveHiddenColumns = useMemo(() => {
     const schemaDefaultHidden = schema
@@ -489,6 +758,20 @@ export function PlantillaPage() {
     });
   };
 
+  const clearAllFilters = () => {
+    setSearchText('');
+    setFilterGrupo('');
+    setFilterCategoria('');
+    setFilterArea('');
+    setFilterVinculo('');
+    setFilterCargo('');
+    setFilterVacante('all');
+    setFilterSoloCuadros(false);
+    setFilterAuditOnly(false);
+    setPlantillaQuickFilter(null);
+    setPage(1);
+  };
+
   const handleExport = async () => {
     if (!canExport || !currentMonthId) return;
     try {
@@ -499,14 +782,14 @@ export function PlantillaPage() {
       if (res.cancelled) return;
       pushBanner({
         intent: 'success',
-        title: 'Exportación Excel (.xlsx) completada',
-        body: `Libro guardado con ${res.exportedCount} registros y encabezados por Área.`,
+        title: 'Archivo Excel exportado',
+        body: `Se guardaron ${res.exportedCount} registros organizados por Área.`,
       });
     } catch (err) {
       pushBanner({
         intent: 'error',
-        title: 'Error al exportar Excel',
-        body: err instanceof Error ? err.message : 'No se pudo generar el libro .xlsx.',
+        title: 'No se pudo exportar el archivo Excel',
+        body: err instanceof Error ? err.message : 'Intente elegir otra carpeta de destino.',
       });
     }
   };
@@ -524,17 +807,22 @@ export function PlantillaPage() {
     } catch (err) {
       pushBanner({
         intent: 'error',
-        title: 'No se pudo guardar en catálogo',
-        body: err instanceof Error ? err.message : 'Error guardando opción.',
+        title: 'No se pudo guardar en el catálogo',
+        body: err instanceof Error ? err.message : 'Intente nuevamente.',
       });
     }
   };
 
   const canMutate = isAdmin && Boolean(activeMonth) && !activeMonth?.closed;
   const activeFilterCount =
-    filterAreas.length +
-    filterVinculos.length +
+    (filterGrupo ? 1 : 0) +
+    (filterCategoria ? 1 : 0) +
+    (filterArea ? 1 : 0) +
+    (filterVinculo ? 1 : 0) +
+    (filterCargo.trim() ? 1 : 0) +
+    (filterVacante !== 'all' ? 1 : 0) +
     (filterSoloCuadros ? 1 : 0) +
+    (filterAuditOnly ? 1 : 0) +
     (plantillaQuickFilter ? 1 : 0);
 
   return (
@@ -547,36 +835,87 @@ export function PlantillaPage() {
           <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
             {activeMonth?.label ?? 'Sin meses'} ·{' '}
             {activeMonth ? (activeMonth.closed ? 'Mes cerrado (solo lectura)' : 'Mes abierto') : 'Sin periodo activo'} ·
-            Dinero exacto en centavos CUP
+            Importes exactos en CUP
           </Text>
         </div>
 
-        <Dropdown
-          size="small"
-          aria-label="Mes activo"
-          value={activeMonth?.label ?? 'Sin mes disponible'}
-          selectedOptions={currentMonthId ? [currentMonthId] : []}
-          onOptionSelect={(_, d) => {
-            if (d.optionValue) {
-              setActiveMonthId(d.optionValue);
-              setPage(1);
-              setSelectedIds([]);
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+          {/* Selector conjunto de Año y Mes */}
+          {months.length > 0 && (
+            <div className={styles.periodPair} aria-label="Selector de año y mes">
+              <Dropdown
+                size="small"
+                aria-label="Año"
+                value={activeYear || 'Año'}
+                selectedOptions={activeYear ? [activeYear] : []}
+                onOptionSelect={(_, d) => {
+                  const nextYear = d.optionValue;
+                  if (!nextYear) return;
+                  const match = months.find((m) => m.period.startsWith(`${nextYear}-`));
+                  if (match) {
+                    setActiveMonthId(match.monthId);
+                    setPage(1);
+                    setSelectedIds([]);
+                  }
+                }}
+                style={{ minWidth: '88px', width: '88px' }}
+              >
+                {yearsAvailable.map((yr) => (
+                  <Option key={yr} value={yr}>
+                    {yr}
+                  </Option>
+                ))}
+              </Dropdown>
+
+              <Dropdown
+                size="small"
+                aria-label="Mes"
+                value={activeMonth ? getMonthShortName(activeMonth.period) : 'Mes'}
+                selectedOptions={currentMonthId ? [currentMonthId] : []}
+                onOptionSelect={(_, d) => {
+                  if (d.optionValue) {
+                    setActiveMonthId(d.optionValue);
+                    setPage(1);
+                    setSelectedIds([]);
+                  }
+                }}
+                style={{ minWidth: '132px' }}
+              >
+                {monthsInActiveYear.map((m) => (
+                  <Option key={m.monthId} value={m.monthId} text={getMonthShortName(m.period)}>
+                    {getMonthShortName(m.period)}{m.closed ? ' · Cerrado' : ''}
+                  </Option>
+                ))}
+              </Dropdown>
+            </div>
+          )}
+
+          <Tooltip
+            content={
+              plantillaFullscreen
+                ? 'Salir de pantalla completa'
+                : 'Ampliar tabla a pantalla completa'
             }
-          }}
-          style={{ minWidth: '175px' }}
-        >
-          {months.map((m) => (
-            <Option key={m.monthId} value={m.monthId} text={m.label}>
-              {m.label} ({m.period}){m.closed ? ' · Cerrado' : ''}
-            </Option>
-          ))}
-        </Dropdown>
+            relationship="label"
+          >
+            <Button
+              size="small"
+              appearance={plantillaFullscreen ? 'primary' : 'outline'}
+              icon={plantillaFullscreen ? <FullScreenMinimizeRegular /> : <FullScreenMaximizeRegular />}
+              onClick={() => setPlantillaFullscreen(!plantillaFullscreen)}
+            >
+              {plantillaFullscreen ? 'Salir' : 'Pantalla completa'}
+            </Button>
+          </Tooltip>
+        </div>
       </div>
 
       {workersError && (
         <MessageBar intent="error">
           <MessageBarBody>
-            {workersError instanceof Error ? workersError.message : 'No se pudieron cargar los trabajadores.'}
+            {workersError instanceof Error
+              ? workersError.message
+              : 'No se pudieron cargar los trabajadores del mes.'}
           </MessageBarBody>
         </MessageBar>
       )}
@@ -588,7 +927,8 @@ export function PlantillaPage() {
         rowHeight={prefs.cargoMode === 'under-name' ? 44 : 35}
         isRowMuted={(w) => !w.plazaOcupada}
         zebraRows={zebraRows}
-        searchPlaceholder="Buscar por ID tarjeta, nombre, CI, cargo, plaza o campo…"
+        pinnedLeftCount={prefs.pinnedColumns}
+        searchPlaceholder="Buscar por tarjeta, nombre, carné, cargo o plaza…"
         searchValue={searchText}
         onSearchChange={(val) => {
           setSearchText(val);
@@ -641,6 +981,145 @@ export function PlantillaPage() {
             totalText: formatCubanCents(sum, true),
           };
         }}
+        inlineFilterControls={
+          <div className={styles.inlineFilters}>
+            <Dropdown
+              size="small"
+              aria-label="Filtrar por grupo"
+              value={filterGrupo ? `Grupo: ${filterGrupo}` : 'Grupo'}
+              selectedOptions={[filterGrupo || '__all']}
+              onOptionSelect={(_, d) => {
+                setFilterGrupo(d.optionValue === '__all' ? '' : String(d.optionValue ?? ''));
+                setPage(1);
+              }}
+              style={{ minWidth: '94px', width: '94px' }}
+            >
+              <Option value="__all">Todos los grupos</Option>
+              {grupoCatalogOpts.map((g) => (
+                <Option
+                  key={g.id}
+                  value={g.code}
+                  text={`${g.code}${romanToInt(g.code) ? ` (${romanToInt(g.code)})` : ''}`}
+                >
+                  {g.code}{romanToInt(g.code) ? ` (${romanToInt(g.code)})` : ''}
+                </Option>
+              ))}
+            </Dropdown>
+
+            <Dropdown
+              size="small"
+              aria-label="Filtrar por categoría"
+              value={filterCategoria ? `Cat.: ${filterCategoria}` : 'Categoría'}
+              selectedOptions={[filterCategoria || '__all']}
+              onOptionSelect={(_, d) => {
+                setFilterCategoria(d.optionValue === '__all' ? '' : String(d.optionValue ?? ''));
+                setPage(1);
+              }}
+              style={{ minWidth: '108px', width: '108px' }}
+            >
+              <Option value="__all">Todas las categorías</Option>
+              {categoriaCatalogOpts.map((c) => (
+                <Option key={c.id} value={c.code} text={`${c.code} — ${c.altName || c.label}`}>
+                  {c.code} — {c.altName || c.label}
+                </Option>
+              ))}
+            </Dropdown>
+
+            <Dropdown
+              size="small"
+              aria-label="Filtrar por área"
+              value={filterArea || 'Área'}
+              selectedOptions={[filterArea || '__all']}
+              onOptionSelect={(_, d) => {
+                setFilterArea(d.optionValue === '__all' ? '' : String(d.optionValue ?? ''));
+                setPage(1);
+              }}
+              style={{ minWidth: '112px', maxWidth: '150px' }}
+            >
+              <Option value="__all">Todas las áreas</Option>
+              {areaCatalogOpts.map((a) => (
+                <Option key={a} value={a}>
+                  {a}
+                </Option>
+              ))}
+            </Dropdown>
+
+            <Dropdown
+              size="small"
+              aria-label="Filtrar por vínculo"
+              value={filterVinculo || 'Vínculo'}
+              selectedOptions={[filterVinculo || '__all']}
+              onOptionSelect={(_, d) => {
+                setFilterVinculo(d.optionValue === '__all' ? '' : String(d.optionValue ?? ''));
+                setPage(1);
+              }}
+              style={{ minWidth: '105px', maxWidth: '140px' }}
+            >
+              <Option value="__all">Todos los vínculos</Option>
+              {vinculoCatalogOpts.map((v) => (
+                <Option key={v.id} value={v.label}>
+                  {v.label}
+                </Option>
+              ))}
+            </Dropdown>
+
+            <Input
+              size="small"
+              aria-label="Filtrar por cargo"
+              placeholder="Cargo…"
+              value={filterCargo}
+              onChange={(_, d) => {
+                setFilterCargo(d.value);
+                setPage(1);
+              }}
+              style={{ width: '112px' }}
+            />
+
+            <Dropdown
+              size="small"
+              aria-label="Filtrar por estado de plaza"
+              value={
+                filterVacante === 'vacante'
+                  ? 'Solo vacantes'
+                  : filterVacante === 'cubierta'
+                    ? 'Solo cubiertas'
+                    : 'Plaza'
+              }
+              selectedOptions={[filterVacante]}
+              onOptionSelect={(_, d) => {
+                setFilterVacante((d.optionValue as 'all' | 'vacante' | 'cubierta') || 'all');
+                setPage(1);
+              }}
+              style={{ minWidth: '102px', width: '102px' }}
+            >
+              <Option value="all">Todas las plazas</Option>
+              <Option value="cubierta">Solo cubiertas</Option>
+              <Option value="vacante">Solo vacantes</Option>
+            </Dropdown>
+
+            <Button
+              size="small"
+              appearance={filterSoloCuadros ? 'primary' : 'outline'}
+              onClick={() => {
+                setFilterSoloCuadros((v) => !v);
+                setPage(1);
+              }}
+            >
+              Cuadros
+            </Button>
+
+            <Button
+              size="small"
+              appearance={filterAuditOnly ? 'primary' : 'outline'}
+              onClick={() => {
+                setFilterAuditOnly((v) => !v);
+                setPage(1);
+              }}
+            >
+              Auditoría
+            </Button>
+          </div>
+        }
         hiddenColumns={effectiveHiddenColumns}
         onToggleColumn={toggleColumn}
         columnAligns={prefs.columnAligns}
@@ -660,7 +1139,7 @@ export function PlantillaPage() {
             </Text>
             <Switch
               checked={prefs.showVacantes}
-              label="Mostrar plazas vacantes (gris)"
+              label="Mostrar plazas vacantes (en gris)"
               onChange={(_, d) => {
                 setPage(1);
                 updateTablePrefs('plantilla', { showVacantes: d.checked });
@@ -668,7 +1147,7 @@ export function PlantillaPage() {
             />
             <Switch
               checked={prefs.groupCuadrosAsArea}
-              label="Agrupar Cuadros como Área"
+              label="Agrupar Cuadros aparte del Área"
               onChange={(_, d) => {
                 setPage(1);
                 updateTablePrefs('plantilla', { groupCuadrosAsArea: d.checked });
@@ -676,9 +1155,42 @@ export function PlantillaPage() {
             />
             <Switch
               checked={zebraRows}
-              label="Filas alternadas (cebra)"
+              label="Filas alternadas (color suave)"
               onChange={(_, d) => setZebraRows(d.checked)}
             />
+            <Divider />
+            <Text weight="semibold" size={200} style={{ color: tokens.colorNeutralForeground3 }}>
+              Columnas fijas al desplazar a la derecha
+            </Text>
+            <RadioGroup
+              value={String(prefs.pinnedColumns)}
+              onChange={(_, d) =>
+                updateTablePrefs('plantilla', { pinnedColumns: Number(d.value) as 0 | 1 | 2 })
+              }
+            >
+              <Radio value="0" label="Ninguna" />
+              <Radio value="1" label="1 columna (# Tarjeta)" />
+              <Radio value="2" label="2 columnas (# Tarjeta y Nombre)" />
+            </RadioGroup>
+            <Divider />
+            <Text weight="semibold" size={200} style={{ color: tokens.colorNeutralForeground3 }}>
+              Mostrar nombre alternativo en vez del código
+            </Text>
+            {ALT_NAME_COLUMNS.map((ac) => (
+              <Switch
+                key={ac.key}
+                checked={Boolean(prefs.showAltNamesByColumn[ac.key])}
+                label={`Usar nombre completo en ${ac.label}`}
+                onChange={(_, d) =>
+                  updateTablePrefs('plantilla', {
+                    showAltNamesByColumn: {
+                      ...prefs.showAltNamesByColumn,
+                      [ac.key]: d.checked,
+                    },
+                  })
+                }
+              />
+            ))}
             <Divider />
             <Text weight="semibold" size={200} style={{ color: tokens.colorNeutralForeground3 }}>
               Indicadores (Etiqueta · Columna · Oculto)
@@ -696,7 +1208,7 @@ export function PlantillaPage() {
                       appearance={mode === 'tag' ? 'primary' : 'subtle'}
                       onClick={() => setIndicatorMode(ind.key, 'tag')}
                     >
-                      Tag
+                      Etiqueta
                     </Button>
                     <Button
                       size="small"
@@ -723,6 +1235,7 @@ export function PlantillaPage() {
         selectedIds={selectedIds}
         onSelectionChange={setSelectedIds}
         canEdit={canMutate}
+        onViewRow={(w) => setViewingWorker(w)}
         onEditRow={(w) => {
           setEditingWorker(w);
           setModalOpen(true);
@@ -741,67 +1254,9 @@ export function PlantillaPage() {
         onDeleteRow={(w) => {
           setDeleteTargetIds([w.id]);
           setDeleteTargetSummary(
-            `¿Eliminar a "${w.nombre}" (${w.ci || 'Sin CI'} · ${w.plaza}) del mes ${activeMonth?.label ?? ''}?`
+            `¿Eliminar a "${w.nombre}" (${w.ci || 'Sin carné'} · ${w.plaza}) del mes ${activeMonth?.label ?? ''}?`
           );
         }}
-        activeFilterCount={activeFilterCount}
-        filterPopoverContent={
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-            <Checkbox
-              checked={filterSoloCuadros}
-              label="Solo Cuadros (Dirigentes)"
-              onChange={(_, d) => {
-                setPage(1);
-                setFilterSoloCuadros(Boolean(d.checked));
-              }}
-            />
-            <Text weight="semibold" size={200}>
-              Áreas
-            </Text>
-            {areaCatalogOpts.map((est) => (
-              <Checkbox
-                key={est}
-                checked={filterAreas.includes(est)}
-                label={est}
-                onChange={() => {
-                  setPage(1);
-                  setFilterAreas((prev) =>
-                    prev.includes(est) ? prev.filter((x) => x !== est) : [...prev, est]
-                  );
-                }}
-              />
-            ))}
-            <Text weight="semibold" size={200} style={{ marginTop: '6px' }}>
-              Vínculo laboral
-            </Text>
-            {['Plantilla', 'Pluriempleo', 'Contrato Determinado', 'Misión'].map((vin) => (
-              <Checkbox
-                key={vin}
-                checked={filterVinculos.includes(vin)}
-                label={vin}
-                onChange={() => {
-                  setPage(1);
-                  setFilterVinculos((prev) =>
-                    prev.includes(vin) ? prev.filter((x) => x !== vin) : [...prev, vin]
-                  );
-                }}
-              />
-            ))}
-            <Button
-              size="small"
-              appearance="subtle"
-              onClick={() => {
-                setPage(1);
-                setFilterAreas([]);
-                setFilterVinculos([]);
-                setFilterSoloCuadros(false);
-                setPlantillaQuickFilter(null);
-              }}
-            >
-              Limpiar filtros
-            </Button>
-          </div>
-        }
         quickFilterTags={
           searchText.trim() || plantillaQuickFilter || activeFilterCount > 0 ? (
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', flexWrap: 'wrap' }}>
@@ -819,20 +1274,6 @@ export function PlantillaPage() {
                   Filtro: {plantillaQuickFilter.label}
                 </Button>
               )}
-              {filterSoloCuadros && (
-                <Button
-                  size="small"
-                  appearance="subtle"
-                  icon={<DismissRegular />}
-                  iconPosition="after"
-                  onClick={() => {
-                    setPage(1);
-                    setFilterSoloCuadros(false);
-                  }}
-                >
-                  Solo Cuadros
-                </Button>
-              )}
               {searchText.trim() && (
                 <Button
                   size="small"
@@ -848,19 +1289,8 @@ export function PlantillaPage() {
                 </Button>
               )}
               {(activeFilterCount > 0 || searchText.trim()) && (
-                <Button
-                  size="small"
-                  appearance="subtle"
-                  onClick={() => {
-                    setSearchText('');
-                    setFilterAreas([]);
-                    setFilterVinculos([]);
-                    setFilterSoloCuadros(false);
-                    setPlantillaQuickFilter(null);
-                    setPage(1);
-                  }}
-                >
-                  Limpiar todo
+                <Button size="small" appearance="subtle" onClick={clearAllFilters}>
+                  Limpiar filtros
                 </Button>
               )}
             </span>
@@ -893,7 +1323,7 @@ export function PlantillaPage() {
                     const one = workers.find((w) => w.id === selectedIds[0]);
                     setDeleteTargetSummary(
                       one
-                        ? `¿Eliminar a "${one.nombre}" (${one.ci || 'Sin CI'} · ${one.plaza}) del mes ${activeMonth?.label ?? ''}?`
+                        ? `¿Eliminar a "${one.nombre}" (${one.ci || 'Sin carné'} · ${one.plaza}) del mes ${activeMonth?.label ?? ''}?`
                         : `¿Eliminar el registro seleccionado del mes ${activeMonth?.label ?? ''}?`
                     );
                   } else {
@@ -936,7 +1366,7 @@ export function PlantillaPage() {
         footerLeftExtra={
           filteredCount > PAGE_SIZE || page > 1 ? (
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-              <span>· Total mes SQLite: {formatIntegerLocale(totalCount)}</span>
+              <span>· Total del mes: {formatIntegerLocale(totalCount)}</span>
               <Button
                 size="small"
                 appearance="subtle"
@@ -958,27 +1388,37 @@ export function PlantillaPage() {
               />
             </span>
           ) : totalCount !== workers.length ? (
-            <span>· Total mes SQLite: {formatIntegerLocale(totalCount)}</span>
+            <span>· Total del mes: {formatIntegerLocale(totalCount)}</span>
           ) : null
         }
-        footerTotalLabel="Nómina filtrada (SQLite)"
+        footerTotalLabel="Nómina filtrada"
         footerTotalValue={formatCubanCents(grandTotalCents, true)}
         emptyTitle={
           months.length === 0
-            ? 'No hay meses creados en SQLite'
+            ? 'No hay meses creados todavía'
             : searchText.trim() || activeFilterCount > 0
               ? 'Sin resultados para la búsqueda o filtros activos'
               : 'Sin trabajadores registrados en este mes'
         }
         emptyDescription={
           months.length === 0
-            ? 'Cree un mes desde la pestaña Meses o importe un Excel desde Administración.'
+            ? 'Cree un mes desde la sección Meses o importe un archivo Excel desde Administración.'
             : searchText.trim() || activeFilterCount > 0
-              ? 'Ningún registro coincide con el criterio actual. Pulse "Limpiar todo" para ver la nómina completa del mes.'
+              ? 'Ningún registro coincide con el criterio actual. Pulse "Limpiar filtros" para ver la nómina completa.'
               : canMutate
-                ? 'Agregue un trabajador manualmente o importe una hoja Excel desde Administración.'
+                ? 'Agregue un trabajador manualmente o importe un archivo Excel desde Administración.'
                 : 'Seleccione otro mes o ajuste los filtros.'
         }
+      />
+
+      <WorkerCardModal
+        open={Boolean(viewingWorker)}
+        worker={viewingWorker}
+        institutionName={systemUi?.institutionName || 'Hospital Provincial de Salud'}
+        monthLabel={activeMonth?.label}
+        catalogs={catalogs}
+        schema={schema}
+        onClose={() => setViewingWorker(null)}
       />
 
       <WorkerModal
@@ -1026,7 +1466,7 @@ export function PlantillaPage() {
                     pushBanner({
                       intent: 'error',
                       title: 'No se pudo eliminar',
-                      body: err instanceof Error ? err.message : 'Error eliminando registros.',
+                      body: err instanceof Error ? err.message : 'Intente nuevamente.',
                     });
                   }
                 }}

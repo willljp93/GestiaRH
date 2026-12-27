@@ -9,7 +9,7 @@ use uuid::Uuid;
 use crate::error::{RhError, RhResult};
 use crate::models::{BackupInfo, RestoreBackupResult, ESTAMENTOS};
 
-const CURRENT_SCHEMA_VERSION: i64 = 5;
+const CURRENT_SCHEMA_VERSION: i64 = 6;
 
 const CORE_TABLES: &[&str] = &[
     "users",
@@ -648,6 +648,90 @@ pub fn run_migrations(conn: &Connection) -> RhResult<()> {
         tx.commit()?;
     }
 
+    if current < 6 {
+        let tx = conn.unchecked_transaction()?;
+        if has_table(&tx, "catalogs")? {
+            if !has_column(&tx, "catalogs", "description")? {
+                tx.execute(
+                    "ALTER TABLE catalogs ADD COLUMN description TEXT NOT NULL DEFAULT ''",
+                    [],
+                )?;
+            }
+            if !has_column(&tx, "catalogs", "alt_name")? {
+                tx.execute(
+                    "ALTER TABLE catalogs ADD COLUMN alt_name TEXT NOT NULL DEFAULT ''",
+                    [],
+                )?;
+            }
+
+            let cat_defaults = [
+                ("C", "Cuadro", "Personal con funciones de dirección"),
+                ("T", "Técnico", "Personal técnico y profesional"),
+                ("S", "Servicio", "Personal de servicios de apoyo"),
+                ("O", "Operario", "Personal operario"),
+                ("A", "Administrativo", "Personal administrativo"),
+            ];
+            for (code, alt, desc) in cat_defaults {
+                tx.execute(
+                    "UPDATE catalogs
+                     SET alt_name = CASE WHEN trim(alt_name) = '' THEN ?1 ELSE alt_name END,
+                         description = CASE WHEN trim(description) = '' THEN ?2 ELSE description END
+                     WHERE catalog_key = 'categorias' AND code = ?3",
+                    params![alt, desc, code],
+                )?;
+            }
+
+            let grupo_defaults = [
+                ("IV", "Grupo 4", "Escala salarial IV (nivel básico)"),
+                ("V", "Grupo 5", "Escala salarial V"),
+                ("VI", "Grupo 6", "Escala salarial VI"),
+                ("VII", "Grupo 7", "Escala salarial VII"),
+                ("VIII", "Grupo 8", "Escala salarial VIII"),
+                ("IX", "Grupo 9", "Escala salarial IX"),
+                ("X", "Grupo 10", "Escala salarial X"),
+                ("XI", "Grupo 11", "Escala salarial XI"),
+                ("XII", "Grupo 12", "Escala salarial XII"),
+                ("XIII", "Grupo 13", "Escala salarial XIII"),
+                ("XIV", "Grupo 14", "Escala salarial XIV"),
+                ("XV", "Grupo 15", "Escala salarial XV"),
+                ("XVI", "Grupo 16", "Escala salarial XVI"),
+                ("XVII", "Grupo 17", "Escala salarial XVII"),
+                ("XVIII", "Grupo 18", "Escala salarial XVIII"),
+                ("XIX", "Grupo 19", "Escala salarial XIX"),
+                ("XX", "Grupo 20", "Escala salarial XX"),
+                ("XXI", "Grupo 21", "Escala salarial XXI"),
+                ("XXII", "Grupo 22", "Escala salarial XXII"),
+                ("XXIII", "Grupo 23", "Escala salarial XXIII"),
+                ("XXIV", "Grupo 24", "Escala salarial XXIV"),
+                ("XXV", "Grupo 25", "Escala salarial XXV"),
+            ];
+            for (code, alt, desc) in grupo_defaults {
+                tx.execute(
+                    "UPDATE catalogs
+                     SET alt_name = CASE WHEN trim(alt_name) = '' THEN ?1 ELSE alt_name END,
+                         description = CASE WHEN trim(description) = '' THEN ?2 ELSE description END
+                     WHERE catalog_key = 'grupos' AND code = ?3",
+                    params![alt, desc, code],
+                )?;
+            }
+        }
+
+        if has_table(&tx, "schema_columns")? {
+            tx.execute(
+                "UPDATE schema_columns SET locked_base = 0 WHERE key IN ('prov_r', 'prov_s')",
+                [],
+            )?;
+        }
+
+        let description = "Descripción y nombre alternativo en catálogos, y liberación de Provisional R/S v6";
+        let applied_at = Utc::now().to_rfc3339();
+        tx.execute(
+            "INSERT INTO schema_migrations (version, description, applied_at) VALUES (?1, ?2, ?3)",
+            params![6_i64, description, applied_at],
+        )?;
+        tx.commit()?;
+    }
+
     Ok(())
 }
 
@@ -1236,7 +1320,7 @@ fn seed_default_schema_and_catalogs(conn: &Connection) -> RhResult<()> {
             key: "prov_r",
             label: "Provisional R",
             field_type: "money",
-            note: "Columna R sin encabezado (renombrable)",
+            note: "Columna R sin encabezado fijo (puede renombrarla u ocultarla)",
             sort_order: 180,
             visible: 1,
             sums_to_total: 1,
@@ -1246,13 +1330,13 @@ fn seed_default_schema_and_catalogs(conn: &Connection) -> RhResult<()> {
             catalog_key: None,
             width: 110,
             exportable: 1,
-            locked_base: 1,
+            locked_base: 0,
         },
         BaseColumnSeed {
             key: "prov_s",
             label: "Provisional S",
             field_type: "money",
-            note: "Columna S sin encabezado (renombrable)",
+            note: "Columna S sin encabezado fijo (puede renombrarla u ocultarla)",
             sort_order: 190,
             visible: 1,
             sums_to_total: 1,
@@ -1262,7 +1346,7 @@ fn seed_default_schema_and_catalogs(conn: &Connection) -> RhResult<()> {
             catalog_key: None,
             width: 110,
             exportable: 1,
-            locked_base: 1,
+            locked_base: 0,
         },
         BaseColumnSeed {
             key: "as_doc",
@@ -1414,12 +1498,12 @@ fn seed_default_schema_and_catalogs(conn: &Connection) -> RhResult<()> {
         )?;
     }
 
-    for (idx, (code, label)) in [
-        ("C", "Cuadros"),
-        ("T", "Técnicos"),
-        ("S", "Servicios"),
-        ("O", "Operarios"),
-        ("A", "Administrativos"),
+    for (idx, (code, label, alt, desc)) in [
+        ("C", "Cuadros", "Cuadro", "Personal con funciones de dirección"),
+        ("T", "Técnicos", "Técnico", "Personal técnico y profesional"),
+        ("S", "Servicios", "Servicio", "Personal de servicios de apoyo"),
+        ("O", "Operarios", "Operario", "Personal operario"),
+        ("A", "Administrativos", "Administrativo", "Personal administrativo"),
     ]
     .iter()
     .enumerate()
@@ -1427,9 +1511,9 @@ fn seed_default_schema_and_catalogs(conn: &Connection) -> RhResult<()> {
         let id = format!("cat-{code}");
         let ord = (idx as i64 + 1) * 10;
         conn.execute(
-            "INSERT OR IGNORE INTO catalogs (id, catalog_key, code, label, sort_order, active)
-             VALUES (?1, 'categorias', ?2, ?3, ?4, 1)",
-            params![id, code, label, ord],
+            "INSERT OR IGNORE INTO catalogs (id, catalog_key, code, label, sort_order, active, alt_name, description)
+             VALUES (?1, 'categorias', ?2, ?3, ?4, 1, ?5, ?6)",
+            params![id, code, label, ord, alt, desc],
         )?;
     }
 

@@ -17,6 +17,8 @@ import {
   ArrowLeftRegular,
   CheckmarkCircleRegular,
   CopyRegular,
+  EyeOffRegular,
+  EyeRegular,
   KeyResetRegular,
   KeyRegular,
   PersonAddRegular,
@@ -27,7 +29,7 @@ import {
 import { AppIcon } from './AppIcon';
 import { dataAdapter, IS_TAURI_RUNTIME } from '../api/adapter';
 import { useLoginProfilesQuery, useSystemUiSettingsQuery } from '../api/hooks';
-import { APP_BUILD, APP_VERSION, type LoginUserProfile, type SessionInfo } from '../api/types';
+import { APP_VERSION, type LoginUserProfile, type SessionInfo } from '../api/types';
 
 const useStyles = makeStyles({
   backdrop: {
@@ -173,6 +175,9 @@ export function AuthGate({ onAuthenticated, forceChangeSession, onLogout }: Auth
   const [error, setError] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [showPwd, setShowPwd] = useState(false);
+  const [showConfirmPwd, setShowConfirmPwd] = useState(false);
+  const [showNewPwd, setShowNewPwd] = useState(false);
 
   const pickerEnabled = (sysUiSettings?.loginPickerEnabled ?? true) && profiles.length > 0;
   const showAvatars = sysUiSettings?.showAvatarsInLogin ?? true;
@@ -402,7 +407,7 @@ export function AuthGate({ onAuthenticated, forceChangeSession, onLogout }: Auth
           <AppIcon size={58} />
           <div className={styles.brandTitles}>
             <Text size={600} weight="semibold">
-              RH Salud Tauri
+              RH Salud
             </Text>
             <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
               {institutionSubtitle}
@@ -413,8 +418,8 @@ export function AuthGate({ onAuthenticated, forceChangeSession, onLogout }: Auth
         {!IS_TAURI_RUNTIME && (
           <MessageBar intent="info" layout="multiline">
             <MessageBarBody>
-              <MessageBarTitle>Acceso de vista previa web</MessageBarTitle>
-              Entorno interactivo con datos 100% ficticios. En la app Windows real no existe modo demo ni claves prellenadas.
+              <MessageBarTitle>Vista de prueba</MessageBarTitle>
+              Pantalla de revisión con datos de ejemplo. No contiene información real de personal.
             </MessageBarBody>
           </MessageBar>
         )}
@@ -432,15 +437,15 @@ export function AuthGate({ onAuthenticated, forceChangeSession, onLogout }: Auth
         )}
 
         {mode === 'checking' && (
-          <Text size={300}>Verificando base SQLite local…</Text>
+          <Text size={300}>Preparando el sistema…</Text>
         )}
 
         {mode === 'bootstrap' && (
           <form className={styles.form} onSubmit={handleBootstrap}>
             <MessageBar intent="warning" layout="multiline">
               <MessageBarBody>
-                <MessageBarTitle>Primer arranque — Administrador inicial</MessageBarTitle>
-                No existen usuarios en la base SQLite local. Cree la cuenta Administradora inicial. Se generará un código único de recuperación.
+                <MessageBarTitle>Primer uso — Crear cuenta administradora</MessageBarTitle>
+                Aún no hay usuarios registrados. Cree su usuario administrador y guarde el código de recuperación que se mostrará al final.
               </MessageBarBody>
             </MessageBar>
             <Field label="Usuario administrador *">
@@ -461,8 +466,18 @@ export function AuthGate({ onAuthenticated, forceChangeSession, onLogout }: Auth
             </Field>
             <Field label="Contraseña (mín. 8 caracteres) *">
               <Input
-                type="password"
+                type={showPwd ? 'text' : 'password'}
                 contentBefore={<KeyRegular />}
+                contentAfter={
+                  <Button
+                    type="button"
+                    size="small"
+                    appearance="transparent"
+                    icon={showPwd ? <EyeOffRegular /> : <EyeRegular />}
+                    aria-label={showPwd ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+                    onClick={() => setShowPwd((v) => !v)}
+                  />
+                }
                 value={password}
                 onChange={(_, d) => setPassword(d.value)}
                 autoComplete="new-password"
@@ -470,8 +485,18 @@ export function AuthGate({ onAuthenticated, forceChangeSession, onLogout }: Auth
             </Field>
             <Field label="Confirmar contraseña *">
               <Input
-                type="password"
+                type={showConfirmPwd ? 'text' : 'password'}
                 contentBefore={<KeyRegular />}
+                contentAfter={
+                  <Button
+                    type="button"
+                    size="small"
+                    appearance="transparent"
+                    icon={showConfirmPwd ? <EyeOffRegular /> : <EyeRegular />}
+                    aria-label={showConfirmPwd ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+                    onClick={() => setShowConfirmPwd((v) => !v)}
+                  />
+                }
                 value={confirmPassword}
                 onChange={(_, d) => setConfirmPassword(d.value)}
                 autoComplete="new-password"
@@ -594,20 +619,30 @@ export function AuthGate({ onAuthenticated, forceChangeSession, onLogout }: Auth
                 </div>
 
                 {IS_TAURI_RUNTIME ? (
-                  <Field label="Contraseña de la aplicación">
+                  <Field label="Contraseña">
                     <Input
-                      type="password"
+                      type={showPwd ? 'text' : 'password'}
                       autoFocus
                       contentBefore={<KeyRegular />}
+                      contentAfter={
+                        <Button
+                          type="button"
+                          size="small"
+                          appearance="transparent"
+                          icon={showPwd ? <EyeOffRegular /> : <EyeRegular />}
+                          aria-label={showPwd ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+                          onClick={() => setShowPwd((v) => !v)}
+                        />
+                      }
                       value={password}
                       onChange={(_, d) => setPassword(d.value)}
-                      placeholder="Escriba su clave de la app"
+                      placeholder="Escriba su contraseña"
                       autoComplete="current-password"
                     />
                   </Field>
                 ) : (
                   <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
-                    Vista previa web: este perfil entra sin contraseña real usando datos ficticios.
+                    Vista de prueba: entre directamente para revisar esta cuenta con datos de ejemplo.
                   </Text>
                 )}
 
@@ -623,7 +658,7 @@ export function AuthGate({ onAuthenticated, forceChangeSession, onLogout }: Auth
             )}
 
             <Text size={100} style={{ color: tokens.colorNeutralForeground3, textAlign: 'center' }}>
-              Selector visual de cuentas de la aplicación (no usa Windows Hello ni clave de Windows).
+              Elija su cuenta del sistema para ingresar.
             </Text>
 
             <div style={{ display: 'flex', justifyContent: 'center', gap: '8px', flexWrap: 'wrap' }}>
@@ -677,11 +712,21 @@ export function AuthGate({ onAuthenticated, forceChangeSession, onLogout }: Auth
             </Field>
             <Field label="Contraseña">
               <Input
-                type="password"
+                type={showPwd ? 'text' : 'password'}
                 contentBefore={<KeyRegular />}
+                contentAfter={
+                  <Button
+                    type="button"
+                    size="small"
+                    appearance="transparent"
+                    icon={showPwd ? <EyeOffRegular /> : <EyeRegular />}
+                    aria-label={showPwd ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+                    onClick={() => setShowPwd((v) => !v)}
+                  />
+                }
                 value={password}
                 onChange={(_, d) => setPassword(d.value)}
-                placeholder="Sin clave prellenada"
+                placeholder="Escriba su contraseña"
                 autoComplete="current-password"
               />
             </Field>
@@ -749,7 +794,17 @@ export function AuthGate({ onAuthenticated, forceChangeSession, onLogout }: Auth
             </Field>
             <Field label="Nueva contraseña (mín. 8 caracteres) *">
               <Input
-                type="password"
+                type={showNewPwd ? 'text' : 'password'}
+                contentAfter={
+                  <Button
+                    type="button"
+                    size="small"
+                    appearance="transparent"
+                    icon={showNewPwd ? <EyeOffRegular /> : <EyeRegular />}
+                    aria-label={showNewPwd ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+                    onClick={() => setShowNewPwd((v) => !v)}
+                  />
+                }
                 value={password}
                 onChange={(_, d) => setPassword(d.value)}
                 autoComplete="new-password"
@@ -757,7 +812,17 @@ export function AuthGate({ onAuthenticated, forceChangeSession, onLogout }: Auth
             </Field>
             <Field label="Confirmar nueva contraseña *">
               <Input
-                type="password"
+                type={showConfirmPwd ? 'text' : 'password'}
+                contentAfter={
+                  <Button
+                    type="button"
+                    size="small"
+                    appearance="transparent"
+                    icon={showConfirmPwd ? <EyeOffRegular /> : <EyeRegular />}
+                    aria-label={showConfirmPwd ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+                    onClick={() => setShowConfirmPwd((v) => !v)}
+                  />
+                }
                 value={confirmPassword}
                 onChange={(_, d) => setConfirmPassword(d.value)}
                 autoComplete="new-password"
@@ -791,7 +856,17 @@ export function AuthGate({ onAuthenticated, forceChangeSession, onLogout }: Auth
             {needsCurrentPasswordInput && (
               <Field label="Contraseña actual o temporal *">
                 <Input
-                  type="password"
+                  type={showPwd ? 'text' : 'password'}
+                  contentAfter={
+                    <Button
+                      type="button"
+                      size="small"
+                      appearance="transparent"
+                      icon={showPwd ? <EyeOffRegular /> : <EyeRegular />}
+                      aria-label={showPwd ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+                      onClick={() => setShowPwd((v) => !v)}
+                    />
+                  }
                   value={password}
                   onChange={(_, d) => setPassword(d.value)}
                   autoComplete="current-password"
@@ -800,7 +875,17 @@ export function AuthGate({ onAuthenticated, forceChangeSession, onLogout }: Auth
             )}
             <Field label="Nueva contraseña (mín. 8 caracteres) *">
               <Input
-                type="password"
+                type={showNewPwd ? 'text' : 'password'}
+                contentAfter={
+                  <Button
+                    type="button"
+                    size="small"
+                    appearance="transparent"
+                    icon={showNewPwd ? <EyeOffRegular /> : <EyeRegular />}
+                    aria-label={showNewPwd ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+                    onClick={() => setShowNewPwd((v) => !v)}
+                  />
+                }
                 value={recoveryInput}
                 onChange={(_, d) => setRecoveryInput(d.value)}
                 autoComplete="new-password"
@@ -808,7 +893,17 @@ export function AuthGate({ onAuthenticated, forceChangeSession, onLogout }: Auth
             </Field>
             <Field label="Confirmar nueva contraseña *">
               <Input
-                type="password"
+                type={showConfirmPwd ? 'text' : 'password'}
+                contentAfter={
+                  <Button
+                    type="button"
+                    size="small"
+                    appearance="transparent"
+                    icon={showConfirmPwd ? <EyeOffRegular /> : <EyeRegular />}
+                    aria-label={showConfirmPwd ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+                    onClick={() => setShowConfirmPwd((v) => !v)}
+                  />
+                }
                 value={confirmPassword}
                 onChange={(_, d) => setConfirmPassword(d.value)}
                 autoComplete="new-password"
@@ -843,7 +938,7 @@ export function AuthGate({ onAuthenticated, forceChangeSession, onLogout }: Auth
               Código de recuperación (se muestra una sola vez)
             </Text>
             <Text size={200} style={{ color: tokens.colorNeutralForeground2 }}>
-              Guarde este código en un lugar seguro. Se almacena únicamente como hash Argon2id y permite recuperar acceso sin servidor de correo.
+              Guarde este código en un lugar seguro. Se protege de forma cifrada y le permitirá recuperar el acceso si olvida su contraseña.
             </Text>
             <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
               <Input
@@ -878,7 +973,7 @@ export function AuthGate({ onAuthenticated, forceChangeSession, onLogout }: Auth
 
         {!IS_TAURI_RUNTIME && mode === 'login' && (
           <>
-            <Divider>Vista previa ficticia</Divider>
+            <Divider>Acceso rápido de prueba</Divider>
             <div className={styles.previewRow}>
               <div className={styles.previewButtons}>
                 <Button
@@ -886,14 +981,14 @@ export function AuthGate({ onAuthenticated, forceChangeSession, onLogout }: Auth
                   disabled={loading}
                   onClick={() => handlePreviewEnter('admin', true)}
                 >
-                  Admin ficticio
+                  Administrador
                 </Button>
                 <Button
                   appearance="outline"
                   disabled={loading}
                   onClick={() => handlePreviewEnter('reader', true)}
                 >
-                  Lector ficticio
+                  Solo lectura
                 </Button>
               </div>
               <Button
@@ -910,8 +1005,8 @@ export function AuthGate({ onAuthenticated, forceChangeSession, onLogout }: Auth
         )}
 
         <div className={styles.metaFooter}>
-          <span>v{APP_VERSION} · {APP_BUILD}</span>
-          <span>SQLite local · Argon2id</span>
+          <span>RH Salud · Versión {APP_VERSION}</span>
+          <span>Datos guardados en este equipo</span>
         </div>
       </Card>
     </div>

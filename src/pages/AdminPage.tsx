@@ -166,8 +166,8 @@ const SECTIONS = [
   { key: 'esquema', group: 'Datos', label: 'Esquema fijo', desc: 'Columnas, tipos, orden, visibilidad, origen Excel y suma al total. Columnas base protegidas.', icon: <BoardRegular fontSize={18} /> },
   { key: 'usuarios', group: 'Aplicación', label: 'Usuarios y permisos', desc: 'Cuentas Administrador y Solo lectura, avatares circulares, reseteo de clave y bitácora.', icon: <PeopleRegular fontSize={18} /> },
   { key: 'excel', group: 'Aplicación', label: 'Importar / Exportar', desc: 'Asistente guiado .xlsx (5 pasos) y exportación .xlsx con subtotales, filtros y vacantes.', icon: <DatabaseRegular fontSize={18} /> },
-  { key: 'dashboard-cfg', group: 'Aplicación', label: 'Editar dashboard', desc: 'Acceso rápido a la configuración de tarjetas KPI y gráficos ECharts.', icon: <BoardRegular fontSize={18} /> },
-  { key: 'peligro', group: 'Aplicación', label: 'Zona peligrosa', desc: 'Operaciones destructivas con respaldo verificado previo obligatorio y confirmación textual.', icon: <WarningRegular fontSize={18} /> },
+  { key: 'dashboard-cfg', group: 'Aplicación', label: 'Editar resumen', desc: 'Acceso rápido para personalizar las tarjetas y gráficos del Resumen.', icon: <BoardRegular fontSize={18} /> },
+  { key: 'peligro', group: 'Aplicación', label: 'Zona peligrosa', desc: 'Acciones delicadas con copia de seguridad automática previa y confirmación escrita.', icon: <WarningRegular fontSize={18} /> },
 ] as const;
 
 const CATALOG_LABELS: Record<CatalogItem['catalogKey'], string> = {
@@ -284,9 +284,11 @@ export function AdminPage() {
 
   const catCols = useMemo<DataColumnDef<CatalogItem>[]>(
     () => [
-      { id: 'code', accessorKey: 'code', header: 'Código', meta: { label: 'Código', defaultWidth: 95, align: 'center' } satisfies DataTableColumnMeta },
-      { id: 'label', accessorKey: 'label', header: 'Nombre / Opción', meta: { label: 'Nombre', defaultWidth: 260, isName: true } satisfies DataTableColumnMeta },
-      { id: 'active', accessorKey: 'active', header: 'Estado', meta: { label: 'Estado', defaultWidth: 95, align: 'center' } satisfies DataTableColumnMeta, cell: ({ getValue }) => (getValue() ? 'Activo' : 'Inactivo') },
+      { id: 'code', accessorKey: 'code', header: 'Código', meta: { label: 'Código', defaultWidth: 90, align: 'center' } satisfies DataTableColumnMeta },
+      { id: 'label', accessorKey: 'label', header: 'Nombre / Opción', meta: { label: 'Nombre', defaultWidth: 210, isName: true } satisfies DataTableColumnMeta },
+      { id: 'altName', accessorKey: 'altName', header: 'Nombre alternativo', meta: { label: 'Nombre alternativo', defaultWidth: 185 } satisfies DataTableColumnMeta, cell: ({ getValue }) => String(getValue() ?? '') || '—' },
+      { id: 'description', accessorKey: 'description', header: 'Descripción', meta: { label: 'Descripción', defaultWidth: 220 } satisfies DataTableColumnMeta, cell: ({ getValue }) => String(getValue() ?? '') || '—' },
+      { id: 'active', accessorKey: 'active', header: 'Estado', meta: { label: 'Estado', defaultWidth: 85, align: 'center' } satisfies DataTableColumnMeta, cell: ({ getValue }) => (getValue() ? 'Activo' : 'Inactivo') },
     ],
     []
   );
@@ -456,8 +458,8 @@ export function AdminPage() {
       setDangerText('');
       pushBanner({
         intent: 'warning',
-        title: 'Operación ejecutada tras respaldo verificado',
-        body: `Respaldo: ${backup?.path ?? 'verificado'} · SHA-256: ${backup?.sha256.slice(0, 14)}…`,
+        title: 'Acción completada con copia de seguridad',
+        body: `Se guardó una copia de seguridad previa en: ${backup?.path ?? 'carpeta de respaldos'}.`,
       });
     } catch (err) {
       pushBanner({
@@ -520,7 +522,7 @@ export function AdminPage() {
           Administración
         </Text>
         <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
-          Configuración exclusiva de Administrador · Permisos verificados en Rust (rh-core)
+          Configuración exclusiva para cuentas de Administrador
         </Text>
       </div>
 
@@ -1038,14 +1040,14 @@ export function AdminPage() {
                   Importar desde Excel (.xlsx) — Asistente guiado
                 </Text>
                 <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
-                  Flujo en 5 pasos: análisis de columnas/separadores, diferencias contra SQLite, elección independiente (Mes, Catálogos, Escalas o Esquema), estrategia fusionar/reemplazar y vista previa por Área.
+                  Asistente en 5 pasos: revisar archivo, comparar diferencias, elegir qué importar, combinar o reemplazar, y confirmar por Área.
                 </Text>
               </div>
             </div>
 
             <MessageBar intent="info" layout="multiline">
               <MessageBarBody>
-                Detecta filas separadoras sin convertirlas en trabajadores, asigna Áreas reales a bloques heredados «CUADROS», acepta vacantes con CI vacío y crea un respaldo SQLite SHA-256 previo antes de escribir.
+                Omite encabezados de área para no crear trabajadores falsos, mantiene a los Cuadros dentro de su Área real, acepta plazas vacantes sin carné y crea una copia de seguridad automática antes de guardar.
               </MessageBarBody>
             </MessageBar>
 
@@ -1207,9 +1209,9 @@ export function AdminPage() {
             </div>
 
             <div className={styles.dangerCard}>
-              <Text weight="semibold" size={400}>Restablecer base de datos entera</Text>
+              <Text weight="semibold" size={400}>Restablecer todos los datos</Text>
               <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
-                Genera respaldo verificado SHA-256 obligatorio y reinicia plantilla, meses y auditoría (conserva usuarios y esquema).
+                Guarda una copia de seguridad automática y borra plantilla, meses y auditoría (conserva usuarios y columnas).
               </Text>
               <Button
                 appearance="primary"
@@ -1238,23 +1240,23 @@ export function AdminPage() {
                     pushBanner({
                       intent: 'success',
                       title: 'Respaldo verificado creado',
-                      body: `${b.path} · SHA-256: ${b.sha256.slice(0, 14)}… (${b.verifiedTables})`,
+                      body: `${b.path} (${b.verifiedTables})`,
                     });
                   } catch (err) {
                     pushBanner({
                       intent: 'error',
-                      title: 'Falló el respaldo',
-                      body: err instanceof Error ? err.message : 'Error creando respaldo SQLite.',
+                      title: 'No se pudo crear la copia de seguridad',
+                      body: err instanceof Error ? err.message : 'Intente nuevamente.',
                     });
                   }
                 }}
               >
-                Crear respaldo verificado ahora
+                Crear copia de seguridad ahora
               </Button>
             </div>
             {backups.length === 0 ? (
               <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
-                Aún no se han ejecutado respaldos registrados en SQLite.
+                Aún no se han guardado copias de seguridad.
               </Text>
             ) : (
               backups.slice(0, 8).map((b) => (
@@ -1263,7 +1265,7 @@ export function AdminPage() {
                   style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}
                 >
                   <Text size={200} className="mono-num" style={{ flex: 1 }}>
-                    {b.integrityOk ? 'OK' : 'ERR'} · {b.path} · {b.verifiedTables} · sha256:{b.sha256.slice(0, 12)}… · {formatDateTimeLocale(b.createdAt)}
+                    {b.integrityOk ? 'Correcta' : 'Revisar'} · {b.path} · {b.verifiedTables} · {formatDateTimeLocale(b.createdAt)}
                   </Text>
                   <Button
                     size="small"
@@ -1286,10 +1288,10 @@ export function AdminPage() {
               Restaurar respaldo verificado
             </Text>
             <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
-              Valida existencia, SHA-256 (si se especifica), integridad SQLite y tablas base. Antes de sustituir la base activa se crea un respaldo previo automático, y ante cualquier fallo se revierte sin afectar los datos actuales. Al finalizar se cierran todas las sesiones.
+              Comprueba que la copia de seguridad esté sana antes de restaurarla. Antes de reemplazar los datos actuales se guarda otra copia automática, y si algo falla no se pierde información. Al terminar se cerrarán las sesiones abiertas.
             </Text>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: '8px', alignItems: 'end' }}>
-              <Field label="Ruta del archivo de respaldo (.sqlite)">
+              <Field label="Ubicación del archivo de copia de seguridad">
                 <Input
                   value={restorePath}
                   onChange={(_, d) => setRestorePath(d.value)}
@@ -1319,11 +1321,11 @@ export function AdminPage() {
               </Button>
             </div>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
-              <Field label="SHA-256 esperado (opcional)">
+              <Field label="Código de verificación (opcional)">
                 <Input
                   value={restoreSha}
                   onChange={(_, d) => setRestoreSha(d.value)}
-                  placeholder="Se autocompleta al elegir de la lista"
+                  placeholder="Se completa solo al elegir de la lista"
                   className="mono-num"
                 />
               </Field>
@@ -1396,6 +1398,20 @@ export function AdminPage() {
                     onChange={(_, d) => setCatModal({ ...catModal, label: d.value })}
                   />
                 </Field>
+                <Field label="Nombre alternativo (se muestra en Plantilla si activa la opción en la tuerquita)">
+                  <Input
+                    value={catModal.altName ?? ''}
+                    placeholder="Ej. Técnicos, Grupo 11…"
+                    onChange={(_, d) => setCatModal({ ...catModal, altName: d.value })}
+                  />
+                </Field>
+                <Field label="Descripción (aparece al pasar el cursor en Plantilla)">
+                  <Input
+                    value={catModal.description ?? ''}
+                    placeholder="Ej. Personal técnico de nivel medio"
+                    onChange={(_, d) => setCatModal({ ...catModal, description: d.value })}
+                  />
+                </Field>
                 <Field label="Orden">
                   <Input
                     type="number"
@@ -1422,6 +1438,8 @@ export function AdminPage() {
                         ...catModal,
                         code: catModal.code.trim(),
                         label: catModal.label.trim(),
+                        altName: catModal.altName?.trim() || '',
+                        description: catModal.description?.trim() || '',
                       });
                       setCatModal(null);
                     } catch (err) {
@@ -1725,7 +1743,7 @@ export function AdminPage() {
             <DialogTitle>Confirmación fuerte obligatoria</DialogTitle>
             <DialogContent style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
               <Text>
-                Se generará y verificará un respaldo SQLite antes de ejecutar esta acción. Escriba exactamente{' '}
+                Se guardará una copia de seguridad antes de ejecutar esta acción. Escriba exactamente{' '}
                 <strong>{expectedPhrase}</strong> para confirmar:
               </Text>
               <Input

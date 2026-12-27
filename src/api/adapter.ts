@@ -67,7 +67,7 @@ import { useAppStore } from '../store/useAppStore';
 export const IS_TAURI_RUNTIME =
   typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 
-const STORAGE_KEY = 'rh_salud_preview_state_v3';
+const STORAGE_KEY = 'rh_salud_preview_state_v4';
 
 interface PreviewDatabase {
   users: UserAccount[];
@@ -110,7 +110,7 @@ function parseTauriError(err: unknown): Error {
     }
   }
   if (err instanceof Error) return err;
-  return new Error('Error inesperado al comunicarse con el núcleo Rust.');
+  return new Error('Ocurrió un problema inesperado. Intente nuevamente.');
 }
 
 async function tauriInvoke<T>(
@@ -201,20 +201,26 @@ function computePreviewMetric(widget: DashboardWidget, workers: WorkerRecord[]):
     widget.filterKey && widget.filterValue !== undefined && widget.filterValue !== ''
       ? workers.filter((w) => {
           const fk = widget.filterKey!;
-          if (fk === 'estamento') return w.estamento === widget.filterValue;
-          if (fk === 'vinculo') return w.vinculo === widget.filterValue;
-          if (fk === 'grupo') return w.grupo === widget.filterValue;
-          if (fk === 'categoria') return w.categoria === widget.filterValue;
-          if (fk === 'cargo') return w.cargo === widget.filterValue;
-          if (fk === 'plaza') return w.plaza === widget.filterValue;
-          if (fk === 'plazaOcupada') return String(w.plazaOcupada) === widget.filterValue;
-          if (fk === 'esCuadro') return String(w.esCuadro) === widget.filterValue;
-          return String(w.fields[fk] ?? '') === widget.filterValue;
+          const want = widget.filterValue!.trim().toLowerCase();
+          const wantBool = want === 'si' || want === 'sí' || want === 'true' || want === '1';
+          if (fk === 'estamento' || fk === 'area') return w.estamento.toLowerCase() === want;
+          if (fk === 'vinculo') return w.vinculo.toLowerCase() === want;
+          if (fk === 'grupo') return w.grupo.toLowerCase() === want;
+          if (fk === 'categoria') return w.categoria.toLowerCase() === want;
+          if (fk === 'cargo') return w.cargo.toLowerCase() === want;
+          if (fk === 'plaza') return w.plaza.toLowerCase() === want;
+          if (fk === 'plazaOcupada' || fk === 'plaza_ocupada') return w.plazaOcupada === wantBool;
+          if (fk === 'esCuadro' || fk === 'es_cuadro') return w.esCuadro === wantBool;
+          if (fk === 'enMision' || fk === 'en_mision') return (w.enMision || w.vinculo === 'Misión') === wantBool;
+          if (fk === 'certificado_medico' || fk === 'certificadoMedico') return w.certificadoMedico === wantBool;
+          if (fk === 'licencia_maternidad' || fk === 'licenciaMaternidad') return w.licenciaMaternidad === wantBool;
+          return String(w.fields[fk] ?? '').toLowerCase() === want;
         })
       : workers;
 
   if (widget.metric === 'count') return scoped.filter((w) => w.plazaOcupada).length;
   if (widget.metric === 'vacantes') return scoped.filter((w) => !w.plazaOcupada).length;
+  if (widget.metric === 'cuadros') return scoped.filter((w) => w.esCuadro).length;
   if (widget.metric === 'pluriempleo') {
     return scoped.filter((w) => w.plazaOcupada && w.vinculo === 'Pluriempleo').length;
   }
@@ -239,7 +245,11 @@ function computePreviewMetric(widget: DashboardWidget, workers: WorkerRecord[]):
   return 0;
 }
 
-function previewWorkerMatches(w: WorkerRecord, filter?: DashboardFilter | WorkerQuery): boolean {
+function previewWorkerMatches(
+  w: WorkerRecord,
+  filter?: DashboardFilter | WorkerQuery,
+  auditWorkerIds?: Set<string>
+): boolean {
   if (!filter) return true;
   if ('includeVacantes' in filter && filter.includeVacantes === false && !w.plazaOcupada) {
     return false;
@@ -247,10 +257,14 @@ function previewWorkerMatches(w: WorkerRecord, filter?: DashboardFilter | Worker
   if ('soloCuadros' in filter && filter.soloCuadros && !w.esCuadro) {
     return false;
   }
+  if ('auditOnly' in filter && filter.auditOnly && auditWorkerIds && !auditWorkerIds.has(w.id)) {
+    return false;
+  }
   if (filter.plazaOcupada !== undefined && w.plazaOcupada !== filter.plazaOcupada) return false;
   if (filter.estamentos && filter.estamentos.length > 0 && !filter.estamentos.includes(w.estamento)) return false;
   if (filter.vinculos && filter.vinculos.length > 0 && !filter.vinculos.includes(w.vinculo)) return false;
   if (filter.grupos && filter.grupos.length > 0 && !filter.grupos.includes(w.grupo)) return false;
+  if ('categorias' in filter && filter.categorias && filter.categorias.length > 0 && !filter.categorias.includes(w.categoria)) return false;
   if (filter.cargos && filter.cargos.length > 0 && !filter.cargos.includes(w.cargo)) return false;
   if (filter.plazas && filter.plazas.length > 0 && !filter.plazas.includes(w.plaza)) return false;
   const q = (filter.search ?? '').trim().toLowerCase();
@@ -701,7 +715,14 @@ export const dataAdapter = {
     }
     const db = loadPreviewDb();
     const all = db.workersByMonth[query.monthId] ?? [];
-    const filtered = all.filter((w) => previewWorkerMatches(w, query));
+    const auditWorkerIds = query.auditOnly
+      ? new Set(
+          db.auditItems
+            .filter((a) => a.monthId === query.monthId && a.status === 'open' && a.workerId)
+            .map((a) => a.workerId as string)
+        )
+      : undefined;
+    const filtered = all.filter((w) => previewWorkerMatches(w, query, auditWorkerIds));
     if (query.sortBy) {
       const dir = query.sortDir === 'desc' ? -1 : 1;
       const key = query.sortBy;
@@ -1593,7 +1614,7 @@ export const dataAdapter = {
     const chosenPeriod = targetPeriodsBySheet?.['FEBRERO 2025'] ?? '2025-02';
     const existing = db.months.find((m) => m.period === chosenPeriod);
     return {
-      filePath: 'C:\\Plantillas\\FEBRERO_2025_DEMO.xlsx',
+      filePath: 'C:\\Plantillas\\FEBRERO_2025_EJEMPLO.xlsx',
       analyses: [
         {
           sheetName: 'FEBRERO 2025',
@@ -1621,8 +1642,25 @@ export const dataAdapter = {
           auditWarnings: 3,
           rowErrors: [],
           scaleDiffs: [
-            { grupo: 'XV', currentCents: 441000, detectedCents: 441000, conflictValuesCents: [441000], workerCount: 18 },
-            { grupo: 'XIX', currentCents: 531000, detectedCents: 531000, conflictValuesCents: [531000], workerCount: 24 },
+            {
+              grupo: 'XV',
+              currentCents: 441000,
+              detectedCents: 441000,
+              conflictValuesCents: [441000, 421000],
+              valueCounts: [
+                { cents: 441000, count: 16 },
+                { cents: 421000, count: 2 },
+              ],
+              workerCount: 18,
+            },
+            {
+              grupo: 'XIX',
+              currentCents: 531000,
+              detectedCents: 531000,
+              conflictValuesCents: [531000],
+              valueCounts: [{ cents: 531000, count: 24 }],
+              workerCount: 24,
+            },
           ],
           diffVsDb: {
             period: chosenPeriod,
@@ -1756,7 +1794,7 @@ export const dataAdapter = {
     if (IS_TAURI_RUNTIME) {
       return tauriInvoke<ImportSummary[]>('cmd_import_excel', { filePath, mappings });
     }
-    throw new Error('La importación Excel real con calamine se ejecuta en la aplicación Tauri.');
+    throw new Error('Para importar un archivo real de su equipo, utilice la aplicación instalada.');
   },
 
   async exportWorkbook(
@@ -1827,12 +1865,12 @@ export const dataAdapter = {
 
   async pickBackupFile(): Promise<string | null> {
     if (!IS_TAURI_RUNTIME) {
-      throw new Error('La selección de archivos de respaldo requiere la aplicación Windows Tauri.');
+      throw new Error('Para seleccionar un archivo de respaldo, utilice la aplicación instalada.');
     }
     const chosen = await openDialog({
       multiple: false,
       directory: false,
-      filters: [{ name: 'Respaldo SQLite', extensions: ['sqlite', 'db'] }],
+      filters: [{ name: 'Archivo de respaldo', extensions: ['sqlite', 'db'] }],
     });
     return typeof chosen === 'string' ? chosen : null;
   },
@@ -1852,7 +1890,7 @@ export const dataAdapter = {
       return res;
     }
     throw new Error(
-      'La restauración verificada con intercambio atómico solo se ejecuta en la aplicación Windows SQLite.'
+      'La restauración de copias de seguridad está disponible únicamente en la aplicación instalada.'
     );
   },
 };

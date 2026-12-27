@@ -192,7 +192,7 @@ export function ComparativoPage() {
             Comparativo mensual
           </Text>
           <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
-            Comparación calculada en Rust/SQLite por Área y plaza (incluye pluriempleo y excluye vacantes sin CI de movimientos)
+            Comparación por Área y plaza entre dos meses (incluye pluriempleo y omite vacantes sin carné en los movimientos)
           </Text>
         </div>
 

@@ -861,6 +861,8 @@ pub fn run() {
                         }
                     }
                 }
+                let _ = win.show();
+                let _ = win.set_focus();
             }
             Ok(())
         })

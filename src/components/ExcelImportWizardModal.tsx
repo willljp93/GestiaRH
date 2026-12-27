@@ -247,14 +247,7 @@ function buildAnalysisSignature(forms: Record<string, SheetFormState>): string {
         const val = (f.columnOverrides[k] ?? '').trim().toUpperCase();
         if (val) ov[k] = val;
       }
-      return [
-        sheet,
-        {
-          year: (f.year ?? '').trim(),
-          month: (f.month ?? '').trim().padStart(2, '0'),
-          overrides: ov,
-        },
-      ];
+      return [sheet, { overrides: ov }];
     });
   return JSON.stringify(normalized);
 }
@@ -302,7 +295,9 @@ export function ExcelImportWizardModal({
     importSchema: true,
     strategy: 'merge',
     legacyCuadroArea: null,
+    scaleOverrides: {},
   });
+  const [scaleChoices, setScaleChoices] = useState<Record<string, number>>({});
   // 'unset' | 'unclassified' | '<nombre de área>'
   const [cuadroDecision, setCuadroDecision] = useState<string>('unset');
   const [collapsedAreas, setCollapsedAreas] = useState<Record<string, boolean>>({});
@@ -346,6 +341,13 @@ export function ExcelImportWizardModal({
     setAnalyzedSignature(buildAnalysisSignature(nextForms));
     if (!preserveExistingForms) {
       setCuadroDecision('unset');
+      const defaults: Record<string, number> = {};
+      for (const sh of list) {
+        for (const sd of sh.scaleDiffs ?? []) {
+          defaults[sd.grupo] = sd.detectedCents;
+        }
+      }
+      setScaleChoices(defaults);
     }
     if (list.length > 0 && (!activeSheet || !list.some((s) => s.sheetName === activeSheet))) {
       setActiveSheet(list[0].sheetName);
@@ -472,7 +474,7 @@ export function ExcelImportWizardModal({
       return;
     }
     if (isAnalysisDirty) {
-      setError('Debe pulsar «Re-analizar archivo» tras modificar periodo o mapeo antes de confirmar.');
+      setError('Cambió el ajuste manual de columnas. Pulse «Volver a analizar» antes de confirmar.');
       return;
     }
     if (cuadroNeedsDecision) {
@@ -505,6 +507,7 @@ export function ExcelImportWizardModal({
       const finalOptions: ImportExecutionOptions = {
         ...options,
         legacyCuadroArea: resolvedLegacyArea,
+        scaleOverrides: scaleChoices,
         expectedFileSha256:
           inspectedSheet?.fileSha256 ?? selectedAnalyses[0]?.fileSha256 ?? null,
       };
@@ -581,7 +584,7 @@ export function ExcelImportWizardModal({
                 <MessageBarBody>
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
                     <span>
-                      Cambió el periodo destino o el mapeo de columnas. Pulse «Re-analizar archivo» antes de revisar diferencias o confirmar.
+                      Cambió la letra de alguna columna manual. Pulse «Volver a analizar» antes de avanzar. (Cambiar solo Año o Mes no requiere reanalizar).
                     </span>
                     <Button
                       size="small"
@@ -590,7 +593,7 @@ export function ExcelImportWizardModal({
                       disabled={busy || Boolean(overrideValidationError)}
                       onClick={handleReanalyze}
                     >
-                      Re-analizar archivo
+                      Volver a analizar
                     </Button>
                   </div>
                 </MessageBarBody>
@@ -608,8 +611,8 @@ export function ExcelImportWizardModal({
                     disabled={busy}
                   >
                     {IS_TAURI_RUNTIME
-                      ? 'Seleccionar libro Excel (.xlsx)…'
-                      : 'Cargar muestra simulada (.xlsx)'}
+                      ? 'Seleccionar archivo Excel (.xlsx)…'
+                      : 'Cargar archivo de ejemplo (.xlsx)'}
                   </Button>
                   {filePath && (
                     <Button
@@ -618,11 +621,11 @@ export function ExcelImportWizardModal({
                       onClick={handleReanalyze}
                       disabled={busy || Boolean(overrideValidationError)}
                     >
-                      Re-analizar archivo
+                      Volver a analizar
                     </Button>
                   )}
                   {filePath && (
-                    <Text size={200} className="mono-num" style={{ color: tokens.colorNeutralForeground2 }}>
+                    <Text size={200} style={{ color: tokens.colorNeutralForeground2 }}>
                       {filePath}
                     </Text>
                   )}
@@ -631,10 +634,10 @@ export function ExcelImportWizardModal({
                 {analyses.length === 0 ? (
                   <Card style={{ padding: '28px', textAlign: 'center' }}>
                     <Text size={400} weight="semibold" style={{ display: 'block' }}>
-                      Seleccione un archivo .xlsx para iniciar el análisis
+                      Seleccione un archivo Excel (.xlsx) para empezar
                     </Text>
                     <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
-                      El motor nativo calamine inspecciona encabezados, separadores de Área, vacantes, columna Z, escalas y diferencias contra SQLite sin modificar nada todavía.
+                      Revisaremos los encabezados, las áreas, las plazas vacantes, el total de la columna Z y las escalas salariales antes de guardar cualquier dato.
                     </Text>
                   </Card>
                 ) : (
@@ -658,17 +661,12 @@ export function ExcelImportWizardModal({
                           <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
                             <Badge appearance="tint" color={diffMoney === 0 ? 'success' : 'warning'}>
                               {diffMoney === 0
-                                ? 'Cuadre Z exacto'
-                                : `Descuadre Z: ${formatCubanCents(diffMoney, true)}`}
+                                ? 'Total Z coincide exacto'
+                                : `Diferencia en Z: ${formatCubanCents(diffMoney, true)}`}
                             </Badge>
                             <Badge appearance="outline">
-                              {sh.separatorsSkipped} separadores omitidos
+                              {sh.separatorsSkipped} encabezados de área omitidos
                             </Badge>
-                            {sh.fileSha256 && (
-                              <Badge appearance="outline" className="mono-num">
-                                SHA {sh.fileSha256.slice(0, 8)}
-                              </Badge>
-                            )}
                           </div>
                         </div>
 
@@ -781,7 +779,7 @@ export function ExcelImportWizardModal({
                           }}
                         >
                           <Text size={200} className="mono-num">
-                            Calculado: {formatCubanCents(sh.totalCalculatedCents, true)} · Columna Z:{' '}
+                            Suma calculada: {formatCubanCents(sh.totalCalculatedCents, true)} · Columna Z del Excel:{' '}
                             {formatCubanCents(sh.totalExcelCents, true)} · Avisos: {sh.auditWarnings}
                           </Text>
                           <Button
@@ -799,8 +797,17 @@ export function ExcelImportWizardModal({
                           </Button>
                         </div>
 
+                        {diffMoney !== 0 && (
+                          <MessageBar intent="warning" layout="multiline">
+                            <MessageBarBody>
+                              <MessageBarTitle>¿Qué significa la diferencia en la columna Z?</MessageBarTitle>
+                              La suma de los conceptos salariales de cada trabajador ({formatCubanCents(sh.totalCalculatedCents, true)}) no coincide exactamente con el total escrito en la columna Z del Excel ({formatCubanCents(sh.totalExcelCents, true)}), por una diferencia de <strong>{formatCubanCents(diffMoney, true)}</strong>. Esto suele deberse a redondeos de centavos, alguna fórmula distinta o un concepto adicional fuera de las columnas detectadas. Puede continuar y revisar los casos señalados en Auditoría.
+                            </MessageBarBody>
+                          </MessageBar>
+                        )}
+
                         <Text size={100} style={{ color: tokens.colorNeutralForeground3 }}>
-                          Separadores detectados (no serán trabajadores):{' '}
+                          Encabezados de área detectados (no se importan como trabajadores):{' '}
                           {sh.detectedSeparators.length > 0 ? sh.detectedSeparators.join(', ') : 'Ninguno'}
                         </Text>
 
@@ -861,8 +868,8 @@ export function ExcelImportWizardModal({
                 {inspectedSheet.diffVsDb?.existingClosed && (
                   <MessageBar intent="error" layout="multiline">
                     <MessageBarBody>
-                      <MessageBarTitle>Periodo cerrado en SQLite</MessageBarTitle>
-                      El mes {inspectedSheet.diffVsDb.existingMonthLabel} ({inspectedSheet.diffVsDb.period}) está cerrado. Debe reabrirlo en la pestaña Meses o desmarcar la importación del mes en el Paso 3.
+                      <MessageBarTitle>Mes cerrado</MessageBarTitle>
+                      El mes {inspectedSheet.diffVsDb.existingMonthLabel} ({inspectedSheet.diffVsDb.period}) está cerrado. Debe reabrirlo en la sección Meses o desmarcar la importación de la plantilla en el Paso 3.
                     </MessageBarBody>
                   </MessageBar>
                 )}
@@ -889,7 +896,7 @@ export function ExcelImportWizardModal({
                         </Text>
                       </div>
                       <div className={styles.kpiBox}>
-                        <Text size={100} style={{ color: tokens.colorNeutralForeground3 }}>Solo en BD actual</Text>
+                        <Text size={100} style={{ color: tokens.colorNeutralForeground3 }}>Solo en registro actual</Text>
                         <Text size={500} weight="semibold" style={{ display: 'block', color: tokens.colorPaletteRedForeground1 }}>
                           {inspectedSheet.diffVsDb.removedWorkersCount}
                         </Text>
@@ -915,42 +922,78 @@ export function ExcelImportWizardModal({
                     </Card>
 
                     {inspectedSheet.scaleDiffs && inspectedSheet.scaleDiffs.length > 0 && (
-                      <Card style={{ padding: '12px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                      <Card style={{ padding: '12px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
                         <Text weight="semibold" size={300}>
-                          Comparativa de Escalas Salariales (por moda estadística)
+                          Escalas salariales detectadas
+                        </Text>
+                        <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
+                          Si un grupo tiene más de un salario distinto en el archivo, elija cuál debe quedar como escala oficial:
                         </Text>
                         {inspectedSheet.scaleDiffs.map((sd) => {
-                          const changed = sd.currentCents !== sd.detectedCents;
-                          const hasConflicts = sd.conflictValuesCents.length > 1;
+                          const valueOptions =
+                            sd.valueCounts && sd.valueCounts.length > 0
+                              ? sd.valueCounts
+                              : sd.conflictValuesCents.map((c) => ({ cents: c, count: 0 }));
+                          const hasConflicts = valueOptions.length > 1;
+                          const chosenCents = scaleChoices[sd.grupo] ?? sd.detectedCents;
+                          const changed = sd.currentCents !== chosenCents;
                           return (
                             <div
                               key={sd.grupo}
                               style={{
                                 display: 'flex',
-                                justifyContent: 'space-between',
-                                alignItems: 'center',
-                                gap: '8px',
-                                flexWrap: 'wrap',
+                                flexDirection: 'column',
+                                gap: '6px',
                                 fontSize: '12px',
                                 borderBottom: `1px solid ${tokens.colorNeutralStroke3}`,
-                                padding: '4px 0',
+                                padding: '6px 0',
                               }}
                             >
-                              <span>
-                                <strong>Grupo {sd.grupo}</strong> ({sd.workerCount} plazas)
-                              </span>
-                              <span className="mono-num">
-                                Actual: {sd.currentCents != null ? formatCubanCents(sd.currentCents, true) : 'Nuevo'} → Detectado:{' '}
-                                {formatCubanCents(sd.detectedCents, true)}
-                              </span>
-                              <div style={{ display: 'flex', gap: '4px' }}>
-                                {changed && <Badge size="small" color="warning">Cambio</Badge>}
-                                {hasConflicts && (
-                                  <Badge size="small" color="important">
-                                    {sd.conflictValuesCents.length} valores distintos
-                                  </Badge>
-                                )}
+                              <div
+                                style={{
+                                  display: 'flex',
+                                  justifyContent: 'space-between',
+                                  alignItems: 'center',
+                                  gap: '8px',
+                                  flexWrap: 'wrap',
+                                }}
+                              >
+                                <span>
+                                  <strong>Grupo {sd.grupo}</strong> ({sd.workerCount} plazas)
+                                </span>
+                                <span className="mono-num">
+                                  Actual: {sd.currentCents != null ? formatCubanCents(sd.currentCents, true) : 'Nuevo'} → Seleccionado:{' '}
+                                  {formatCubanCents(chosenCents, true)}
+                                </span>
+                                <div style={{ display: 'flex', gap: '4px' }}>
+                                  {changed && <Badge size="small" color="warning">Cambio</Badge>}
+                                  {hasConflicts && (
+                                    <Badge size="small" color="important">
+                                      {valueOptions.length} valores distintos
+                                    </Badge>
+                                  )}
+                                </div>
                               </div>
+                              {hasConflicts && (
+                                <RadioGroup
+                                  layout="horizontal"
+                                  value={String(chosenCents)}
+                                  onChange={(_, d) =>
+                                    setScaleChoices((prev) => ({
+                                      ...prev,
+                                      [sd.grupo]: Number(d.value),
+                                    }))
+                                  }
+                                >
+                                  {valueOptions.map((vc) => (
+                                    <Radio
+                                      key={vc.cents}
+                                      value={String(vc.cents)}
+                                      label={`${formatCubanCents(vc.cents, true)} (${vc.count > 0 ? `${vc.count} trabajadores` : 'detectado'})`}
+                                    />
+                                  ))}
+                                </RadioGroup>
+                              )}
                             </div>
                           );
                         })}
@@ -1044,7 +1087,7 @@ export function ExcelImportWizardModal({
               <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
                 <Card style={{ padding: '14px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
                   <Text weight="semibold" size={400}>
-                    Estrategia de escritura sobre el mes en SQLite
+                    Cómo aplicar los cambios al mes
                   </Text>
                   <RadioGroup
                     value={options.strategy}
@@ -1054,11 +1097,11 @@ export function ExcelImportWizardModal({
                   >
                     <Radio
                       value="merge"
-                      label="Fusionar (Recomendado): conserva plazas no tocadas, actualiza coincidencias idempotentes sin duplicar vacantes ni borrar hallazgos aplicados/ignorados."
+                      label="Combinar (Recomendado): conserva los registros existentes que no aparecen en el archivo, actualiza coincidencias sin duplicar vacantes y mantiene las revisiones ya resueltas."
                     />
                     <Radio
                       value="replace"
-                      label="Reemplazar mes completo: crea respaldo verificado previo y sustituye todos los trabajadores del mes destino."
+                      label="Reemplazar mes completo: guarda una copia de seguridad antes y sustituye todos los trabajadores del mes elegido."
                     />
                   </RadioGroup>
                 </Card>
@@ -1124,9 +1167,9 @@ export function ExcelImportWizardModal({
               <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
                 <MessageBar intent="info">
                   <MessageBarBody>
-                    Se creará automáticamente un único respaldo SQLite SHA-256 atómico antes de confirmar todo el libro. Hojas:{' '}
-                    <strong>{selectedAnalyses.map((s) => s.sheetName).join(', ')}</strong> · Estrategia:{' '}
-                    <strong>{options.strategy === 'replace' ? 'Reemplazar mes' : 'Fusionar'}</strong>.
+                    Antes de aplicar los cambios se guardará una copia de seguridad automática de todos sus datos. Hojas:{' '}
+                    <strong>{selectedAnalyses.map((s) => s.sheetName).join(', ')}</strong> · Modo:{' '}
+                    <strong>{options.strategy === 'replace' ? 'Reemplazar mes' : 'Combinar'}</strong>.
                   </MessageBarBody>
                 </MessageBar>
 
@@ -1239,7 +1282,7 @@ export function ExcelImportWizardModal({
                   onClick={() => {
                     setError(null);
                     if (isAnalysisDirty) {
-                      setError('Pulse «Re-analizar archivo» antes de continuar.');
+                      setError('Pulse «Volver a analizar» antes de continuar.');
                       return;
                     }
                     if (step === 1 && selectedAnalyses.length === 0) {

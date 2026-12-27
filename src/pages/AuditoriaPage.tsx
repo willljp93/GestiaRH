@@ -46,7 +46,7 @@ const KIND_LABELS: Record<string, string> = {
   total_mismatch: 'Total no cuadra (Z)',
   invalid_ci: 'CI inválido',
   missing_ci: 'Sin CI',
-  group_normalized: 'Grupo X1/x',
+  group_normalized: 'Grupo corregido',
   invalid_money: 'Importe inválido',
   duplicate_ci: 'CI y plaza duplicados',
   duplicate_card_id: 'ID de tarjeta duplicado',
@@ -193,7 +193,7 @@ export function AuditoriaPage() {
             Auditoría
           </Text>
           <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
-            Control de cuadre contra columna Z, plazas cubiertas sin CI, tarjetas duplicadas y grupos X1/x
+            Revisión de diferencias con la columna Z, plazas ocupadas sin carné, tarjetas repetidas y grupos salariales por corregir
           </Text>
         </div>
 

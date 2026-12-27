@@ -175,11 +175,13 @@ pub struct WorkerQuery {
     pub estamentos: Option<Vec<String>>,
     pub vinculos: Option<Vec<String>>,
     pub grupos: Option<Vec<String>>,
+    pub categorias: Option<Vec<String>>,
     pub cargos: Option<Vec<String>>,
     pub plazas: Option<Vec<String>>,
     pub plaza_ocupada: Option<bool>,
     pub include_vacantes: Option<bool>,
     pub solo_cuadros: Option<bool>,
+    pub audit_only: Option<bool>,
     pub group_by: Option<String>,
     pub sort_by: Option<String>,
     pub sort_dir: Option<String>,
@@ -262,6 +264,10 @@ pub struct CatalogItem {
     pub label: String,
     pub sort_order: i64,
     pub active: bool,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub alt_name: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -495,11 +501,20 @@ pub struct ExcelDetectedColumn {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct ExcelScaleValueCount {
+    pub cents: MoneyCents,
+    pub count: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ExcelScaleDiff {
     pub grupo: String,
     pub current_cents: Option<MoneyCents>,
     pub detected_cents: MoneyCents,
     pub conflict_values_cents: Vec<MoneyCents>,
+    #[serde(default)]
+    pub value_counts: Vec<ExcelScaleValueCount>,
     pub worker_count: usize,
 }
 
@@ -580,6 +595,8 @@ pub struct ImportExecutionOptions {
     pub legacy_cuadro_area: Option<String>,
     #[serde(default)]
     pub expected_file_sha256: Option<String>,
+    #[serde(default)]
+    pub scale_overrides: BTreeMap<String, MoneyCents>,
 }
 
 impl Default for ImportExecutionOptions {
@@ -592,6 +609,7 @@ impl Default for ImportExecutionOptions {
             strategy: "replace".to_string(),
             legacy_cuadro_area: None,
             expected_file_sha256: None,
+            scale_overrides: BTreeMap::new(),
         }
     }
 }

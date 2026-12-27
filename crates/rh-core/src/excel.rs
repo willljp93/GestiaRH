@@ -13,9 +13,9 @@ use crate::db::{create_verified_backup, sha256_hex};
 use crate::error::{RhError, RhResult};
 use crate::models::{
     AuditItem, AuditSeverity, AuditStatus, CatalogItem, ExcelDetectedColumn, ExcelDiffSummary,
-    ExcelPreviewWorker, ExcelScaleDiff, ExcelSheetAnalysis, ExportScope, FieldType,
-    ImportExecutionOptions, ImportSheetMapping, ImportSummary, MonthRecord, SchemaColumn,
-    SheetPreview, UserAccount, WorkerRecord, ESTAMENTOS,
+    ExcelPreviewWorker, ExcelScaleDiff, ExcelScaleValueCount, ExcelSheetAnalysis, ExportScope,
+    FieldType, ImportExecutionOptions, ImportSheetMapping, ImportSummary, MonthRecord,
+    SchemaColumn, SheetPreview, UserAccount, WorkerRecord, ESTAMENTOS,
 };
 use crate::money::MoneyCents;
 use crate::service::{get_catalogs, get_schema, list_months, load_month_workers};
@@ -189,6 +189,47 @@ fn strip_trailing_count_label(raw: &str) -> String {
     String::new()
 }
 
+fn is_mision_text(raw: &str) -> bool {
+    let norm = normalize_separator_text(raw);
+    let words: Vec<&str> = norm
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    words.iter().any(|w| *w == "mision" || *w == "misiones")
+}
+
+fn match_known_area_alias(cleaned: &str) -> Option<&'static str> {
+    let padded = format!(" {cleaned} ");
+    let aliases: &[(&[&str], &'static str)] = &[
+        (&["medico", "medicos", "estom"], "Médicos"),
+        (&["estomatologo", "estomatologos", "estomatologia"], "Estomatólogos"),
+        (&["enfermeria superior", "lic enfermeria", "enfermeras sup"], "Enfermería Superior"),
+        (&["enfermeria", "enfermera", "enfermeras", "enfermeros"], "Enfermería"),
+        (&["tecnologo", "tecnologos", "tecnologia"], "Tecnólogos"),
+        (&["tecnico", "tecnicos"], "Técnicos"),
+        (&["administrativo", "administrativos", "administracion"], "Administrativos"),
+        (&["servicio", "servicios"], "Servicios"),
+        (&["operario", "operarios", "mantenimiento"], "Operarios"),
+    ];
+    for (needles, canonical) in aliases {
+        for needle in *needles {
+            if cleaned == *needle || padded.contains(&format!(" {needle} ")) {
+                return Some(canonical);
+            }
+        }
+    }
+    None
+}
+
+fn is_numeric_or_count_cell(raw: &str) -> bool {
+    let t = raw.trim();
+    if t.is_empty() {
+        return true;
+    }
+    let cleaned = t.replace([',', '.', ' ', '$', '(', ')', '-', '+'], "");
+    !cleaned.is_empty() && cleaned.chars().all(|c| c.is_ascii_digit())
+}
+
 pub fn classify_separator_with_areas(
     col_a: &str,
     col_b: &str,
@@ -197,6 +238,7 @@ pub fn classify_separator_with_areas(
     col_f: &str,
     known_areas: &[String],
 ) -> Option<SeparatorKind> {
+
     let a = col_a.trim();
     if a.is_empty() {
         return None;
@@ -218,19 +260,18 @@ pub fn classify_separator_with_areas(
         return Some(SeparatorKind::Ignore);
     }
 
-    let has_data = !core_identity_empty || !col_f.trim().is_empty();
-    if has_data {
+    if !core_identity_empty {
         return None;
     }
 
+    if is_mision_text(&cleaned) {
+        return Some(SeparatorKind::Vinculo("Misión".to_string()));
+    }
     if cleaned.contains("pluriempleo") {
         return Some(SeparatorKind::Vinculo("Pluriempleo".to_string()));
     }
     if cleaned.contains("contrato determinado") {
         return Some(SeparatorKind::Vinculo("Contrato Determinado".to_string()));
-    }
-    if cleaned.contains("mision") {
-        return Some(SeparatorKind::Vinculo("Misión".to_string()));
     }
     if cleaned == "cuadros" || cleaned == "cuadro" || cleaned.starts_with("cuadros ") {
         return Some(SeparatorKind::CuadroSection);
@@ -246,6 +287,21 @@ pub fn classify_separator_with_areas(
         if cleaned.contains(&est_norm) {
             return Some(SeparatorKind::Estamento((*est).to_string()));
         }
+    }
+    if let Some(canonical) = match_known_area_alias(&cleaned) {
+        return Some(SeparatorKind::Estamento(canonical.to_string()));
+    }
+
+    // For unknown banner text, still require col_f to be empty (or numeric count/subtotal only)
+    // and avoid classifying a header continuation line as an Area banner.
+    if !col_f.trim().is_empty() && !is_numeric_or_count_cell(col_f) {
+        return None;
+    }
+    if is_header_hint_cell(a) {
+        return Some(SeparatorKind::Ignore);
+    }
+    if !col_f.trim().is_empty() {
+        return None;
     }
     let custom_banner = strip_trailing_count_label(a);
     if !custom_banner.is_empty() {
@@ -723,6 +779,31 @@ fn is_header_hint_cell(raw: &str) -> bool {
     )
 }
 
+fn row_looks_like_subheader(row: &[Data]) -> bool {
+    let mut header_hits = 0_usize;
+    let mut has_11_digit_ci = false;
+    for (idx, cell) in row.iter().enumerate() {
+        let raw = cell_to_text(cell);
+        if raw.trim().is_empty() {
+            continue;
+        }
+        if idx == 3 && raw.trim().chars().filter(|c| c.is_ascii_digit()).count() == 11 {
+            has_11_digit_ci = true;
+        }
+        let norm = normalize_separator_text(&raw);
+        if is_header_hint_cell(&raw)
+            || matches!(
+                norm.as_str(),
+                "cup" | "salario" | "escala" | "antig" | "antig." | "anios" | "anos" | "doc"
+            )
+            || (norm.len() <= 20 && norm.contains('%'))
+        {
+            header_hits += 1;
+        }
+    }
+    !has_11_digit_ci && header_hits >= 2
+}
+
 fn detect_positional_start_row(rows: &[Vec<Data>]) -> usize {
     let row_score = |idx: usize| -> usize {
         rows.get(idx)
@@ -733,13 +814,17 @@ fn detect_positional_start_row(rows: &[Vec<Data>]) -> usize {
             })
             .unwrap_or(0)
     };
-    if row_score(1) >= 2 {
-        return 2;
+    let mut start = if row_score(1) >= 2 {
+        2
+    } else if row_score(0) >= 2 {
+        1
+    } else {
+        2.min(rows.len())
+    };
+    while start < rows.len().min(6) && row_looks_like_subheader(&rows[start]) {
+        start += 1;
     }
-    if row_score(0) >= 2 {
-        return 1;
-    }
-    2.min(rows.len())
+    start
 }
 
 fn build_positional_detected_columns(
@@ -1061,11 +1146,16 @@ pub fn analyze_xlsx_with_db(
         let mut scale_diffs = Vec::new();
         for (grupo, freq_map) in scale_freq {
             let worker_count: usize = freq_map.values().sum();
-            let conflict_values_cents: Vec<MoneyCents> = freq_map.keys().copied().collect();
-            let detected_cents = freq_map
+            let mut value_counts: Vec<ExcelScaleValueCount> = freq_map
                 .iter()
-                .max_by_key(|(&val, &cnt)| (cnt, val))
-                .map(|(&val, _)| val)
+                .map(|(&cents, &count)| ExcelScaleValueCount { cents, count })
+                .collect();
+            value_counts.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| b.cents.cmp(&a.cents)));
+            let conflict_values_cents: Vec<MoneyCents> =
+                value_counts.iter().map(|vc| vc.cents).collect();
+            let detected_cents = value_counts
+                .first()
+                .map(|vc| vc.cents)
                 .unwrap_or(MoneyCents::ZERO);
             let current_cents = current_scales.get(&grupo).copied();
             if current_cents != Some(detected_cents) || conflict_values_cents.len() > 1 {
@@ -1074,6 +1164,7 @@ pub fn analyze_xlsx_with_db(
                     current_cents,
                     detected_cents,
                     conflict_values_cents,
+                    value_counts,
                     worker_count,
                 });
             }
@@ -1382,11 +1473,17 @@ pub fn parse_sheet_rows_with_areas(
                 }
             }
         }
-        enrich_detected_column_types(rows, header_row_idx + 1, schema, &mut detected_cols);
+        let mut data_start_row = header_row_idx + 1;
+        while data_start_row < rows.len().min(header_row_idx + 4)
+            && row_looks_like_subheader(&rows[data_start_row])
+        {
+            data_start_row += 1;
+        }
+        enrich_detected_column_types(rows, data_start_row, schema, &mut detected_cols);
         return parse_sheet_rows_by_headers(
             month_id,
             rows,
-            header_row_idx + 1,
+            data_start_row,
             schema,
             &header_map,
             detected_cols,
@@ -1836,9 +1933,7 @@ fn parse_sheet_rows_by_headers(
 
         let en_mision = cell_at(header_map, row, "__en_mision")
             .and_then(|c| parse_bool_cell(c).ok().flatten())
-            .unwrap_or_else(|| {
-                vinculo.to_lowercase().contains("misión") || col_e.to_lowercase().contains("misión")
-            });
+            .unwrap_or_else(|| is_mision_text(&vinculo) || is_mision_text(&col_e));
         let es_cuadro = cell_at(header_map, row, "es_cuadro")
             .and_then(|c| parse_bool_cell(c).ok().flatten())
             .unwrap_or(in_cuadro_section || legacy_cuadro_est || col_b.eq_ignore_ascii_case("C"));
@@ -2262,9 +2357,7 @@ fn parse_sheet_rows_positional(
 
         let is_mision = opt_idx_en_mision
             .and_then(|c| parse_bool_cell(get(c)).ok().flatten())
-            .unwrap_or_else(|| {
-                vinculo.to_lowercase().contains("misión") || col_e.to_lowercase().contains("misión")
-            });
+            .unwrap_or_else(|| is_mision_text(&vinculo) || is_mision_text(&col_e));
         let es_cuadro = opt_idx_cuadro
             .and_then(|c| parse_bool_cell(get(c)).ok().flatten())
             .unwrap_or(in_cuadro_section || legacy_cuadro_est || col_b.eq_ignore_ascii_case("C"));
@@ -2371,6 +2464,7 @@ pub fn import_sheets_from_xlsx(
         },
         legacy_cuadro_area: None,
         expected_file_sha256: None,
+        scale_overrides: BTreeMap::new(),
     };
     import_workbook_with_options(conn, db_path, actor, excel_path, mappings, options)
 }
@@ -2433,6 +2527,7 @@ fn upsert_scales_from_workers(
     tx: &Connection,
     workers: &[WorkerRecord],
     replace_existing: bool,
+    scale_overrides: &BTreeMap<String, MoneyCents>,
 ) -> RhResult<usize> {
     let mut freq_by_group: BTreeMap<String, BTreeMap<i64, usize>> = BTreeMap::new();
     for w in workers {
@@ -2458,11 +2553,16 @@ fn upsert_scales_from_workers(
     )?;
     let mut changed = 0_usize;
     for (grupo, freq_map) in freq_by_group {
-        let Some(cents) = freq_map
-            .iter()
-            .max_by_key(|(&val, &cnt)| (cnt, val))
-            .map(|(&val, _)| val)
-        else {
+        let chosen = scale_overrides
+            .get(&grupo)
+            .or_else(|| scale_overrides.get(&grupo.to_lowercase()))
+            .map(|m| m.0);
+        let Some(cents) = chosen.or_else(|| {
+            freq_map
+                .iter()
+                .max_by_key(|(&val, &cnt)| (cnt, val))
+                .map(|(&val, _)| val)
+        }) else {
             continue;
         };
         let current: Option<i64> = tx
@@ -2783,7 +2883,12 @@ pub fn import_workbook_with_options(
             }
         }
         if options.import_scales {
-            scales_updated = upsert_scales_from_workers(&tx, &parsed.workers, is_replace)?;
+            scales_updated = upsert_scales_from_workers(
+                &tx,
+                &parsed.workers,
+                is_replace,
+                &options.scale_overrides,
+            )?;
         }
 
         let catalogs = get_catalogs(&tx)?;

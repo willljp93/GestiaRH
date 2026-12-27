@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import {
   Avatar,
+  Badge,
   Button,
   Dialog,
   DialogActions,
@@ -17,15 +18,23 @@ import {
   MessageBarActions,
   MessageBarBody,
   MessageBarTitle,
+  Popover,
+  PopoverSurface,
+  PopoverTrigger,
   Text,
   tokens,
   Tooltip,
 } from '@fluentui/react-components';
 import {
+  AlertRegular,
   ArrowTrendingLinesRegular,
   BoardRegular,
   CalendarMonthRegular,
+  CheckmarkCircleRegular,
+  DeleteRegular,
   DismissRegular,
+  EyeOffRegular,
+  EyeRegular,
   KeyRegular,
   NavigationRegular,
   PeopleTeamRegular,
@@ -51,7 +60,7 @@ import {
 } from './theme/fluentTheme';
 import { useAppStore, type NavRoute } from './store/useAppStore';
 import { dataAdapter, IS_TAURI_RUNTIME } from './api/adapter';
-import { APP_BUILD, APP_VERSION, type SessionInfo } from './api/types';
+import { APP_VERSION, type SessionInfo } from './api/types';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -132,13 +141,23 @@ const useStyles = makeStyles({
   content: {
     flex: 1,
     minHeight: 0,
+    display: 'flex',
+    flexDirection: 'column',
     padding: '14px 16px 16px 16px',
+    overflow: 'hidden',
+  },
+  contentFullscreen: {
+    flex: 1,
+    minHeight: 0,
+    display: 'flex',
+    flexDirection: 'column',
+    padding: '8px 12px',
     overflow: 'hidden',
   },
 });
 
 const NAV_ITEMS: Array<{ key: NavRoute; label: string; icon: React.ReactElement; adminOnly?: boolean }> = [
-  { key: 'dashboard', label: 'Dashboard', icon: <BoardRegular fontSize={18} /> },
+  { key: 'dashboard', label: 'Resumen', icon: <BoardRegular fontSize={18} /> },
   { key: 'plantilla', label: 'Plantilla / Nómina', icon: <PeopleTeamRegular fontSize={18} /> },
   { key: 'comparativo', label: 'Comparativo', icon: <ArrowTrendingLinesRegular fontSize={18} /> },
   { key: 'auditoria', label: 'Auditoría', icon: <ShieldCheckmarkRegular fontSize={18} /> },
@@ -163,7 +182,17 @@ function WorkspaceShell() {
     banners,
     dismissBanner,
     pushBanner,
+    notifications,
+    markNotificationRead,
+    markAllNotificationsRead,
+    clearNotifications,
+    plantillaFullscreen,
   } = useAppStore();
+
+  const unreadCount = useMemo(
+    () => notifications.filter((n) => !n.read).length,
+    [notifications]
+  );
 
   const [prefersDark, setPrefersDark] = useState<boolean>(() =>
     typeof window !== 'undefined' && window.matchMedia
@@ -176,6 +205,9 @@ function WorkspaceShell() {
   const [curPwd, setCurPwd] = useState('');
   const [newPwd, setNewPwd] = useState('');
   const [confirmPwd, setConfirmPwd] = useState('');
+  const [showCurPwd, setShowCurPwd] = useState(false);
+  const [showNewPwd, setShowNewPwd] = useState(false);
+  const [showConfirmPwd, setShowConfirmPwd] = useState(false);
   const [pwdError, setPwdError] = useState<string | null>(null);
   const [newRecovery, setNewRecovery] = useState<string | null>(null);
   const [savingPwd, setSavingPwd] = useState(false);
@@ -306,7 +338,8 @@ function WorkspaceShell() {
           />
         ) : (
           <div className={styles.shell}>
-            {/* Panel lateral Windows 11 */}
+            {/* Panel lateral */}
+            {!(activeRoute === 'plantilla' && plantillaFullscreen) && (
             <aside
               className={styles.sidebar}
               style={{
@@ -320,10 +353,10 @@ function WorkspaceShell() {
                 {!sidebarCollapsed && (
                   <div style={{ overflow: 'hidden' }}>
                     <Text weight="semibold" size={400} style={{ display: 'block', whiteSpace: 'nowrap' }}>
-                      RH Salud Tauri
+                      RH Salud
                     </Text>
                     <Text size={100} style={{ color: tokens.colorNeutralForeground3 }}>
-                      v{APP_VERSION}
+                      Versión {APP_VERSION}
                     </Text>
                   </div>
                 )}
@@ -430,9 +463,11 @@ function WorkspaceShell() {
                 </Button>
               </div>
             </aside>
+            )}
 
             {/* Área principal */}
             <div className={styles.mainCol}>
+              {!(activeRoute === 'plantilla' && plantillaFullscreen) && (
               <header
                 className={styles.topHeader}
                 style={{
@@ -453,14 +488,122 @@ function WorkspaceShell() {
                   </Text>
                 </div>
 
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                   <Text size={100} style={{ color: tokens.colorNeutralForeground3 }}>
-                    v{APP_VERSION} · {APP_BUILD}
+                    Versión {APP_VERSION}
                   </Text>
+                  <Popover positioning="below-end" withArrow>
+                    <PopoverTrigger disableButtonEnhancement>
+                      <Button
+                        size="small"
+                        appearance="subtle"
+                        aria-label="Avisos"
+                        style={{ position: 'relative', minWidth: '32px' }}
+                        icon={<AlertRegular fontSize={18} />}
+                      >
+                        {unreadCount > 0 && (
+                          <Badge
+                            size="tiny"
+                            color="danger"
+                            appearance="filled"
+                            style={{
+                              position: 'absolute',
+                              top: '1px',
+                              right: '1px',
+                              pointerEvents: 'none',
+                            }}
+                          >
+                            {unreadCount > 9 ? '9+' : unreadCount}
+                          </Badge>
+                        )}
+                      </Button>
+                    </PopoverTrigger>
+                    <PopoverSurface style={{ width: '340px', maxWidth: '92vw', padding: '12px' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px', gap: '8px' }}>
+                        <Text weight="semibold" size={300}>
+                          Avisos recientes ({notifications.length})
+                        </Text>
+                        <div style={{ display: 'flex', gap: '4px' }}>
+                          {unreadCount > 0 && (
+                            <Button
+                              size="small"
+                              appearance="subtle"
+                              icon={<CheckmarkCircleRegular />}
+                              onClick={markAllNotificationsRead}
+                            >
+                              Leídas
+                            </Button>
+                          )}
+                          {notifications.length > 0 && (
+                            <Button
+                              size="small"
+                              appearance="subtle"
+                              icon={<DeleteRegular />}
+                              onClick={clearNotifications}
+                              aria-label="Limpiar avisos"
+                            >
+                              Limpiar
+                            </Button>
+                          )}
+                        </div>
+                      </div>
+                      {notifications.length === 0 ? (
+                        <Text size={200} style={{ color: tokens.colorNeutralForeground3, display: 'block', padding: '14px 4px', textAlign: 'center' }}>
+                          No hay avisos en el historial.
+                        </Text>
+                      ) : (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', maxHeight: '320px', overflowY: 'auto' }}>
+                          {notifications.map((n) => (
+                            <button
+                              key={n.id}
+                              type="button"
+                              onClick={() => markNotificationRead(n.id)}
+                              style={{
+                                textAlign: 'left',
+                                border: `1px solid ${tokens.colorNeutralStroke2}`,
+                                borderLeft: `3px solid ${
+                                  n.intent === 'error'
+                                    ? tokens.colorPaletteRedBackground3
+                                    : n.intent === 'warning'
+                                      ? tokens.colorPaletteYellowBackground3
+                                      : n.intent === 'success'
+                                        ? tokens.colorPaletteGreenBackground3
+                                        : accentHex
+                                }`,
+                                borderRadius: '6px',
+                                padding: '8px 10px',
+                                backgroundColor: n.read
+                                  ? tokens.colorNeutralBackground1
+                                  : tokens.colorSubtleBackgroundSelected,
+                                color: 'inherit',
+                                cursor: 'pointer',
+                                display: 'flex',
+                                flexDirection: 'column',
+                                gap: '2px',
+                              }}
+                            >
+                              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px' }}>
+                                <Text size={200} weight={n.read ? 'regular' : 'semibold'}>
+                                  {n.title}
+                                </Text>
+                                <Text size={100} style={{ color: tokens.colorNeutralForeground3, whiteSpace: 'nowrap' }}>
+                                  {new Date(n.createdAt).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' })}
+                                </Text>
+                              </div>
+                              <Text size={100} style={{ color: tokens.colorNeutralForeground2 }}>
+                                {n.body}
+                              </Text>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </PopoverSurface>
+                  </Popover>
                 </div>
               </header>
+              )}
 
-              {banners.length > 0 && (
+              {!(activeRoute === 'plantilla' && plantillaFullscreen) && banners.length > 0 && (
                 <div className={styles.bannersWrap}>
                   {banners.map((b) => (
                     <MessageBar key={b.id} intent={b.intent}>
@@ -483,7 +626,13 @@ function WorkspaceShell() {
                 </div>
               )}
 
-              <main className={styles.content}>
+              <main
+                className={
+                  activeRoute === 'plantilla' && plantillaFullscreen
+                    ? styles.contentFullscreen
+                    : styles.content
+                }
+              >
                 {activeRoute === 'dashboard' && <DashboardPage effectiveMode={effectiveMode} />}
                 {activeRoute === 'plantilla' && <PlantillaPage />}
                 {activeRoute === 'comparativo' && <ComparativoPage />}
@@ -527,7 +676,17 @@ function WorkspaceShell() {
                   <>
                     <Field label="Contraseña actual *">
                       <Input
-                        type="password"
+                        type={showCurPwd ? 'text' : 'password'}
+                        contentAfter={
+                          <Button
+                            type="button"
+                            size="small"
+                            appearance="transparent"
+                            icon={showCurPwd ? <EyeOffRegular /> : <EyeRegular />}
+                            aria-label={showCurPwd ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+                            onClick={() => setShowCurPwd((v) => !v)}
+                          />
+                        }
                         value={curPwd}
                         onChange={(_, d) => setCurPwd(d.value)}
                         autoComplete="current-password"
@@ -535,7 +694,17 @@ function WorkspaceShell() {
                     </Field>
                     <Field label="Nueva contraseña (mín. 8 caracteres) *">
                       <Input
-                        type="password"
+                        type={showNewPwd ? 'text' : 'password'}
+                        contentAfter={
+                          <Button
+                            type="button"
+                            size="small"
+                            appearance="transparent"
+                            icon={showNewPwd ? <EyeOffRegular /> : <EyeRegular />}
+                            aria-label={showNewPwd ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+                            onClick={() => setShowNewPwd((v) => !v)}
+                          />
+                        }
                         value={newPwd}
                         onChange={(_, d) => setNewPwd(d.value)}
                         autoComplete="new-password"
@@ -543,7 +712,17 @@ function WorkspaceShell() {
                     </Field>
                     <Field label="Confirmar nueva contraseña *">
                       <Input
-                        type="password"
+                        type={showConfirmPwd ? 'text' : 'password'}
+                        contentAfter={
+                          <Button
+                            type="button"
+                            size="small"
+                            appearance="transparent"
+                            icon={showConfirmPwd ? <EyeOffRegular /> : <EyeRegular />}
+                            aria-label={showConfirmPwd ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+                            onClick={() => setShowConfirmPwd((v) => !v)}
+                          />
+                        }
                         value={confirmPwd}
                         onChange={(_, d) => setConfirmPwd(d.value)}
                         autoComplete="new-password"

@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.5.0 — 2026-12-27
+
+### Paquete de mejoras de usabilidad, lenguaje llano y Plantilla
+- **Lenguaje llano en toda la aplicación**: eliminadas menciones técnicas visibles (`SQLite`, `SQL`, `SHA-256`, `Argon2id`, `Tauri`, `Rust`, `Fluent`, `Mica`, `KPI`, `build`, `demo`, `calamine`, `ECharts` y claves internas); `Dashboard` pasa a llamarse **Resumen**; mensajes claros y accionables.
+- **Arranque sin parpadeo y ojito en contraseñas (`src-tauri/tauri.conf.json`, `src-tauri/src/lib.rs`, `AuthGate.tsx`, `App.tsx`)**: la ventana inicia oculta hasta restaurar tamaño/posición y maximizado; botones para mostrar/ocultar en todos los campos de contraseña y confirmación.
+- **Ajustes, foto circular y campanita de avisos (`SettingsPage.tsx`, `AvatarCropModal.tsx`, `App.tsx`, `useAppStore.ts`)**: scroll completo en Ajustes sin cortes, tarjeta compacta en *Mi perfil*, selector explícito entre pantalla de inicio clásica y tarjetas con avatar; modal *Cambiar foto* centrado con zoom debajo y botones en una sola fila; campana de avisos arriba a la derecha con contador, historial, marcar leídas y limpiar.
+- **Importador Excel y parseo de Vínculo/Cuadro (`crates/rh-core/src/excel.rs`, `ExcelImportWizardModal.tsx`, `models.rs`, `adapter.ts`)**: omite sub-encabezados de fila 2; explica diferencias de la columna Z en lenguaje llano sin códigos técnicos; cambiar Año/Mes no obliga a volver a analizar; mejor detección de encabezados de Área con conteos numéricos y alias; selector con conteo por valor cuando un grupo tiene 2 o más salarios distintos (`scaleOverrides`); detección por palabra completa de «En misión» sin falsos positivos.
+- **Resumen editable rediseñado (`DashboardPage.tsx`, `service.rs`)**: modal amplio sin barra horizontal, con `X`, `Cancelar` (descarta borradores) y `Guardar` (aplica cambios), y constructor con tipo, métrica (conteo, suma, promedio y preajustes), columna origen, agrupación y filtro simple.
+- **Tabla de Plantilla potente y Carnet del trabajador (`DataTable.tsx`, `PlantillaPage.tsx`, `WorkerCardModal.tsx`, `AdminPage.tsx`, `db.rs` v6)**:
+  - Doble clic en borde de columna para autoajustar el ancho al contenido; 0, 1 o 2 columnas fijas a la izquierda (`# Tarjeta`, `Nombre`); casilla de selección por grupo; botón de pantalla completa; selector conjunto de Año y Mes; filtros rápidos en línea (`Grupo`, `Categoría`, `Área`, `Vínculo`, `Cargo`, `Plaza`, `Cuadros`, `Auditoría`); retirado el botón *Importar Excel* de Plantilla.
+  - Acción **Ver carnet** por fila con cierre por `X`, clic fuera o `Escape`, y exportación a imagen PNG (tarjeta básica por defecto + opción para incluir desglose salarial).
+  - Tooltips en encabezados abreviados, números romanos (`XI (11) — ...`) y categorías (`T — Técnicos`); campos editables `Nombre alternativo` y `Descripción` en Catálogos (migración `v6`) con conmutador persistente por columna en la tuerquita; columnas `Provisional R`/`Provisional S` desbloqueadas (`locked_base = 0`).
+- **Pendiente documentado**: en este entorno sin toolchain Rust (`cargo`) ni `.git` se verifican compilación, lint y capturas de vista previa web; `cargo fmt`/`clippy`/`test`, empaquetado `.exe`, `git push` y CI en GitHub Actions quedan pendientes de ejecutar en entorno con Rust y remoto Git.
+
 ## 0.4.0 — 2026-12-26
 
 ### Paquete completo (Pasos 1–7)

@@ -1219,6 +1219,7 @@ fn cuadros_separator_sets_flag_and_analyze_import_options_work() {
             strategy: "replace".into(),
             legacy_cuadro_area: Some("Administrativos".into()),
             expected_file_sha256: Some(analysis[0].file_sha256.clone()),
+            scale_overrides: BTreeMap::new(),
         },
     )
     .unwrap();
@@ -1447,6 +1448,7 @@ fn febrero_a_aa_double_header_hidden_cols_large_sheet_and_sha_check() {
             strategy: "replace".into(),
             legacy_cuadro_area: None,
             expected_file_sha256: Some("hash_incorrecto".into()),
+            scale_overrides: BTreeMap::new(),
         },
     )
     .unwrap_err();
@@ -1473,6 +1475,7 @@ fn febrero_a_aa_double_header_hidden_cols_large_sheet_and_sha_check() {
             strategy: "replace".into(),
             legacy_cuadro_area: None,
             expected_file_sha256: Some(a.file_sha256.clone()),
+            scale_overrides: BTreeMap::new(),
         },
     )
     .unwrap();
@@ -1577,6 +1580,7 @@ fn idempotent_double_merge_preserves_vacants_card_ids_and_audit() {
         strategy: "merge".into(),
         legacy_cuadro_area: None,
         expected_file_sha256: None,
+        scale_overrides: BTreeMap::new(),
     };
 
     let s1 = import_workbook_with_options(
@@ -1730,6 +1734,7 @@ fn column_overrides_validation_and_mode_scale_diffs() {
             strategy: "replace".into(),
             legacy_cuadro_area: None,
             expected_file_sha256: Some(analysis[0].file_sha256.clone()),
+            scale_overrides: BTreeMap::new(),
         },
     )
     .unwrap();
@@ -1875,6 +1880,8 @@ fn catalog_and_schema_protections_with_approved_positions_and_dashboard() {
                 label: "Cuadros".into(),
                 sort_order: 99,
                 active: true,
+                description: String::new(),
+                alt_name: String::new(),
             }
         ),
         Err(RhError::Validation(_))
@@ -1891,6 +1898,8 @@ fn catalog_and_schema_protections_with_approved_positions_and_dashboard() {
             label: "Área Temporal".into(),
             sort_order: 90,
             active: true,
+            description: String::new(),
+            alt_name: String::new(),
         },
     )
     .unwrap();
@@ -1935,6 +1944,8 @@ fn catalog_and_schema_protections_with_approved_positions_and_dashboard() {
             label: "Área Experimental".into(),
             sort_order: 90,
             active: true,
+            description: String::new(),
+            alt_name: String::new(),
         },
     )
     .unwrap();
@@ -1952,6 +1963,8 @@ fn catalog_and_schema_protections_with_approved_positions_and_dashboard() {
                 label: "Área Bloqueada".into(),
                 sort_order: 90,
                 active: true,
+                description: String::new(),
+                alt_name: String::new(),
             }
         ),
         Err(RhError::MonthClosed(_))

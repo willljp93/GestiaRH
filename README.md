@@ -61,6 +61,11 @@ Aplicación de escritorio Windows profesional, no comercial y bajo licencia **MI
    - Migraciones `v4` y `v5`: `approved_positions` (plazas aprobadas sin doble conteo por área/cargo con vigencia anual), `users.avatar_data`, unicidad parcial de `(month_id, ci, plaza)` para admitir vacantes, unicidad mensual `idx_workers_month_card_id` (`id_tarjeta`) y blindaje de columnas base `A–Z`.
    - Sección **Ajustes** para todos los roles con preferencias visuales aisladas por usuario (perfil/avatar/clave, tema, acento real de sistema, paleta de gráficos, filas cebra, cierre automático de notificaciones y Mica/Acrylic); ajustes institucionales, instancia única en Windows y selector de inicio reservados al Administrador.
    - Login visual estilo Windows con tarjetas de usuario, avatar circular y despliegue suave únicamente de la contraseña de la aplicación (no usa Windows Hello ni clave de Windows), además de ventana maximizada con memoria de tamaño y posición.
+9. **Experiencia 0.5.0 (lenguaje llano, Plantilla avanzada, Carnet exportable y Resumen rediseñado)**:
+   - Textos en lenguaje llano para personal de Recursos Humanos sin jerga técnica visible; **Dashboard** renombrado a **Resumen** con editor basado en borradores (`Cancelar` / `Guardar`) y constructor por métrica, columna, agrupación y filtro simple.
+   - Arranque de ventana sin parpadeo (`visible: false` hasta restaurar estado), mostrar/ocultar contraseña en todos los formularios, campana de avisos con historial, selector de pantalla de inicio en **Ajustes** y modal *Cambiar foto* reordenado.
+   - Importador Excel que omite sub-encabezados de fila 2, explica diferencias en columna Z sin códigos internos, permite cambiar Año/Mes sin reanalizar, mejora la detección de Áreas y ofrece selector con conteo por valor ante escalas salariales distintas.
+   - Tabla de Plantilla con autoajuste por doble clic, columnas fijas elegibles (0/1/2), selección por grupo, filtros en línea, selector conjunto de Año/Mes, pantalla completa, tooltips enriquecidos, `Nombre alternativo` / `Descripción` editables en Catálogos (esquema `v6`), columnas `Provisional R/S` desbloqueadas y **Carnet del trabajador** exportable como imagen PNG (básico por defecto u opcional con desglose salarial).
 
 ## Pendiente documentado
 

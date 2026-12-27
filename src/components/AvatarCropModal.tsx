@@ -208,10 +208,18 @@ export function AvatarCropModal({
 
   return (
     <Dialog open={open} onOpenChange={(_, d) => !d.open && !saving && onClose()}>
-      <DialogSurface style={{ maxWidth: '420px', width: '94vw' }}>
+      <DialogSurface style={{ maxWidth: '460px', width: '94vw' }}>
         <DialogBody>
-          <DialogTitle>Foto de perfil circular</DialogTitle>
-          <DialogContent style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '12px' }}>
+          <DialogTitle>Cambiar foto de perfil</DialogTitle>
+          <DialogContent
+            style={{
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              gap: '12px',
+              paddingTop: '4px',
+            }}
+          >
             <input
               ref={fileInputRef}
               type="file"
@@ -220,46 +228,58 @@ export function AvatarCropModal({
               onChange={handleFileSelected}
             />
 
-            <canvas
-              ref={canvasRef}
-              width={VIEWPORT_SIZE}
-              height={VIEWPORT_SIZE}
+            <div
               style={{
-                borderRadius: '8px',
-                cursor: imgReady ? 'grab' : 'default',
-                touchAction: 'none',
-                border: `1px solid ${tokens.colorNeutralStroke2}`,
+                width: `${VIEWPORT_SIZE}px`,
+                height: `${VIEWPORT_SIZE}px`,
+                borderRadius: '50%',
+                overflow: 'hidden',
+                border: `2px solid ${tokens.colorNeutralStroke1}`,
+                boxShadow: tokens.shadow8,
+                margin: '0 auto',
+                flexShrink: 0,
               }}
-              onPointerDown={(e) => {
-                if (!imgReady) return;
-                e.currentTarget.setPointerCapture(e.pointerId);
-                dragRef.current = { active: true, lastX: e.clientX, lastY: e.clientY };
-              }}
-              onPointerMove={(e) => {
-                if (!dragRef.current.active) return;
-                const dx = e.clientX - dragRef.current.lastX;
-                const dy = e.clientY - dragRef.current.lastY;
-                dragRef.current.lastX = e.clientX;
-                dragRef.current.lastY = e.clientY;
-                setOffset((prev) => ({
-                  x: Math.max(-180, Math.min(180, prev.x + dx)),
-                  y: Math.max(-180, Math.min(180, prev.y + dy)),
-                }));
-              }}
-              onPointerUp={() => {
-                dragRef.current.active = false;
-              }}
-              onPointerCancel={() => {
-                dragRef.current.active = false;
-              }}
-            />
+            >
+              <canvas
+                ref={canvasRef}
+                width={VIEWPORT_SIZE}
+                height={VIEWPORT_SIZE}
+                style={{
+                  display: 'block',
+                  width: '100%',
+                  height: '100%',
+                  cursor: imgReady ? 'grab' : 'default',
+                  touchAction: 'none',
+                }}
+                onPointerDown={(e) => {
+                  if (!imgReady) return;
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                  dragRef.current = { active: true, lastX: e.clientX, lastY: e.clientY };
+                }}
+                onPointerMove={(e) => {
+                  if (!dragRef.current.active) return;
+                  const dx = e.clientX - dragRef.current.lastX;
+                  const dy = e.clientY - dragRef.current.lastY;
+                  dragRef.current.lastX = e.clientX;
+                  dragRef.current.lastY = e.clientY;
+                  setOffset((prev) => ({
+                    x: Math.max(-180, Math.min(180, prev.x + dx)),
+                    y: Math.max(-180, Math.min(180, prev.y + dy)),
+                  }));
+                }}
+                onPointerUp={() => {
+                  dragRef.current.active = false;
+                }}
+                onPointerCancel={() => {
+                  dragRef.current.active = false;
+                }}
+              />
+            </div>
 
-            <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
-              {imgReady ? 'Arrastre la imagen para encuadrar y ajuste el zoom.' : 'Suba una imagen local (PNG, JPG o WebP).'}
-            </Text>
-
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', width: '100%' }}>
-              <Text size={200}>Zoom</Text>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', width: '100%', maxWidth: '340px' }}>
+              <Text size={200} weight="medium" style={{ whiteSpace: 'nowrap' }}>
+                Zoom
+              </Text>
               <Slider
                 min={1}
                 max={3}
@@ -274,14 +294,40 @@ export function AvatarCropModal({
               </Text>
             </div>
 
-            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', justifyContent: 'center' }}>
+            <Text size={200} style={{ color: tokens.colorNeutralForeground3, textAlign: 'center' }}>
+              {imgReady
+                ? 'Arrastre la foto para encuadrarla y ajuste el zoom.'
+                : 'Seleccione una imagen de su equipo (PNG, JPG o WebP).'}
+            </Text>
+
+            {error && (
+              <Text size={200} style={{ color: tokens.colorPaletteRedForeground1, textAlign: 'center' }}>
+                {error}
+              </Text>
+            )}
+          </DialogContent>
+          <DialogActions
+            style={{
+              display: 'flex',
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '8px',
+              flexWrap: 'nowrap',
+              width: '100%',
+              gridColumn: '1 / -1',
+              paddingTop: '6px',
+            }}
+          >
+            <div style={{ display: 'flex', gap: '6px', flexWrap: 'nowrap' }}>
               <Button
                 appearance="outline"
                 size="small"
                 icon={<ArrowUploadRegular />}
                 onClick={() => fileInputRef.current?.click()}
+                style={{ whiteSpace: 'nowrap' }}
               >
-                Elegir imagen…
+                Elegir foto
               </Button>
               {sourceUrl && (
                 <Button
@@ -293,25 +339,33 @@ export function AvatarCropModal({
                     imgRef.current = null;
                     setImgReady(false);
                   }}
+                  style={{ whiteSpace: 'nowrap' }}
                 >
-                  Quitar foto
+                  Quitar
                 </Button>
               )}
             </div>
-
-            {error && (
-              <Text size={200} style={{ color: tokens.colorPaletteRedForeground1 }}>
-                {error}
-              </Text>
-            )}
-          </DialogContent>
-          <DialogActions>
-            <Button appearance="secondary" onClick={onClose} disabled={saving}>
-              Cancelar
-            </Button>
-            <Button appearance="primary" icon={<CheckmarkRegular />} onClick={handleSave} disabled={saving}>
-              {saving ? 'Guardando…' : 'Aplicar foto'}
-            </Button>
+            <div style={{ display: 'flex', gap: '6px', flexWrap: 'nowrap' }}>
+              <Button
+                appearance="secondary"
+                size="small"
+                onClick={onClose}
+                disabled={saving}
+                style={{ whiteSpace: 'nowrap' }}
+              >
+                Cancelar
+              </Button>
+              <Button
+                appearance="primary"
+                size="small"
+                icon={<CheckmarkRegular />}
+                onClick={handleSave}
+                disabled={saving}
+                style={{ whiteSpace: 'nowrap' }}
+              >
+                {saving ? 'Guardando…' : 'Aplicar'}
+              </Button>
+            </div>
           </DialogActions>
         </DialogBody>
       </DialogSurface>

@@ -68,36 +68,36 @@ export const DEFAULT_SALARY_SCALES: SalaryScale[] = [
 ];
 
 export const DEFAULT_CATALOGS: CatalogItem[] = [
-  { id: 'est-2', catalogKey: 'estamentos', code: 'A1', label: 'Médicos', sortOrder: 10, active: true },
-  { id: 'est-3', catalogKey: 'estamentos', code: 'A2', label: 'Estomatólogos', sortOrder: 20, active: true },
-  { id: 'est-4', catalogKey: 'estamentos', code: 'A3', label: 'Enfermería Superior', sortOrder: 30, active: true },
-  { id: 'est-5', catalogKey: 'estamentos', code: 'A4', label: 'Enfermeras Técnicas', sortOrder: 40, active: true },
-  { id: 'est-6', catalogKey: 'estamentos', code: 'A5', label: 'Tecnólogos', sortOrder: 50, active: true },
-  { id: 'est-7', catalogKey: 'estamentos', code: 'A6', label: 'Técnicos', sortOrder: 60, active: true },
-  { id: 'est-8', catalogKey: 'estamentos', code: 'A7', label: 'Operarios', sortOrder: 70, active: true },
-  { id: 'est-9', catalogKey: 'estamentos', code: 'A8', label: 'Servicios', sortOrder: 80, active: true },
-  { id: 'est-10', catalogKey: 'estamentos', code: 'A9', label: 'Administrativos', sortOrder: 90, active: true },
-  { id: 'cat-C', catalogKey: 'categorias', code: 'C', label: 'C — Cuadros', sortOrder: 10, active: true },
-  { id: 'cat-T', catalogKey: 'categorias', code: 'T', label: 'T — Técnicos', sortOrder: 20, active: true },
-  { id: 'cat-S', catalogKey: 'categorias', code: 'S', label: 'S — Servicios', sortOrder: 30, active: true },
-  { id: 'cat-O', catalogKey: 'categorias', code: 'O', label: 'O — Operarios', sortOrder: 40, active: true },
-  { id: 'cat-A', catalogKey: 'categorias', code: 'A', label: 'A — Administrativos', sortOrder: 50, active: true },
-  { id: 'vin-PL', catalogKey: 'vinculos', code: 'PL', label: 'Plantilla', sortOrder: 10, active: true },
-  { id: 'vin-PM', catalogKey: 'vinculos', code: 'PM', label: 'Pluriempleo', sortOrder: 20, active: true },
-  { id: 'vin-CD', catalogKey: 'vinculos', code: 'CD', label: 'Contrato Determinado', sortOrder: 30, active: true },
-  { id: 'vin-MI', catalogKey: 'vinculos', code: 'MI', label: 'Misión', sortOrder: 40, active: true },
-  { id: 'grp-IV', catalogKey: 'grupos', code: 'IV', label: 'IV', sortOrder: 10, active: true },
-  { id: 'grp-VI', catalogKey: 'grupos', code: 'VI', label: 'VI', sortOrder: 20, active: true },
-  { id: 'grp-VIII', catalogKey: 'grupos', code: 'VIII', label: 'VIII', sortOrder: 30, active: true },
-  { id: 'grp-X', catalogKey: 'grupos', code: 'X', label: 'X', sortOrder: 40, active: true },
-  { id: 'grp-XI', catalogKey: 'grupos', code: 'XI', label: 'XI', sortOrder: 50, active: true },
-  { id: 'grp-XII', catalogKey: 'grupos', code: 'XII', label: 'XII', sortOrder: 60, active: true },
-  { id: 'grp-XIV', catalogKey: 'grupos', code: 'XIV', label: 'XIV', sortOrder: 70, active: true },
-  { id: 'grp-XV', catalogKey: 'grupos', code: 'XV', label: 'XV', sortOrder: 80, active: true },
-  { id: 'grp-XVII', catalogKey: 'grupos', code: 'XVII', label: 'XVII', sortOrder: 90, active: true },
-  { id: 'grp-XIX', catalogKey: 'grupos', code: 'XIX', label: 'XIX', sortOrder: 100, active: true },
-  { id: 'grp-XXI', catalogKey: 'grupos', code: 'XXI', label: 'XXI', sortOrder: 110, active: true },
-  { id: 'grp-XXV', catalogKey: 'grupos', code: 'XXV', label: 'XXV', sortOrder: 120, active: true },
+  { id: 'est-2', catalogKey: 'estamentos', code: 'A1', label: 'Médicos', sortOrder: 10, active: true, altName: 'Médicos', description: 'Personal médico especialista y general' },
+  { id: 'est-3', catalogKey: 'estamentos', code: 'A2', label: 'Estomatólogos', sortOrder: 20, active: true, altName: 'Estomatólogos', description: 'Atención estomatológica' },
+  { id: 'est-4', catalogKey: 'estamentos', code: 'A3', label: 'Enfermería Superior', sortOrder: 30, active: true, altName: 'Enfermería Sup.', description: 'Licenciados en enfermería' },
+  { id: 'est-5', catalogKey: 'estamentos', code: 'A4', label: 'Enfermeras Técnicas', sortOrder: 40, active: true, altName: 'Enfermería Téc.', description: 'Enfermería técnica hospitalaria' },
+  { id: 'est-6', catalogKey: 'estamentos', code: 'A5', label: 'Tecnólogos', sortOrder: 50, active: true, altName: 'Tecnólogos', description: 'Tecnólogos de la salud' },
+  { id: 'est-7', catalogKey: 'estamentos', code: 'A6', label: 'Técnicos', sortOrder: 60, active: true, altName: 'Técnicos', description: 'Personal técnico de apoyo' },
+  { id: 'est-8', catalogKey: 'estamentos', code: 'A7', label: 'Operarios', sortOrder: 70, active: true, altName: 'Operarios', description: 'Mantenimiento y oficios' },
+  { id: 'est-9', catalogKey: 'estamentos', code: 'A8', label: 'Servicios', sortOrder: 80, active: true, altName: 'Servicios', description: 'Higiene, cocina y lavandería' },
+  { id: 'est-10', catalogKey: 'estamentos', code: 'A9', label: 'Administrativos', sortOrder: 90, active: true, altName: 'Administrativos', description: 'Economía y recursos humanos' },
+  { id: 'cat-C', catalogKey: 'categorias', code: 'C', label: 'C — Cuadros', sortOrder: 10, active: true, altName: 'Cuadro', description: 'Personal con funciones de dirección' },
+  { id: 'cat-T', catalogKey: 'categorias', code: 'T', label: 'T — Técnicos', sortOrder: 20, active: true, altName: 'Técnico', description: 'Personal técnico y profesional' },
+  { id: 'cat-S', catalogKey: 'categorias', code: 'S', label: 'S — Servicios', sortOrder: 30, active: true, altName: 'Servicio', description: 'Personal de servicios de apoyo' },
+  { id: 'cat-O', catalogKey: 'categorias', code: 'O', label: 'O — Operarios', sortOrder: 40, active: true, altName: 'Operario', description: 'Personal operario y mantenimiento' },
+  { id: 'cat-A', catalogKey: 'categorias', code: 'A', label: 'A — Administrativos', sortOrder: 50, active: true, altName: 'Administrativo', description: 'Personal administrativo' },
+  { id: 'vin-PL', catalogKey: 'vinculos', code: 'PL', label: 'Plantilla', sortOrder: 10, active: true, altName: 'Plantilla', description: 'Plaza fija en la plantilla' },
+  { id: 'vin-PM', catalogKey: 'vinculos', code: 'PM', label: 'Pluriempleo', sortOrder: 20, active: true, altName: 'Pluriempleo', description: 'Segunda plaza activa' },
+  { id: 'vin-CD', catalogKey: 'vinculos', code: 'CD', label: 'Contrato Determinado', sortOrder: 30, active: true, altName: 'Contrato', description: 'Contrato temporal' },
+  { id: 'vin-MI', catalogKey: 'vinculos', code: 'MI', label: 'Misión', sortOrder: 40, active: true, altName: 'Misión', description: 'Colaboración en el exterior' },
+  { id: 'grp-IV', catalogKey: 'grupos', code: 'IV', label: 'IV', sortOrder: 10, active: true, altName: 'Grupo 4', description: 'Grupo 4 — Servicios básicos' },
+  { id: 'grp-VI', catalogKey: 'grupos', code: 'VI', label: 'VI', sortOrder: 20, active: true, altName: 'Grupo 6', description: 'Grupo 6 — Operarios generales' },
+  { id: 'grp-VIII', catalogKey: 'grupos', code: 'VIII', label: 'VIII', sortOrder: 30, active: true, altName: 'Grupo 8', description: 'Grupo 8 — Operarios calificados' },
+  { id: 'grp-X', catalogKey: 'grupos', code: 'X', label: 'X', sortOrder: 40, active: true, altName: 'Grupo 10', description: 'Grupo 10 — Auxiliares y soporte' },
+  { id: 'grp-XI', catalogKey: 'grupos', code: 'XI', label: 'XI', sortOrder: 50, active: true, altName: 'Grupo 11', description: 'Grupo 11 — Técnicos nivel medio' },
+  { id: 'grp-XII', catalogKey: 'grupos', code: 'XII', label: 'XII', sortOrder: 60, active: true, altName: 'Grupo 12', description: 'Grupo 12 — Enfermería técnica / Administrativo' },
+  { id: 'grp-XIV', catalogKey: 'grupos', code: 'XIV', label: 'XIV', sortOrder: 70, active: true, altName: 'Grupo 14', description: 'Grupo 14 — Tecnólogos de la salud' },
+  { id: 'grp-XV', catalogKey: 'grupos', code: 'XV', label: 'XV', sortOrder: 80, active: true, altName: 'Grupo 15', description: 'Grupo 15 — Lic. Enfermería / Especialistas' },
+  { id: 'grp-XVII', catalogKey: 'grupos', code: 'XVII', label: 'XVII', sortOrder: 90, active: true, altName: 'Grupo 17', description: 'Grupo 17 — Médicos / Estomatólogos' },
+  { id: 'grp-XIX', catalogKey: 'grupos', code: 'XIX', label: 'XIX', sortOrder: 100, active: true, altName: 'Grupo 19', description: 'Grupo 19 — Especialistas II grado' },
+  { id: 'grp-XXI', catalogKey: 'grupos', code: 'XXI', label: 'XXI', sortOrder: 110, active: true, altName: 'Grupo 21', description: 'Grupo 21 — Cuadros de dirección' },
+  { id: 'grp-XXV', catalogKey: 'grupos', code: 'XXV', label: 'XXV', sortOrder: 120, active: true, altName: 'Grupo 25', description: 'Grupo 25 — Alta dirección hospitalaria' },
   { id: 'crg-1', catalogKey: 'cargos', code: 'DIR', label: 'Director de Hospital', sortOrder: 10, active: true },
   { id: 'crg-2', catalogKey: 'cargos', code: 'JEF', label: 'Jefe de Servicio Clínico', sortOrder: 20, active: true },
   { id: 'crg-3', catalogKey: 'cargos', code: 'MED1', label: 'Médico Especialista I Grado', sortOrder: 30, active: true },
@@ -129,7 +129,7 @@ export const DEFAULT_APPROVED_POSITIONS: ApprovedPosition[] = [
 export const DEFAULT_SYSTEM_UI_SETTINGS: SystemUiSettings = {
   loginPickerEnabled: true,
   showAvatarsInLogin: true,
-  institutionName: 'Hospital Provincial Demo',
+  institutionName: 'Hospital Provincial de Salud',
 };
 
 export const DEFAULT_PREVIEW_USERS: UserAccount[] = [
@@ -169,14 +169,14 @@ export const DEFAULT_PREVIEW_USERS: UserAccount[] = [
 ];
 
 export const DEFAULT_DASHBOARD_WIDGETS: DashboardWidget[] = [
-  { id: 'kpi-nomina', kind: 'kpi', title: 'Nómina total', subtitle: 'Fuente única calculada (incluye ocultas)', metric: 'sum', columnKey: 'total_calculado', sortOrder: 10 },
-  { id: 'kpi-plazas', kind: 'kpi', title: 'Trabajadores activos', subtitle: 'Registros cubiertos del periodo', metric: 'count', columnKey: 'ci', sortOrder: 20 },
+  { id: 'kpi-nomina', kind: 'kpi', title: 'Nómina total', subtitle: 'Suma calculada de todos los conceptos', metric: 'sum', columnKey: 'total_calculado', sortOrder: 10 },
+  { id: 'kpi-plazas', kind: 'kpi', title: 'Trabajadores activos', subtitle: 'Plazas cubiertas del periodo', metric: 'count', columnKey: 'ci', sortOrder: 20 },
   { id: 'kpi-mision', kind: 'kpi', title: 'En misión', subtitle: 'Personal en colaboración externa', metric: 'mision', columnKey: 'vinculo', sortOrder: 30, filterKey: 'vinculo', filterValue: 'Misión' },
-  { id: 'kpi-pluri', kind: 'kpi', title: 'Pluriempleo', subtitle: 'Vínculo secundario activo', metric: 'pluriempleo', columnKey: 'vinculo', sortOrder: 40, filterKey: 'vinculo', filterValue: 'Pluriempleo' },
+  { id: 'kpi-pluri', kind: 'kpi', title: 'Pluriempleo', subtitle: 'Segunda plaza activa', metric: 'pluriempleo', columnKey: 'vinculo', sortOrder: 40, filterKey: 'vinculo', filterValue: 'Pluriempleo' },
   { id: 'kpi-vac', kind: 'kpi', title: 'Plazas vacantes', subtitle: 'Sin ocupación registrada', metric: 'vacantes', columnKey: 'plazaOcupada', sortOrder: 50 },
-  { id: 'chart-est', kind: 'chart', title: 'Nómina por área', subtitle: 'Distribución en CUP calculada', metric: 'sum', columnKey: 'total_calculado', groupBy: 'estamento', chartType: 'bar', sortOrder: 60 },
+  { id: 'chart-est', kind: 'chart', title: 'Nómina por área', subtitle: 'Distribución salarial en CUP', metric: 'sum', columnKey: 'total_calculado', groupBy: 'estamento', chartType: 'bar', sortOrder: 60 },
   { id: 'chart-vin', kind: 'chart', title: 'Composición por vínculo', subtitle: 'Cantidad de trabajadores', metric: 'count', columnKey: 'ci', groupBy: 'vinculo', chartType: 'pie', sortOrder: 70 },
-  { id: 'chart-grp', kind: 'chart', title: 'Masa salarial por grupo escala', subtitle: 'Grupos romanos IV–XXV', metric: 'sum', columnKey: 'total_calculado', groupBy: 'grupo', chartType: 'line', sortOrder: 80 },
+  { id: 'chart-grp', kind: 'chart', title: 'Masa salarial por grupo', subtitle: 'Por grupo salarial (4 al 25)', metric: 'sum', columnKey: 'total_calculado', groupBy: 'grupo', chartType: 'line', sortOrder: 80 },
 ];
 
 export const DEFAULT_MONTHS: MonthRecord[] = [
@@ -215,7 +215,7 @@ const FIRST_NAMES = [
   'Andrés', 'Beatriz', 'César', 'Diana', 'Esteban', 'Irene', 'Javier', 'Karina', 'Laura', 'Miguel',
 ];
 const LAST_NAMES = [
-  'Ejemplo', 'Muestra', 'Prueba', 'Modelo', 'Demo', 'Simulada', 'Ficticia', 'Norte',
+  'Ejemplo', 'Muestra', 'Prueba', 'Modelo', 'Álvarez', 'Simulada', 'Ficticia', 'Norte',
   'Sierra', 'Valle', 'Costa', 'Soler', 'Vega', 'Ríos', 'Pardo', 'Núñez', 'Mora', 'Cano',
 ];
 
@@ -454,7 +454,7 @@ export function buildInitialAuditItems(workersMap: Record<string, WorkerRecord[]
         ci: w.ci,
         kind: 'group_normalized',
         severity: 'warning',
-        message: "Grupo 'X1' normalizado automáticamente a 'XI'. Verifique escala.",
+        message: "Grupo escrito como 'X1' corregido automáticamente a 'XI' (11). Verifique escala.",
         fieldKey: 'grupo',
         currentValue: 'X1',
         suggestedValue: 'XI',

@@ -36,6 +36,7 @@ import {
   CopyRegular,
   DeleteRegular,
   EditRegular,
+  EyeRegular,
   FilterRegular,
   SearchRegular,
   SettingsRegular,
@@ -62,6 +63,7 @@ export interface DataTableColumnMeta {
   hideable?: boolean;
   isCargo?: boolean;
   isName?: boolean;
+  tooltip?: string;
 }
 
 export interface DataTableProps<T extends { id: string }> {
@@ -94,9 +96,12 @@ export interface DataTableProps<T extends { id: string }> {
   selectedIds?: string[];
   onSelectionChange?: (ids: string[]) => void;
   onEditRow?: (row: T) => void;
+  onViewRow?: (row: T) => void;
   onCopyRow?: (row: T) => void;
   onDeleteRow?: (row: T) => void;
   canEdit?: boolean;
+  pinnedLeftCount?: 0 | 1 | 2;
+  inlineFilterControls?: React.ReactNode;
   footerTotalLabel?: string;
   footerTotalValue?: string;
   emptyTitle?: string;
@@ -332,7 +337,7 @@ const useStyles = makeStyles({
 });
 
 type VirtualItem<T> =
-  | { kind: 'group'; summary: DataTableGroupSummary }
+  | { kind: 'group'; summary: DataTableGroupSummary; rowIds: string[] }
   | { kind: 'row'; rowId: string; data: T; zebraIdx: number };
 
 export function DataTable<T extends { id: string }>({
@@ -364,9 +369,12 @@ export function DataTable<T extends { id: string }>({
   selectedIds = [],
   onSelectionChange,
   onEditRow,
+  onViewRow,
   onCopyRow,
   onDeleteRow,
   canEdit = false,
+  pinnedLeftCount = 0,
+  inlineFilterControls,
   footerTotalLabel = 'Total general',
   footerTotalValue,
   emptyTitle = 'Sin registros para mostrar',
@@ -452,7 +460,7 @@ export function DataTable<T extends { id: string }>({
       const summary: DataTableGroupSummary = summarizeGroup
         ? summarizeGroup(key, items)
         : { groupKey: key, label: key, count: items.length, detailText: `${items.length} registros` };
-      out.push({ kind: 'group', summary });
+      out.push({ kind: 'group', summary, rowIds: items.map((it) => it.id) });
       if (!collapsedGroups[key]) {
         groupRows.forEach((gr, idx) => {
           out.push({ kind: 'row', rowId: gr.id, data: gr.original, zebraIdx: idx });
@@ -469,7 +477,8 @@ export function DataTable<T extends { id: string }>({
     overscan: 12,
   });
 
-  const hasActionsColumn = Boolean(onEditRow || onCopyRow || onDeleteRow);
+  const actionsColWidth = onViewRow ? 128 : 102;
+  const hasActionsColumn = Boolean(onViewRow || onEditRow || onCopyRow || onDeleteRow);
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
   const allSelected =
     enableSelection && filteredRows.length > 0 && filteredRows.every((r) => selectedSet.has(r.id));
@@ -478,6 +487,18 @@ export function DataTable<T extends { id: string }>({
     if (!onSelectionChange) return;
     if (allSelected) onSelectionChange([]);
     else onSelectionChange(filteredRows.map((r) => r.id));
+  };
+
+  const toggleGroupSelection = (rowIds: string[]) => {
+    if (!onSelectionChange || rowIds.length === 0) return;
+    const allInGroup = rowIds.every((id) => selectedSet.has(id));
+    if (allInGroup) {
+      const drop = new Set(rowIds);
+      onSelectionChange(selectedIds.filter((id) => !drop.has(id)));
+    } else {
+      const merged = new Set([...selectedIds, ...rowIds]);
+      onSelectionChange(Array.from(merged));
+    }
   };
 
   const toggleRowSelection = (id: string) => {
@@ -503,7 +524,43 @@ export function DataTable<T extends { id: string }>({
     window.addEventListener('mouseup', onUp);
   };
 
+  const autoFitColumn = (e: React.MouseEvent, colId: string) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!onResizeColumn || !scrollRef.current) return;
+    const escaped = CSS.escape ? CSS.escape(colId) : colId.replace(/["\\]/g, '\\$&');
+    const nodes = scrollRef.current.querySelectorAll<HTMLElement>(`[data-col-id="${escaped}"]`);
+    let maxW = 68;
+    nodes.forEach((node) => {
+      const w = node.scrollWidth + 22;
+      if (w > maxW) maxW = w;
+    });
+    const clamped = Math.min(460, Math.max(68, Math.ceil(maxW)));
+    onResizeColumn(colId, clamped);
+  };
+
   const getColWidth = (colId: string, defaultWidth = 130) => columnWidths[colId] ?? defaultWidth;
+
+  const pinnedOffsets = useMemo(() => {
+    const map = new Map<string, number>();
+    if (pinnedLeftCount <= 0) return map;
+    let cursor = enableSelection ? 38 : 0;
+    for (let i = 0; i < Math.min(pinnedLeftCount, visibleColumns.length); i++) {
+      const col = visibleColumns[i];
+      const colId = col.id ?? ('accessorKey' in col ? String(col.accessorKey) : '');
+      const meta = col.meta as DataTableColumnMeta | undefined;
+      map.set(colId, cursor);
+      cursor += getColWidth(colId, meta?.defaultWidth ?? 130);
+    }
+    return map;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pinnedLeftCount, enableSelection, visibleColumns, columnWidths]);
+
+  const lastPinnedColId = useMemo(() => {
+    if (pinnedLeftCount <= 0 || visibleColumns.length === 0) return null;
+    const col = visibleColumns[Math.min(pinnedLeftCount, visibleColumns.length) - 1];
+    return col.id ?? ('accessorKey' in col ? String(col.accessorKey) : null);
+  }, [pinnedLeftCount, visibleColumns]);
 
   const totalContentWidth = useMemo(() => {
     let sum = enableSelection ? 38 : 0;
@@ -512,10 +569,10 @@ export function DataTable<T extends { id: string }>({
       const meta = col.meta as DataTableColumnMeta | undefined;
       sum += getColWidth(colId, meta?.defaultWidth ?? 130);
     }
-    if (hasActionsColumn) sum += 102;
+    if (hasActionsColumn) sum += actionsColWidth;
     return sum;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visibleColumns, columnWidths, enableSelection, hasActionsColumn]);
+  }, [visibleColumns, columnWidths, enableSelection, hasActionsColumn, actionsColWidth]);
 
   const showSettingsGear = Boolean(onToggleColumn || settingsPopoverExtra);
 
@@ -553,6 +610,8 @@ export function DataTable<T extends { id: string }>({
               </PopoverSurface>
             </Popover>
           )}
+
+          {inlineFilterControls}
         </div>
 
         <div className={styles.rightControls}>
@@ -675,7 +734,17 @@ export function DataTable<T extends { id: string }>({
             style={{ minWidth: '100%', width: `${totalContentWidth}px` }}
           >
             {enableSelection && (
-              <div className={styles.headerCell} style={{ width: 38, justifyContent: 'center' }}>
+              <div
+                className={styles.headerCell}
+                style={{
+                  width: 38,
+                  justifyContent: 'center',
+                  position: pinnedLeftCount > 0 ? 'sticky' : 'relative',
+                  left: pinnedLeftCount > 0 ? 0 : undefined,
+                  zIndex: pinnedLeftCount > 0 ? 7 : undefined,
+                  backgroundColor: tokens.colorNeutralBackground3,
+                }}
+              >
                 <Checkbox checked={allSelected} onChange={toggleAllSelection} aria-label="Seleccionar todo" />
               </div>
             )}
@@ -686,15 +755,29 @@ export function DataTable<T extends { id: string }>({
                 const width = getColWidth(colId, meta?.defaultWidth ?? 130);
                 const align = columnAligns[colId] ?? meta?.align ?? 'left';
                 const sorted = header.column.getIsSorted();
+                const pinLeft = pinnedOffsets.get(colId);
+                const isPinned = pinLeft !== undefined;
+                const isLastPinned = lastPinnedColId === colId;
                 return (
                   <div
                     key={header.id}
+                    data-col-id={colId}
                     className={styles.headerCell}
-                    style={{ width, flexGrow: meta?.isName || meta?.isCargo ? 1 : 0 }}
+                    title={meta?.tooltip}
+                    style={{
+                      width,
+                      flexGrow: !isPinned && (meta?.isName || meta?.isCargo) ? 1 : 0,
+                      position: isPinned ? 'sticky' : 'relative',
+                      left: isPinned ? pinLeft : undefined,
+                      zIndex: isPinned ? 7 : undefined,
+                      backgroundColor: isPinned ? tokens.colorNeutralBackground3 : undefined,
+                      boxShadow: isLastPinned ? '2px 0 6px -2px rgba(0,0,0,0.18)' : undefined,
+                    }}
                   >
                     <button
                       type="button"
                       className={styles.headerBtn}
+                      title={meta?.tooltip}
                       style={{
                         justifyContent:
                           align === 'right' ? 'flex-end' : align === 'center' ? 'center' : 'flex-start',
@@ -711,7 +794,8 @@ export function DataTable<T extends { id: string }>({
                       <div
                         className={styles.resizer}
                         onMouseDown={(e) => startResize(e, colId, width)}
-                        title="Arrastrar para redimensionar columna"
+                        onDoubleClick={(e) => autoFitColumn(e, colId)}
+                        title="Arrastrar para ajustar o doble clic para autoajustar"
                       />
                     )}
                   </div>
@@ -722,7 +806,7 @@ export function DataTable<T extends { id: string }>({
               <div
                 className={styles.headerCell}
                 style={{
-                  width: 102,
+                  width: actionsColWidth,
                   position: 'sticky',
                   right: 0,
                   marginLeft: 'auto',
@@ -732,7 +816,7 @@ export function DataTable<T extends { id: string }>({
                   borderLeftColor: tokens.colorNeutralStroke2,
                   borderRightWidth: 0,
                   justifyContent: 'flex-end',
-                  zIndex: 6,
+                  zIndex: 8,
                 }}
               >
                 Acciones
@@ -762,6 +846,10 @@ export function DataTable<T extends { id: string }>({
 
                 if (entry.kind === 'group') {
                   const collapsed = Boolean(collapsedGroups[entry.summary.groupKey]);
+                  const selectedInGroup = entry.rowIds.filter((id) => selectedSet.has(id)).length;
+                  const allGroupSelected =
+                    entry.rowIds.length > 0 && selectedInGroup === entry.rowIds.length;
+                  const groupMixed = selectedInGroup > 0 && selectedInGroup < entry.rowIds.length;
                   return (
                     <div
                       key={`g-${entry.summary.groupKey}`}
@@ -784,13 +872,22 @@ export function DataTable<T extends { id: string }>({
                       <span
                         style={{
                           position: 'sticky',
-                          left: 12,
+                          left: 8,
                           display: 'inline-flex',
                           alignItems: 'center',
                           gap: '6px',
                           whiteSpace: 'nowrap',
                         }}
                       >
+                        {enableSelection && (
+                          <span onClick={(e) => e.stopPropagation()} style={{ display: 'inline-flex' }}>
+                            <Checkbox
+                              checked={groupMixed ? 'mixed' : allGroupSelected}
+                              onChange={() => toggleGroupSelection(entry.rowIds)}
+                              aria-label={`Seleccionar grupo ${entry.summary.label}`}
+                            />
+                          </span>
+                        )}
                         {collapsed ? <ChevronRightRegular /> : <ChevronDownRegular />}
                         <span>{entry.summary.label}</span>
                         <span style={{ color: tokens.colorNeutralForeground3, fontWeight: 400 }}>
@@ -846,7 +943,17 @@ export function DataTable<T extends { id: string }>({
                     }}
                   >
                     {enableSelection && (
-                      <div className={styles.cell} style={{ width: 38, justifyContent: 'center' }}>
+                      <div
+                        className={styles.cell}
+                        style={{
+                          width: 38,
+                          justifyContent: 'center',
+                          position: pinnedLeftCount > 0 ? 'sticky' : 'relative',
+                          left: pinnedLeftCount > 0 ? 0 : undefined,
+                          zIndex: pinnedLeftCount > 0 ? 3 : undefined,
+                          backgroundColor: pinnedLeftCount > 0 ? actionsBg : undefined,
+                        }}
+                      >
                         <Checkbox
                           checked={isSelected}
                           onChange={() => toggleRowSelection(entry.data.id)}
@@ -859,15 +966,24 @@ export function DataTable<T extends { id: string }>({
                       const meta = cell.column.columnDef.meta as DataTableColumnMeta | undefined;
                       const width = getColWidth(colId, meta?.defaultWidth ?? 130);
                       const align = columnAligns[colId] ?? meta?.align ?? 'left';
+                      const pinLeft = pinnedOffsets.get(colId);
+                      const isPinned = pinLeft !== undefined;
+                      const isLastPinned = lastPinnedColId === colId;
                       return (
                         <div
                           key={cell.id}
+                          data-col-id={colId}
                           className={styles.cell}
                           style={{
                             width,
-                            flexGrow: meta?.isName || meta?.isCargo ? 1 : 0,
+                            flexGrow: !isPinned && (meta?.isName || meta?.isCargo) ? 1 : 0,
                             justifyContent:
                               align === 'right' ? 'flex-end' : align === 'center' ? 'center' : 'flex-start',
+                            position: isPinned ? 'sticky' : 'relative',
+                            left: isPinned ? pinLeft : undefined,
+                            zIndex: isPinned ? 3 : undefined,
+                            backgroundColor: isPinned ? actionsBg : undefined,
+                            boxShadow: isLastPinned ? '2px 0 6px -2px rgba(0,0,0,0.16)' : undefined,
                           }}
                         >
                           {flexRender(cell.column.columnDef.cell, cell.getContext())}
@@ -877,8 +993,19 @@ export function DataTable<T extends { id: string }>({
                     {hasActionsColumn && (
                       <div
                         className={styles.actionsSticky}
-                        style={{ width: 102, backgroundColor: actionsBg }}
+                        style={{ width: actionsColWidth, backgroundColor: actionsBg, zIndex: 4 }}
                       >
+                        {onViewRow && (
+                          <Tooltip content="Ver carnet" relationship="label">
+                            <Button
+                              size="small"
+                              appearance="subtle"
+                              icon={<EyeRegular fontSize={15} />}
+                              onClick={() => onViewRow(entry.data)}
+                              aria-label="Ver carnet"
+                            />
+                          </Tooltip>
+                        )}
                         {onEditRow && canEdit && (
                           <Tooltip content="Editar" relationship="label">
                             <Button

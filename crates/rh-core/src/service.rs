@@ -688,7 +688,7 @@ pub fn delete_schema_column(
 
 pub fn get_catalogs(conn: &Connection) -> RhResult<Vec<CatalogItem>> {
     let mut stmt = conn.prepare(
-        "SELECT id, catalog_key, code, label, sort_order, active
+        "SELECT id, catalog_key, code, label, sort_order, active, description, alt_name
          FROM catalogs ORDER BY catalog_key ASC, sort_order ASC, label ASC",
     )?;
     let rows = stmt
@@ -700,6 +700,8 @@ pub fn get_catalogs(conn: &Connection) -> RhResult<Vec<CatalogItem>> {
                 label: r.get(3)?,
                 sort_order: r.get(4)?,
                 active: r.get::<_, i64>(5)? != 0,
+                description: r.get(6).unwrap_or_default(),
+                alt_name: r.get(7).unwrap_or_default(),
             })
         })?
         .collect::<Result<Vec<_>, _>>()?;
@@ -796,21 +798,25 @@ pub fn save_catalog_item(
 
     let tx = conn.transaction()?;
     tx.execute(
-        "INSERT INTO catalogs (id, catalog_key, code, label, sort_order, active)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+        "INSERT INTO catalogs (id, catalog_key, code, label, sort_order, active, description, alt_name)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
          ON CONFLICT(id) DO UPDATE SET
             catalog_key = excluded.catalog_key,
             code = excluded.code,
             label = excluded.label,
             sort_order = excluded.sort_order,
-            active = excluded.active",
+            active = excluded.active,
+            description = excluded.description,
+            alt_name = excluded.alt_name",
         params![
             id,
             cat_key,
             code,
             label,
             item.sort_order,
-            item.active as i64
+            item.active as i64,
+            item.description.trim(),
+            item.alt_name.trim()
         ],
     )
     .map_err(|e| RhError::Conflict(format!("No se pudo guardar en catálogo: {e}")))?;
@@ -1151,11 +1157,13 @@ struct ActiveFilters<'a> {
     estamentos: &'a [String],
     vinculos: &'a [String],
     grupos: &'a [String],
+    categorias: &'a [String],
     cargos: &'a [String],
     plazas: &'a [String],
     plaza_ocupada: Option<bool>,
     include_vacantes: bool,
     solo_cuadros: bool,
+    audit_worker_ids: Option<&'a HashSet<String>>,
 }
 
 fn worker_matches_filters(w: &WorkerRecord, f: &ActiveFilters<'_>) -> bool {
@@ -1169,6 +1177,11 @@ fn worker_matches_filters(w: &WorkerRecord, f: &ActiveFilters<'_>) -> bool {
     if f.solo_cuadros && !w.es_cuadro {
         return false;
     }
+    if let Some(ids) = f.audit_worker_ids {
+        if !ids.contains(&w.id) {
+            return false;
+        }
+    }
     if !f.estamentos.is_empty() && !f.estamentos.contains(&w.estamento) {
         return false;
     }
@@ -1176,6 +1189,9 @@ fn worker_matches_filters(w: &WorkerRecord, f: &ActiveFilters<'_>) -> bool {
         return false;
     }
     if !f.grupos.is_empty() && !f.grupos.contains(&w.grupo) {
+        return false;
+    }
+    if !f.categorias.is_empty() && !f.categorias.contains(&w.categoria) {
         return false;
     }
     if !f.cargos.is_empty() && !f.cargos.contains(&w.cargo) {
@@ -1344,18 +1360,34 @@ pub fn list_workers_paginated(conn: &Connection, query: WorkerQuery) -> RhResult
     let est_filter = query.estamentos.unwrap_or_default();
     let vin_filter = query.vinculos.unwrap_or_default();
     let grp_filter = query.grupos.unwrap_or_default();
+    let cat_filter = query.categorias.unwrap_or_default();
     let crg_filter = query.cargos.unwrap_or_default();
     let plz_filter = query.plazas.unwrap_or_default();
+    let audit_ids: Option<HashSet<String>> = if query.audit_only.unwrap_or(false) {
+        let mut stmt = conn.prepare(
+            "SELECT DISTINCT worker_id FROM audit_items
+             WHERE month_id = ?1 AND status = 'open' AND worker_id IS NOT NULL",
+        )?;
+        let set = stmt
+            .query_map(params![&query.month_id], |r| r.get::<_, String>(0))?
+            .filter_map(Result::ok)
+            .collect::<HashSet<_>>();
+        Some(set)
+    } else {
+        None
+    };
     let filters = ActiveFilters {
         search_q: &search_q,
         estamentos: &est_filter,
         vinculos: &vin_filter,
         grupos: &grp_filter,
+        categorias: &cat_filter,
         cargos: &crg_filter,
         plazas: &plz_filter,
         plaza_ocupada: query.plaza_ocupada,
         include_vacantes: query.include_vacantes.unwrap_or(true),
         solo_cuadros: query.solo_cuadros.unwrap_or(false),
+        audit_worker_ids: audit_ids.as_ref(),
     };
 
     let mut filtered: Vec<WorkerRecord> = all
@@ -2119,17 +2151,25 @@ fn worker_matches_widget_filter(w: &WorkerRecord, fk: &str, fv: &str) -> bool {
         "categoria" => w.categoria.trim().to_lowercase() == want,
         "cargo" => w.cargo.trim().to_lowercase() == want,
         "plaza" => w.plaza.trim().to_lowercase() == want,
-        "es_cuadro" => {
+        "es_cuadro" | "esCuadro" => {
             let want_bool = matches!(want.as_str(), "si" | "sí" | "true" | "1");
             w.es_cuadro == want_bool
         }
-        "en_mision" => {
+        "en_mision" | "enMision" => {
             let want_bool = matches!(want.as_str(), "si" | "sí" | "true" | "1");
             (w.en_mision || w.vinculo == "Misión") == want_bool
         }
         "plaza_ocupada" | "plazaOcupada" => {
             let want_bool = matches!(want.as_str(), "si" | "sí" | "true" | "1");
             w.plaza_ocupada == want_bool
+        }
+        "certificado_medico" | "certificadoMedico" => {
+            let want_bool = matches!(want.as_str(), "si" | "sí" | "true" | "1");
+            w.certificado_medico == want_bool
+        }
+        "licencia_maternidad" | "licenciaMaternidad" => {
+            let want_bool = matches!(want.as_str(), "si" | "sí" | "true" | "1");
+            w.licencia_maternidad == want_bool
         }
         other => match w.fields.get(other) {
             Some(serde_json::Value::String(s)) => s.trim().to_lowercase() == want,

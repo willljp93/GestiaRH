@@ -57,6 +57,8 @@ export interface TablePreferences {
   cargoMode: CargoDisplayMode;
   showVacantes: boolean;
   groupCuadrosAsArea: boolean;
+  pinnedColumns: 0 | 1 | 2;
+  showAltNamesByColumn: Record<string, boolean>;
   indicatorDisplay: Record<IndicatorKey, IndicatorDisplayMode>;
 }
 
@@ -77,6 +79,15 @@ export interface BannerNotice {
   title: string;
   body: string;
   persistent?: boolean;
+}
+
+export interface AppNotification {
+  id: string;
+  intent: 'info' | 'warning' | 'success' | 'error';
+  title: string;
+  body: string;
+  createdAt: string;
+  read: boolean;
 }
 
 interface AppStoreState {
@@ -118,9 +129,17 @@ interface AppStoreState {
   updateTablePrefs: (tableId: string, patch: Partial<TablePreferences>) => void;
   visualPrefsByUser: Record<string, UserVisualPrefs>;
 
+  plantillaFullscreen: boolean;
+  setPlantillaFullscreen: (val: boolean) => void;
+
   banners: BannerNotice[];
   dismissBanner: (id: string) => void;
   pushBanner: (notice: Omit<BannerNotice, 'id'>) => void;
+
+  notifications: AppNotification[];
+  markNotificationRead: (id: string) => void;
+  markAllNotificationsRead: () => void;
+  clearNotifications: () => void;
 }
 
 export const DEFAULT_TABLE_PREFS: TablePreferences = {
@@ -131,6 +150,8 @@ export const DEFAULT_TABLE_PREFS: TablePreferences = {
   cargoMode: 'column',
   showVacantes: true,
   groupCuadrosAsArea: false,
+  pinnedColumns: 2,
+  showAltNamesByColumn: {},
   indicatorDisplay: { ...DEFAULT_INDICATOR_DISPLAY },
 };
 
@@ -287,6 +308,10 @@ export const useAppStore = create<AppStoreState>()(
               ...DEFAULT_TABLE_PREFS,
               ...prev,
               ...patch,
+              showAltNamesByColumn: {
+                ...(prev.showAltNamesByColumn ?? {}),
+                ...(patch.showAltNamesByColumn ?? {}),
+              },
               indicatorDisplay: {
                 ...DEFAULT_INDICATOR_DISPLAY,
                 ...(prev.indicatorDisplay ?? {}),
@@ -298,32 +323,77 @@ export const useAppStore = create<AppStoreState>()(
         }),
       visualPrefsByUser: {},
 
+      plantillaFullscreen: false,
+      setPlantillaFullscreen: (plantillaFullscreen) => set({ plantillaFullscreen }),
+
       banners: IS_TAURI_WEBVIEW
         ? []
         : [
             {
               id: 'preview-mode-banner',
               intent: 'info',
-              title: 'Entorno de vista previa web',
-              body: 'Los datos mostrados son 100% ficticios. En la aplicación Windows (Tauri 2), los registros residen en SQLite (%LOCALAPPDATA%) gestionados por el núcleo Rust.',
+              title: 'Vista de prueba con datos ficticios',
+              body: 'Los registros mostrados son de ejemplo para revisión visual. No corresponden a personal real.',
               persistent: true,
             },
           ],
       dismissBanner: (id) => set((s) => ({ banners: s.banners.filter((b) => b.id !== id) })),
       pushBanner: (notice) =>
+        set((s) => {
+          const id = makeBannerId();
+          const newNotif: AppNotification = {
+            id,
+            intent: notice.intent,
+            title: notice.title,
+            body: notice.body,
+            createdAt: new Date().toISOString(),
+            read: false,
+          };
+          return {
+            banners: [{ ...notice, id }, ...s.banners.slice(0, 3)],
+            notifications: [newNotif, ...s.notifications].slice(0, 60),
+          };
+        }),
+
+      notifications: IS_TAURI_WEBVIEW
+        ? []
+        : [
+            {
+              id: 'notif-welcome',
+              intent: 'info',
+              title: 'Vista de prueba activa',
+              body: 'Los datos visibles son ficticios para explorar todas las pantallas.',
+              createdAt: new Date().toISOString(),
+              read: false,
+            },
+          ],
+      markNotificationRead: (id) =>
         set((s) => ({
-          banners: [{ ...notice, id: makeBannerId() }, ...s.banners.slice(0, 3)],
+          notifications: s.notifications.map((n) => (n.id === id ? { ...n, read: true } : n)),
         })),
+      markAllNotificationsRead: () =>
+        set((s) => ({
+          notifications: s.notifications.map((n) => ({ ...n, read: true })),
+        })),
+      clearNotifications: () => set({ notifications: [] }),
     }),
     {
       name: 'rh_salud_ui_prefs_v2',
-      version: 3,
+      version: 4,
       migrate: (persistedState: unknown, fromVersion: number) => {
         const st = (persistedState ?? {}) as Partial<AppStoreState>;
         if (fromVersion < 3 && st.tablePrefs?.plantilla) {
           const hc = st.tablePrefs.plantilla.hiddenColumns;
           if (Array.isArray(hc) && hc.length === 0) {
             st.tablePrefs.plantilla.hiddenColumns = null;
+          }
+        }
+        if (fromVersion < 4 && st.tablePrefs?.plantilla) {
+          if (st.tablePrefs.plantilla.pinnedColumns === undefined) {
+            st.tablePrefs.plantilla.pinnedColumns = 2;
+          }
+          if (!st.tablePrefs.plantilla.showAltNamesByColumn) {
+            st.tablePrefs.plantilla.showAltNamesByColumn = {};
           }
         }
         return st as AppStoreState;
@@ -340,6 +410,7 @@ export const useAppStore = create<AppStoreState>()(
         visualPrefsByUser: state.visualPrefsByUser,
         activeMonthId: state.activeMonthId,
         dashboardMonthId: state.dashboardMonthId,
+        notifications: state.notifications,
       }),
     }
   )
