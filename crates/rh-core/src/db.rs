@@ -9,7 +9,7 @@ use uuid::Uuid;
 use crate::error::{RhError, RhResult};
 use crate::models::{BackupInfo, RestoreBackupResult, ESTAMENTOS};
 
-const CURRENT_SCHEMA_VERSION: i64 = 6;
+pub const CURRENT_SCHEMA_VERSION: i64 = 7;
 
 const CORE_TABLES: &[&str] = &[
     "users",

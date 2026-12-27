@@ -16,7 +16,7 @@ use crate::auth::{
 use crate::ci::{normalize_grupo, validate_period, Ci11};
 use crate::db::{
     create_verified_backup, list_backups, open_database, restore_verified_backup, run_migrations,
-    sha256_hex, verify_backup_file,
+    sha256_hex, verify_backup_file, CURRENT_SCHEMA_VERSION,
 };
 use crate::error::RhError;
 use crate::excel::{
@@ -2416,6 +2416,14 @@ fn migration_v7_isolates_user_notifications_and_cascades_on_delete() {
     run_migrations(&conn).unwrap();
     // Ejecutar migraciones dos veces valida idempotencia
     run_migrations(&conn).unwrap();
+    let schema_ver: i64 = conn
+        .query_row(
+            "SELECT COALESCE(MAX(version), 0) FROM schema_migrations",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(schema_ver, CURRENT_SCHEMA_VERSION);
 
     let admin = bootstrap_admin(&mut conn, "adm_n", "Admin Notif", "ClaveSegura2025")
         .unwrap()
