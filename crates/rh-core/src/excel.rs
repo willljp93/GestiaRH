@@ -202,12 +202,24 @@ fn match_known_area_alias(cleaned: &str) -> Option<&'static str> {
     let padded = format!(" {cleaned} ");
     let aliases: &[(&[&str], &'static str)] = &[
         (&["medico", "medicos", "estom"], "Médicos"),
-        (&["estomatologo", "estomatologos", "estomatologia"], "Estomatólogos"),
-        (&["enfermeria superior", "lic enfermeria", "enfermeras sup"], "Enfermería Superior"),
-        (&["enfermeria", "enfermera", "enfermeras", "enfermeros"], "Enfermería"),
+        (
+            &["estomatologo", "estomatologos", "estomatologia"],
+            "Estomatólogos",
+        ),
+        (
+            &["enfermeria superior", "lic enfermeria", "enfermeras sup"],
+            "Enfermería Superior",
+        ),
+        (
+            &["enfermeria", "enfermera", "enfermeras", "enfermeros"],
+            "Enfermería",
+        ),
         (&["tecnologo", "tecnologos", "tecnologia"], "Tecnólogos"),
         (&["tecnico", "tecnicos"], "Técnicos"),
-        (&["administrativo", "administrativos", "administracion"], "Administrativos"),
+        (
+            &["administrativo", "administrativos", "administracion"],
+            "Administrativos",
+        ),
         (&["servicio", "servicios"], "Servicios"),
         (&["operario", "operarios", "mantenimiento"], "Operarios"),
     ];
@@ -238,7 +250,6 @@ pub fn classify_separator_with_areas(
     col_f: &str,
     known_areas: &[String],
 ) -> Option<SeparatorKind> {
-
     let a = col_a.trim();
     if a.is_empty() {
         return None;
