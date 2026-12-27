@@ -245,7 +245,10 @@ export function PlantillaPage() {
       ...DEFAULT_TABLE_PREFS,
       ...rawPrefs,
       pinnedColumns: (rawPrefs?.pinnedColumns ?? 2) as 0 | 1 | 2,
-      showAltNamesByColumn: rawPrefs?.showAltNamesByColumn ?? {},
+      showAltNamesByColumn: {
+        categoria: true,
+        ...(rawPrefs?.showAltNamesByColumn ?? {}),
+      },
       indicatorDisplay: {
         ...DEFAULT_INDICATOR_DISPLAY,
         ...(rawPrefs?.indicatorDisplay ?? {}),
@@ -575,7 +578,7 @@ export function PlantillaPage() {
           },
         });
       } else if (col.key === 'categoria') {
-        const useAlt = Boolean(prefs.showAltNamesByColumn.categoria);
+        const useAlt = prefs.showAltNamesByColumn.categoria ?? true;
         baseCols.push({
           id: 'categoria',
           accessorKey: 'categoria',
@@ -604,7 +607,7 @@ export function PlantillaPage() {
           },
         });
       } else if (col.key === 'grupo') {
-        const useAlt = Boolean(prefs.showAltNamesByColumn.grupo);
+        const useAlt = Boolean((prefs.showAltNamesByColumn as Record<string, boolean>).grupo);
         baseCols.push({
           id: 'grupo',
           accessorKey: 'grupo',
@@ -1372,17 +1375,6 @@ export function PlantillaPage() {
                 }}
               >
                 Eliminar ({selectedIds.length})
-              </Button>
-            )}
-            {canExport && (
-              <Button
-                size="small"
-                appearance="outline"
-                icon={<ArrowDownloadRegular />}
-                disabled={!currentMonthId}
-                onClick={handleExport}
-              >
-                Exportar Excel
               </Button>
             )}
             {canMutate && (

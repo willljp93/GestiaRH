@@ -251,6 +251,51 @@ function buildAnalysisSignature(forms: Record<string, SheetFormState>): string {
     });
   return JSON.stringify(normalized);
 }
+function friendlyFieldLabel(key?: string | null): string {
+  if (!key) return '';
+  const labels: Record<string, string> = {
+    nombre: 'Nombre y apellidos',
+    categoria: 'Categoría',
+    grupo: 'Escala salarial',
+    ci: 'Carné de identidad',
+    plaza: 'Plaza',
+    cargo: 'Cargo',
+    vinculo: 'Vínculo laboral',
+    sal_escala: 'Salario escala',
+    antiguedad: 'Antigüedad',
+    cond_laborables: 'Condiciones laborables',
+    cond_especiales: 'Condiciones especiales',
+    sium: 'SIUM',
+    maestria: 'Maestría',
+    cat_docente: 'Categoría docente',
+    prov_r: 'Provincia R',
+    prov_s: 'Provincia S',
+    as_doc: 'Asistencia docente',
+    pac_hosp: 'Pacientes hospitalizados',
+    c_espc: 'C. Especiales',
+    g_elec: 'G. Eléctrico',
+    ptes_hosp_x: 'Pacientes hosp. X',
+    guayabo: 'Guayabo',
+    total_calculado: 'Total a cobrar',
+    excel_total: 'Total del archivo',
+  };
+  return labels[key] ?? key;
+}
+
+function friendlyTypeLabel(type?: string | null): string {
+  if (!type) return '';
+  const types: Record<string, string> = {
+    money: 'Dinero',
+    ci11: 'Carné de identidad',
+    text: 'Texto',
+    boolean: 'Sí/No',
+    catalog: 'Catálogo',
+    calculated: 'Cálculo',
+    date: 'Fecha',
+    integer: 'Número',
+  };
+  return types[type] ?? type;
+}
 
 export function ExcelImportWizardModal({
   open,
@@ -328,11 +373,17 @@ export function ExcelImportWizardModal({
     const nextForms: Record<string, SheetFormState> = {};
     for (const sh of list) {
       const [detY, detM] = (sh.detectedPeriod ?? '').split('-');
+      const detectedMonthVal =
+        detM && /^\d{2}$/.test(detM)
+          ? detM
+          : sh.detectedMonth && /^\d{1,2}$/.test(sh.detectedMonth)
+            ? sh.detectedMonth.padStart(2, '0')
+            : '';
       const prev = preserveExistingForms ? sheetForms[sh.sheetName] : undefined;
       nextForms[sh.sheetName] = {
         selected: prev?.selected ?? sh.estimatedWorkers > 0,
         year: prev?.year || (detY && /^\d{4}$/.test(detY) ? detY : defaultYear),
-        month: prev?.month || (detM && /^\d{2}$/.test(detM) ? detM : ''),
+        month: prev?.month || detectedMonthVal,
         replaceExisting: prev?.replaceExisting ?? false,
         columnOverrides: prev?.columnOverrides ?? {},
       };
@@ -435,6 +486,19 @@ export function ExcelImportWizardModal({
     () => analyses.filter((a) => sheetForms[a.sheetName]?.selected),
     [analyses, sheetForms]
   );
+
+  const hasValidPeriods = useMemo(() => {
+    if (selectedAnalyses.length === 0) return false;
+    for (const sh of selectedAnalyses) {
+      const f = sheetForms[sh.sheetName];
+      const y = (f?.year ?? '').trim();
+      const m = (f?.month ?? '').trim().padStart(2, '0');
+      if (!/^\d{4}$/.test(y) || !/^(0[1-9]|1[0-2])$/.test(m)) {
+        return false;
+      }
+    }
+    return true;
+  }, [selectedAnalyses, sheetForms]);
 
   const inspectedSheet =
     selectedAnalyses.find((a) => a.sheetName === activeSheet) ??
@@ -846,9 +910,9 @@ export function ExcelImportWizardModal({
                           <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
                             {sh.detectedColumns.map((dc) => (
                               <Badge key={`${dc.letter}-${dc.index}`} appearance="outline">
-                                {dc.letter}: {dc.headerText || '—'}{' '}
-                                {dc.mappedKey ? `→ ${dc.mappedKey}` : ''}
-                                {dc.inferredType ? ` (${dc.inferredType})` : ''}
+                                {dc.letter}: {dc.headerText || '—'}
+                                {dc.mappedKey ? ` → ${friendlyFieldLabel(dc.mappedKey)}` : ''}
+                                {dc.inferredType ? ` (${friendlyTypeLabel(dc.inferredType)})` : ''}
                               </Badge>
                             ))}
                           </div>
@@ -1314,6 +1378,7 @@ export function ExcelImportWizardModal({
                     analyses.length === 0 ||
                     isAnalysisDirty ||
                     Boolean(overrideValidationError) ||
+                    (step === 1 && (!hasValidPeriods || selectedAnalyses.length === 0)) ||
                     (step === 3 && !hasSelectionFlag) ||
                     (step === 4 && cuadroNeedsDecision)
                   }
@@ -1323,9 +1388,12 @@ export function ExcelImportWizardModal({
                       setError('Pulse «Volver a analizar» antes de continuar.');
                       return;
                     }
-                    if (step === 1 && selectedAnalyses.length === 0) {
-                      setError('Marque al menos una hoja para continuar.');
-                      return;
+                    if (step === 1) {
+                      if (selectedAnalyses.length === 0) {
+                        setError('Marque al menos una hoja para continuar.');
+                        return;
+                      }
+                      if (!validatePeriods()) return;
                     }
                     if (step === 3 && !validatePeriods()) return;
                     if (step === 4 && cuadroNeedsDecision) {

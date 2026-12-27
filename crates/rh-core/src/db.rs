@@ -9,12 +9,13 @@ use uuid::Uuid;
 use crate::error::{RhError, RhResult};
 use crate::models::{BackupInfo, RestoreBackupResult, ESTAMENTOS};
 
-pub const CURRENT_SCHEMA_VERSION: i64 = 7;
+pub const CURRENT_SCHEMA_VERSION: i64 = 8;
 
 const CORE_TABLES: &[&str] = &[
     "users",
     "months",
     "workers",
+    "worker_profiles",
     "schema_columns",
     "catalogs",
     "salary_scales",
@@ -757,6 +758,37 @@ pub fn run_migrations(conn: &Connection) -> RhResult<()> {
         tx.execute(
             "INSERT INTO schema_migrations (version, description, applied_at) VALUES (?1, ?2, ?3)",
             params![7_i64, description, applied_at],
+        )?;
+        tx.commit()?;
+    }
+
+    if current < 8 {
+        let tx = conn.unchecked_transaction()?;
+        tx.execute_batch(
+            "CREATE TABLE IF NOT EXISTS worker_profiles (
+                ci TEXT PRIMARY KEY,
+                photo_data TEXT,
+                direccion TEXT NOT NULL DEFAULT '',
+                movil_1 TEXT NOT NULL DEFAULT '',
+                movil_2 TEXT NOT NULL DEFAULT '',
+                telefono_fijo TEXT NOT NULL DEFAULT '',
+                updated_at TEXT NOT NULL
+            );",
+        )?;
+        let mut add_col = |col_sql: &str| {
+            let _ = tx.execute(col_sql, []);
+        };
+        add_col("ALTER TABLE workers ADD COLUMN photo_data TEXT");
+        add_col("ALTER TABLE workers ADD COLUMN direccion TEXT NOT NULL DEFAULT ''");
+        add_col("ALTER TABLE workers ADD COLUMN movil_1 TEXT NOT NULL DEFAULT ''");
+        add_col("ALTER TABLE workers ADD COLUMN movil_2 TEXT NOT NULL DEFAULT ''");
+        add_col("ALTER TABLE workers ADD COLUMN telefono_fijo TEXT NOT NULL DEFAULT ''");
+
+        let description = "Perfiles de trabajadores persistidos entre meses v8";
+        let applied_at = Utc::now().to_rfc3339();
+        tx.execute(
+            "INSERT INTO schema_migrations (version, description, applied_at) VALUES (?1, ?2, ?3)",
+            params![8_i64, description, applied_at],
         )?;
         tx.commit()?;
     }
@@ -1575,6 +1607,24 @@ fn seed_default_schema_and_catalogs(conn: &Connection) -> RhResult<()> {
         conn.execute(
             "INSERT OR IGNORE INTO catalogs (id, catalog_key, code, label, sort_order, active)
              VALUES (?1, 'vinculos', ?2, ?3, ?4, 1)",
+            params![id, code, label, ord],
+        )?;
+    }
+
+    for (idx, (code, label)) in [
+        ("PL", "Plantilla"),
+        ("PM", "Pluriempleo"),
+        ("CD", "Contrato Determinado"),
+        ("RES", "Reserva"),
+    ]
+    .iter()
+    .enumerate()
+    {
+        let id = format!("plz-{code}");
+        let ord = (idx as i64 + 1) * 10;
+        conn.execute(
+            "INSERT OR IGNORE INTO catalogs (id, catalog_key, code, label, sort_order, active)
+             VALUES (?1, 'plazas', ?2, ?3, ?4, 1)",
             params![id, code, label, ord],
         )?;
     }

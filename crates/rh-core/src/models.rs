@@ -171,6 +171,16 @@ pub struct WorkerRecord {
     pub certificado_medico: bool,
     #[serde(default)]
     pub licencia_maternidad: bool,
+    #[serde(default)]
+    pub photo_data: Option<String>,
+    #[serde(default)]
+    pub direccion: String,
+    #[serde(default)]
+    pub movil_1: String,
+    #[serde(default)]
+    pub movil_2: String,
+    #[serde(default)]
+    pub telefono_fijo: String,
     pub excel_total_cents: Option<MoneyCents>,
     /// Valores de columnas dinámicas/base indexados por `key` de esquema.
     /// Las columnas de tipo Dinero se serializan como `i64` en centavos.
@@ -491,6 +501,8 @@ pub struct ComparisonReport {
 pub struct SheetPreview {
     pub sheet_name: String,
     pub detected_period: Option<String>,
+    #[serde(default)]
+    pub detected_month: Option<String>,
     pub estimated_workers: usize,
     pub detected_separators: Vec<String>,
     pub total_calculated_cents: MoneyCents,
@@ -577,6 +589,8 @@ pub struct ExcelSheetAnalysis {
     #[serde(default)]
     pub file_sha256: String,
     pub detected_period: Option<String>,
+    #[serde(default)]
+    pub detected_month: Option<String>,
     pub estimated_workers: usize,
     pub vacant_count: usize,
     pub cuadros_count: usize,

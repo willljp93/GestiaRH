@@ -45,15 +45,18 @@ import {
 
 const useStyles = makeStyles({
   page: {
-    display: 'flex',
-    flexDirection: 'column',
-    gap: '14px',
+    flex: 1,
     height: '100%',
     minHeight: 0,
     overflowY: 'auto',
-    paddingRight: '6px',
-    paddingBottom: '32px',
+    paddingRight: '8px',
+    paddingBottom: '24px',
     boxSizing: 'border-box',
+  },
+  stack: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '14px',
   },
   gridTwo: {
     display: 'grid',
@@ -154,14 +157,15 @@ export function SettingsPage({ onOpenPasswordDialog }: SettingsPageProps) {
 
   return (
     <div className={styles.page}>
-      <div>
-        <Text size={600} weight="semibold" style={{ display: 'block' }}>
-          Ajustes
-        </Text>
-        <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
-          Perfil personal, colores, pantalla de inicio y preferencias de lectura
-        </Text>
-      </div>
+      <div className={styles.stack}>
+        <div>
+          <Text size={600} weight="semibold" style={{ display: 'block' }}>
+            Ajustes
+          </Text>
+          <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
+            Perfil personal, colores, estilo de acceso, tabla y preferencias de lectura
+          </Text>
+        </div>
 
       <div className={styles.gridTwo}>
         {/* Mi Perfil y Cuenta (todos los roles) */}
@@ -367,13 +371,13 @@ export function SettingsPage({ onOpenPasswordDialog }: SettingsPageProps) {
         </Card>
       </div>
 
-      {/* Configuración de Sistema / Plantilla (solo Administrador) */}
+      {/* Configuración institucional, inicio de sesión y consecutivos */}
       {isAdmin && (
         <Card className={styles.card}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
             <ShieldCheckmarkRegular fontSize={20} style={{ color: tokens.colorBrandForeground1 }} />
             <Text size={400} weight="semibold">
-              Configuración institucional y tarjetas RRHH (Solo Administrador)
+              Configuración institucional, inicio de sesión y tarjetas
             </Text>
           </div>
 
@@ -384,12 +388,12 @@ export function SettingsPage({ onOpenPasswordDialog }: SettingsPageProps) {
                 onChange={(_, d) => setSysDraft((s) => ({ ...s, institutionName: d.value }))}
               />
             </Field>
-            <Field label="Pantalla de inicio de sesión">
+            <Field label="Estilo de pantalla de inicio de sesión">
               <Dropdown
                 value={
                   sysDraft.loginPickerEnabled
-                    ? 'Tarjetas de perfiles con avatar'
-                    : 'Usuario y contraseña clásica'
+                    ? 'Login estilo Windows (tarjetas de perfiles)'
+                    : 'Login clásico (usuario y contraseña)'
                 }
                 selectedOptions={[sysDraft.loginPickerEnabled ? 'windows' : 'classic']}
                 onOptionSelect={(_, d) =>
@@ -400,14 +404,14 @@ export function SettingsPage({ onOpenPasswordDialog }: SettingsPageProps) {
                   }))
                 }
               >
-                <Option value="windows">Tarjetas de perfiles con avatar</Option>
-                <Option value="classic">Usuario y contraseña clásica</Option>
+                <Option value="classic">Login clásico (usuario y contraseña)</Option>
+                <Option value="windows">Login estilo Windows (tarjetas de perfiles)</Option>
               </Dropdown>
             </Field>
             <Switch
               checked={sysDraft.showAvatarsInLogin}
               disabled={!sysDraft.loginPickerEnabled}
-              label="Mostrar fotos circulares en las tarjetas de acceso"
+              label="Mostrar fotos circulares en el login estilo Windows"
               onChange={(_, d) =>
                 setSysDraft((s) => ({ ...s, showAvatarsInLogin: d.checked }))
               }
@@ -511,6 +515,7 @@ export function SettingsPage({ onOpenPasswordDialog }: SettingsPageProps) {
           });
         }}
       />
+      </div>
     </div>
   );
 }

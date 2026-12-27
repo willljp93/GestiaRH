@@ -122,6 +122,11 @@ export interface WorkerRecord {
   esCuadro: boolean;
   certificadoMedico: boolean;
   licenciaMaternidad: boolean;
+  photoData?: string | null;
+  direccion?: string;
+  movil1?: string;
+  movil2?: string;
+  telefonoFijo?: string;
   excelTotalCents: number | null;
   fields: Record<string, number | string | boolean | null>;
   calculatedTotalCents: number;
@@ -206,7 +211,7 @@ export interface SchemaColumn {
 
 export interface CatalogItem {
   id: string;
-  catalogKey: 'estamentos' | 'categorias' | 'grupos' | 'vinculos' | 'cargos';
+  catalogKey: 'estamentos' | 'categorias' | 'grupos' | 'vinculos' | 'cargos' | 'plazas';
   code: string;
   label: string;
   sortOrder: number;
@@ -468,6 +473,7 @@ export interface ExcelSheetAnalysis {
   sheetName: string;
   fileSha256?: string;
   detectedPeriod: string | null;
+  detectedMonth?: string | null;
   estimatedWorkers: number;
   vacantCount: number;
   cuadrosCount: number;
@@ -499,6 +505,7 @@ export interface ImportExecutionOptions {
 export interface ImportSheetPreview {
   sheetName: string;
   detectedPeriod: string | null;
+  detectedMonth?: string | null;
   estimatedWorkers: number;
   detectedSeparators: string[];
   totalCalculatedCents: number;

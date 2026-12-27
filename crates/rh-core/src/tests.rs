@@ -2484,3 +2484,80 @@ fn migration_v7_isolates_user_notifications_and_cascades_on_delete() {
         .unwrap();
     assert_eq!(orphan_count, 0);
 }
+
+#[test]
+fn test_behavioral_phases_2_to_5() {
+    use crate::excel::{detect_month_from_sheet_name, detect_month_part_from_sheet_name};
+
+    assert_eq!(
+        detect_month_part_from_sheet_name("FEBRERO 2026"),
+        Some("02".to_string())
+    );
+    assert_eq!(
+        detect_month_from_sheet_name("FEBRERO 2026"),
+        Some("2026-02".to_string())
+    );
+    assert_eq!(
+        detect_month_part_from_sheet_name("M02"),
+        Some("02".to_string())
+    );
+
+    let sep = classify_separator("Plantilla", "", "", "", "");
+    assert_eq!(
+        sep,
+        Some(SeparatorKind::Vinculo("Plantilla".to_string()))
+    );
+
+    let sep_area = classify_separator("Médicos", "", "", "", "");
+    assert_eq!(
+        sep_area,
+        Some(SeparatorKind::Estamento("Médicos".to_string()))
+    );
+
+    let mut conn = Connection::open_in_memory().unwrap();
+    run_migrations(&conn).unwrap();
+    let admin = bootstrap_admin(
+        &mut conn,
+        "adm_test",
+        "Admin Test",
+        "ClaveSegura2025",
+    )
+    .unwrap()
+    .session
+    .user;
+
+    let month_id = "m-2026-02";
+    conn.execute(
+        "INSERT INTO months (month_id, period, label, closed, source_note, created_at, updated_at)
+         VALUES (?1, ?2, ?3, 0, ?4, ?5, ?5)",
+        [
+            month_id,
+            "2026-02",
+            "Febrero 2026",
+            "Test",
+            "2026-02-01T00:00:00Z",
+        ],
+    )
+    .unwrap();
+
+    let mut w = sample_worker(
+        "w-1",
+        month_id,
+        "85010112345",
+        "Plantilla",
+        "Plantilla",
+    );
+    w.direccion = "Calle 23 #456".to_string();
+    w.movil_1 = "52345678".to_string();
+    w.id_tarjeta = Some(101);
+
+    let saved = save_worker(&mut conn, &admin, w).unwrap();
+    assert_eq!(saved.direccion, "Calle 23 #456");
+
+    let mut vacant = saved.clone();
+    vacant.plaza_ocupada = false;
+    let saved_vacant = save_worker(&mut conn, &admin, vacant).unwrap();
+    assert!(saved_vacant.ci.is_empty());
+    assert!(saved_vacant.id_tarjeta.is_none());
+    assert!(saved_vacant.direccion.is_empty());
+}

@@ -26,10 +26,12 @@ import {
   ShieldLockRegular,
   SignOutRegular,
 } from '@fluentui/react-icons';
+import { useQueryClient } from '@tanstack/react-query';
 import { AppIcon } from './AppIcon';
 import { dataAdapter, IS_TAURI_RUNTIME } from '../api/adapter';
-import { useLoginProfilesQuery, useSystemUiSettingsQuery } from '../api/hooks';
+import { qk, useLoginProfilesQuery, useSystemUiSettingsQuery } from '../api/hooks';
 import { APP_VERSION, type LoginUserProfile, type SessionInfo } from '../api/types';
+import { useAppStore } from '../store/useAppStore';
 
 const useStyles = makeStyles({
   backdrop: {
@@ -140,6 +142,7 @@ interface AuthGateProps {
 type AuthMode =
   | 'checking'
   | 'bootstrap'
+  | 'institution_setup'
   | 'login'
   | 'recover'
   | 'force_change'
@@ -147,9 +150,11 @@ type AuthMode =
 
 export function AuthGate({ onAuthenticated, forceChangeSession, onLogout }: AuthGateProps) {
   const styles = useStyles();
+  const qc = useQueryClient();
   const [mode, setMode] = useState<AuthMode>(
     forceChangeSession ? 'force_change' : IS_TAURI_RUNTIME ? 'checking' : 'login'
   );
+  const [institutionDraft, setInstitutionDraft] = useState('');
 
   const [username, setUsername] = useState(forceChangeSession?.user.username ?? '');
   const [displayName, setDisplayName] = useState('');
@@ -182,7 +187,7 @@ export function AuthGate({ onAuthenticated, forceChangeSession, onLogout }: Auth
   const pickerEnabled = (sysUiSettings?.loginPickerEnabled ?? true) && profiles.length > 0;
   const showAvatars = sysUiSettings?.showAvatarsInLogin ?? true;
   const institutionSubtitle =
-    sysUiSettings?.institutionName?.trim() || 'Gestión de Plantilla y Nómina Hospitalaria';
+    sysUiSettings?.institutionName?.trim() || 'Gestión de Plantilla y Nómina';
 
   useEffect(() => {
     if (forceChangeSession) {
@@ -232,9 +237,45 @@ export function AuthGate({ onAuthenticated, forceChangeSession, onLogout }: Auth
       setCopiedCode(false);
       setPassword('');
       setConfirmPassword('');
-      setMode('show_recovery_once');
+      setInstitutionDraft(sysUiSettings?.institutionName?.trim() || '');
+      setMode('institution_setup');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'No se pudo crear el administrador inicial.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleSaveInstitutionSetup = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    const cleanName = institutionDraft.trim();
+    if (!cleanName) {
+      setError('Indique el nombre del centro o institución para continuar.');
+      return;
+    }
+    if (!pendingSession) {
+      setMode('login');
+      return;
+    }
+    setLoading(true);
+    const prevToken = useAppStore.getState().sessionToken;
+    try {
+      useAppStore.setState({ sessionToken: pendingSession.token });
+      const saved = await dataAdapter.saveSystemUiSettings({
+        loginPickerEnabled: sysUiSettings?.loginPickerEnabled ?? true,
+        showAvatarsInLogin: sysUiSettings?.showAvatarsInLogin ?? true,
+        institutionName: cleanName,
+      });
+      qc.setQueryData(qk.systemUiSettings, saved);
+      setMode('show_recovery_once');
+    } catch (err) {
+      useAppStore.setState({ sessionToken: prevToken });
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'No se pudo guardar el nombre del centro.'
+      );
     } finally {
       setLoading(false);
     }
@@ -475,6 +516,7 @@ export function AuthGate({ onAuthenticated, forceChangeSession, onLogout }: Auth
                     appearance="transparent"
                     icon={showPwd ? <EyeOffRegular /> : <EyeRegular />}
                     aria-label={showPwd ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+                    onMouseDown={(e) => e.preventDefault()}
                     onClick={() => setShowPwd((v) => !v)}
                   />
                 }
@@ -494,6 +536,7 @@ export function AuthGate({ onAuthenticated, forceChangeSession, onLogout }: Auth
                     appearance="transparent"
                     icon={showConfirmPwd ? <EyeOffRegular /> : <EyeRegular />}
                     aria-label={showConfirmPwd ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+                    onMouseDown={(e) => e.preventDefault()}
                     onClick={() => setShowConfirmPwd((v) => !v)}
                   />
                 }
@@ -504,6 +547,28 @@ export function AuthGate({ onAuthenticated, forceChangeSession, onLogout }: Auth
             </Field>
             <Button type="submit" appearance="primary" disabled={loading} icon={<ShieldLockRegular />}>
               {loading ? 'Creando cuenta…' : 'Crear administrador inicial'}
+            </Button>
+          </form>
+        )}
+
+        {mode === 'institution_setup' && (
+          <form className={styles.form} onSubmit={handleSaveInstitutionSetup}>
+            <MessageBar intent="info" layout="multiline">
+              <MessageBarBody>
+                <MessageBarTitle>Paso 2 — Nombre de su centro o institución</MessageBarTitle>
+                Este nombre aparecerá en la pantalla de acceso y en cada Tarjeta del trabajador. Podrá ajustarlo después desde Ajustes.
+              </MessageBarBody>
+            </MessageBar>
+            <Field label="Nombre visible del centro *">
+              <Input
+                autoFocus
+                value={institutionDraft}
+                onChange={(_, d) => setInstitutionDraft(d.value)}
+                placeholder="Ej. Policlínico Docente / Hospital General"
+              />
+            </Field>
+            <Button type="submit" appearance="primary" disabled={loading}>
+              {loading ? 'Guardando…' : 'Guardar nombre y continuar'}
             </Button>
           </form>
         )}
@@ -631,6 +696,7 @@ export function AuthGate({ onAuthenticated, forceChangeSession, onLogout }: Auth
                           appearance="transparent"
                           icon={showPwd ? <EyeOffRegular /> : <EyeRegular />}
                           aria-label={showPwd ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+                          onMouseDown={(e) => e.preventDefault()}
                           onClick={() => setShowPwd((v) => !v)}
                         />
                       }
@@ -721,6 +787,7 @@ export function AuthGate({ onAuthenticated, forceChangeSession, onLogout }: Auth
                     appearance="transparent"
                     icon={showPwd ? <EyeOffRegular /> : <EyeRegular />}
                     aria-label={showPwd ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+                    onMouseDown={(e) => e.preventDefault()}
                     onClick={() => setShowPwd((v) => !v)}
                   />
                 }
@@ -802,6 +869,7 @@ export function AuthGate({ onAuthenticated, forceChangeSession, onLogout }: Auth
                     appearance="transparent"
                     icon={showNewPwd ? <EyeOffRegular /> : <EyeRegular />}
                     aria-label={showNewPwd ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+                    onMouseDown={(e) => e.preventDefault()}
                     onClick={() => setShowNewPwd((v) => !v)}
                   />
                 }
@@ -820,6 +888,7 @@ export function AuthGate({ onAuthenticated, forceChangeSession, onLogout }: Auth
                     appearance="transparent"
                     icon={showConfirmPwd ? <EyeOffRegular /> : <EyeRegular />}
                     aria-label={showConfirmPwd ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+                    onMouseDown={(e) => e.preventDefault()}
                     onClick={() => setShowConfirmPwd((v) => !v)}
                   />
                 }
@@ -864,6 +933,7 @@ export function AuthGate({ onAuthenticated, forceChangeSession, onLogout }: Auth
                       appearance="transparent"
                       icon={showPwd ? <EyeOffRegular /> : <EyeRegular />}
                       aria-label={showPwd ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+                      onMouseDown={(e) => e.preventDefault()}
                       onClick={() => setShowPwd((v) => !v)}
                     />
                   }
@@ -883,6 +953,7 @@ export function AuthGate({ onAuthenticated, forceChangeSession, onLogout }: Auth
                     appearance="transparent"
                     icon={showNewPwd ? <EyeOffRegular /> : <EyeRegular />}
                     aria-label={showNewPwd ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+                    onMouseDown={(e) => e.preventDefault()}
                     onClick={() => setShowNewPwd((v) => !v)}
                   />
                 }
@@ -901,6 +972,7 @@ export function AuthGate({ onAuthenticated, forceChangeSession, onLogout }: Auth
                     appearance="transparent"
                     icon={showConfirmPwd ? <EyeOffRegular /> : <EyeRegular />}
                     aria-label={showConfirmPwd ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+                    onMouseDown={(e) => e.preventDefault()}
                     onClick={() => setShowConfirmPwd((v) => !v)}
                   />
                 }

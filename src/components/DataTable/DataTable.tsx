@@ -553,12 +553,19 @@ export function DataTable<T extends { id: string }>({
     if (!onResizeColumn || !scrollRef.current) return;
     const escaped = CSS.escape ? CSS.escape(colId) : colId.replace(/["\\]/g, '\\$&');
     const nodes = scrollRef.current.querySelectorAll<HTMLElement>(`[data-col-id="${escaped}"]`);
-    let maxW = 68;
+    if (nodes.length === 0) return;
+    let totalLen = 0;
+    let count = 0;
     nodes.forEach((node) => {
-      const w = node.scrollWidth + 22;
-      if (w > maxW) maxW = w;
+      const text = node.textContent?.trim() ?? '';
+      if (text.length > 0) {
+        totalLen += text.length;
+        count++;
+      }
     });
-    const clamped = Math.min(460, Math.max(68, Math.ceil(maxW)));
+    const avgLen = count > 0 ? totalLen / count : 10;
+    const computed = Math.round(avgLen * 7.5 + 28);
+    const clamped = Math.min(380, Math.max(72, computed));
     onResizeColumn(colId, clamped);
   };
 

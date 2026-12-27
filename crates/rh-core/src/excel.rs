@@ -344,6 +344,13 @@ pub fn classify_separator_with_areas(
     if cleaned.contains("contrato determinado") {
         return Some(SeparatorKind::Vinculo("Contrato Determinado".to_string()));
     }
+    if cleaned == "plantilla"
+        || cleaned == "personal de plantilla"
+        || cleaned == "plantilla fisica"
+        || cleaned == "plantilla cubierta"
+    {
+        return Some(SeparatorKind::Vinculo("Plantilla".to_string()));
+    }
     if cleaned == "cuadros" || cleaned == "cuadro" || cleaned.starts_with("cuadros ") {
         return Some(SeparatorKind::CuadroSection);
     }
@@ -374,9 +381,22 @@ pub fn classify_separator_with_areas(
     if !col_f.trim().is_empty() {
         return None;
     }
+    if norm == "vacante" || norm.starts_with("vacante ") || norm.contains("plaza vacante") {
+        return None;
+    }
     let custom_banner = strip_trailing_count_label(a);
     if !custom_banner.is_empty() {
         return Some(SeparatorKind::Estamento(custom_banner));
+    }
+    if cleaned.chars().any(|c| c.is_alphabetic()) && cleaned.len() >= 3 {
+        let banner_name = a
+            .trim_matches(|c: char| {
+                c == '-' || c == '=' || c == '*' || c == ':' || c.is_whitespace()
+            })
+            .trim();
+        if !banner_name.is_empty() {
+            return Some(SeparatorKind::Estamento(banner_name.to_string()));
+        }
     }
     None
 }
@@ -853,6 +873,7 @@ fn is_header_hint_cell(raw: &str) -> bool {
 fn row_looks_like_subheader(row: &[Data]) -> bool {
     let mut header_hits = 0_usize;
     let mut has_11_digit_ci = false;
+    let mut has_large_money = false;
     for (idx, cell) in row.iter().enumerate() {
         let raw = cell_to_text(cell);
         if raw.trim().is_empty() {
@@ -861,18 +882,53 @@ fn row_looks_like_subheader(row: &[Data]) -> bool {
         if idx == 3 && raw.trim().chars().filter(|c| c.is_ascii_digit()).count() == 11 {
             has_11_digit_ci = true;
         }
+        match cell {
+            Data::Float(f) if *f >= 400.0 => has_large_money = true,
+            Data::Int(i) if *i >= 400 => has_large_money = true,
+            _ => {}
+        }
         let norm = normalize_separator_text(&raw);
         if is_header_hint_cell(&raw)
             || matches!(
                 norm.as_str(),
-                "cup" | "salario" | "escala" | "antig" | "antig." | "anios" | "anos" | "doc"
+                "cup"
+                    | "salario"
+                    | "escala"
+                    | "antig"
+                    | "antig."
+                    | "anios"
+                    | "anos"
+                    | "doc"
+                    | "sium"
+                    | "maestria"
+                    | "prov"
+                    | "hosp"
+                    | "espc"
+                    | "elec"
+                    | "ptes"
+                    | "guayabo"
+                    | "cla"
+                    | "noct"
+                    | "r"
+                    | "s"
+                    | "x"
+                    | "1"
+                    | "2"
+                    | "3"
+                    | "4"
+                    | "basico"
+                    | "ocupacional"
+                    | "actual"
+                    | "importe"
+                    | "horas"
+                    | "dias"
             )
             || (norm.len() <= 20 && norm.contains('%'))
         {
             header_hits += 1;
         }
     }
-    !has_11_digit_ci && header_hits >= 2
+    !has_11_digit_ci && !has_large_money && header_hits >= 1
 }
 
 fn detect_positional_start_row(rows: &[Vec<Data>]) -> usize {
@@ -981,6 +1037,18 @@ fn is_base_field_key(key: &str) -> bool {
     )
 }
 
+fn friendly_catalog_labels(cat_key: &str) -> (&'static str, &'static str) {
+    match cat_key {
+        "estamentos" => ("Área", "Áreas"),
+        "categorias" => ("Categoría", "Categorías"),
+        "grupos" => ("Escala salarial", "Escala salarial"),
+        "vinculos" => ("Vínculo laboral", "Vínculos laborales"),
+        "cargos" => ("Cargo", "Cargos"),
+        "plazas" => ("Plaza", "Plazas"),
+        _ => (cat_key, cat_key),
+    }
+}
+
 fn find_unknown_catalog_items(
     month_id: &str,
     workers: &[WorkerRecord],
@@ -995,7 +1063,11 @@ fn find_unknown_catalog_items(
         }
     }
     let now = Utc::now().to_rfc3339();
-    let mut items = Vec::new();
+    let mut grouped_unknown: BTreeMap<
+        (&'static str, &'static str, String),
+        Vec<(String, String, String)>,
+    > = BTreeMap::new();
+
     for w in workers {
         let checks = [
             ("estamentos", "estamento", w.estamento.as_str()),
@@ -1017,25 +1089,55 @@ fn find_unknown_catalog_items(
             }
             let norm = normalize_separator_text(trimmed);
             if !allowed.contains(&norm) {
-                let msg = format!(
-                    "Valor '{trimmed}' en '{field_key}' no existe en el catálogo '{cat_key}'."
-                );
-                items.push(AuditItem {
-                    id: Uuid::new_v4().to_string(),
-                    month_id: month_id.to_string(),
-                    worker_id: Some(w.id.clone()),
-                    worker_name: w.nombre.clone(),
-                    ci: w.ci.clone(),
-                    kind: "unknown_catalog".to_string(),
-                    severity: AuditSeverity::Warning,
-                    message: msg,
-                    field_key: Some(field_key.to_string()),
-                    current_value: trimmed.to_string(),
-                    suggested_value: None,
-                    status: AuditStatus::Open,
-                    created_at: now.clone(),
-                });
+                grouped_unknown
+                    .entry((cat_key, field_key, trimmed.to_string()))
+                    .or_default()
+                    .push((w.id.clone(), w.nombre.clone(), w.ci.clone()));
             }
+        }
+    }
+
+    let mut items = Vec::new();
+    for ((cat_key, field_key, val), matched_workers) in grouped_unknown {
+        let (singular, plural) = friendly_catalog_labels(cat_key);
+        let count = matched_workers.len();
+        if count == 1 {
+            let (wid, wname, wci) = &matched_workers[0];
+            let msg = format!("El valor '{val}' en {singular} no existe en el catálogo oficial.");
+            items.push(AuditItem {
+                id: Uuid::new_v4().to_string(),
+                month_id: month_id.to_string(),
+                worker_id: Some(wid.clone()),
+                worker_name: wname.clone(),
+                ci: wci.clone(),
+                kind: "unknown_catalog".to_string(),
+                severity: AuditSeverity::Warning,
+                message: msg,
+                field_key: Some(field_key.to_string()),
+                current_value: val,
+                suggested_value: None,
+                status: AuditStatus::Open,
+                created_at: now.clone(),
+            });
+        } else {
+            let msg = format!(
+                "El valor '{val}' en {singular} no existe en el catálogo de {plural} ({count} registros afectados)."
+            );
+            items.push(AuditItem {
+                id: Uuid::new_v4().to_string(),
+                month_id: month_id.to_string(),
+                worker_id: None,
+                worker_name: format!("{count} registros con {singular} '{val}'"),
+                ci: String::new(),
+                kind: "unknown_catalog".to_string(),
+                severity: AuditSeverity::Warning,
+                message: msg,
+                field_key: Some(field_key.to_string()),
+                current_value: val,
+                suggested_value: None,
+                status: AuditStatus::Open,
+                created_at: now.clone(),
+            });
         }
     }
     items
@@ -1066,6 +1168,7 @@ pub fn preview_xlsx(path: &Path) -> RhResult<Vec<SheetPreview>> {
             .collect();
         previews.push(SheetPreview {
             detected_period: detect_month_from_sheet_name(&name),
+            detected_month: detect_month_part_from_sheet_name(&name),
             sheet_name: name,
             estimated_workers: parsed.workers.len(),
             detected_separators: parsed.detected_separators,
@@ -1410,9 +1513,10 @@ pub fn analyze_xlsx_with_db_cancelable(
             MoneyCents(parsed.total_calculated_cents.0 - parsed.total_excel_cents.0);
 
         analyses.push(ExcelSheetAnalysis {
-            sheet_name: name,
+            sheet_name: name.clone(),
             file_sha256: file_sha256.clone(),
             detected_period,
+            detected_month: detect_month_part_from_sheet_name(&name),
             estimated_workers: parsed.workers.len(),
             vacant_count,
             cuadros_count,
@@ -1490,9 +1594,9 @@ pub fn read_sheet_for_import_with_areas(
     ))
 }
 
-pub fn detect_month_from_sheet_name(name: &str) -> Option<String> {
+pub fn detect_month_part_from_sheet_name(name: &str) -> Option<String> {
     let lower = name.to_lowercase();
-    let month = [
+    let named = [
         ("enero", "01"),
         ("febrero", "02"),
         ("marzo", "03"),
@@ -1509,11 +1613,29 @@ pub fn detect_month_from_sheet_name(name: &str) -> Option<String> {
     ]
     .iter()
     .find(|(k, _)| lower.contains(k))
-    .map(|(_, m)| *m)?;
+    .map(|(_, m)| (*m).to_string());
 
+    if let Some(m) = named {
+        return Some(m);
+    }
+
+    for part in lower.split(|c: char| !c.is_ascii_alphanumeric()) {
+        let trimmed = part.trim_start_matches('m').trim();
+        if let Ok(num) = trimmed.parse::<u32>() {
+            if (1..=12).contains(&num) && trimmed.len() <= 2 {
+                return Some(format!("{num:02}"));
+            }
+        }
+    }
+    None
+}
+
+pub fn detect_month_from_sheet_name(name: &str) -> Option<String> {
+    let lower = name.to_lowercase();
+    let month = detect_month_part_from_sheet_name(name)?;
     let year = lower
         .split(|c: char| !c.is_ascii_digit())
-        .find(|s| s.len() == 4 && s.starts_with("20"));
+        .find(|s| s.len() == 4 && (s.starts_with("19") || s.starts_with("20")));
     year.map(|y| format!("{y}-{month}"))
 }
 

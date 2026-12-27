@@ -173,6 +173,21 @@ export function useDeleteWorkersMutation(monthId: string) {
   });
 }
 
+export function useBulkReclassifyWorkersMutation(monthId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (args: { ids: string[]; newArea?: string; newVinculo?: string }) =>
+      dataAdapter.bulkReclassifyWorkers(monthId, args.ids, args.newArea, args.newVinculo),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['workers', monthId] });
+      qc.invalidateQueries({ queryKey: ['dashboard-summary'] });
+      qc.invalidateQueries({ queryKey: ['approved-overview'] });
+      qc.invalidateQueries({ queryKey: ['audit'] });
+      qc.invalidateQueries({ queryKey: ['compare'] });
+    },
+  });
+}
+
 export function useSaveSchemaMutation() {
   const qc = useQueryClient();
   return useMutation({

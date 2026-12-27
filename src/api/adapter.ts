@@ -907,6 +907,48 @@ export const dataAdapter = {
     return prev.length - db.workersByMonth[monthId].length;
   },
 
+  async bulkReclassifyWorkers(
+    monthId: string,
+    ids: string[],
+    newArea?: string,
+    newVinculo?: string,
+  ): Promise<number> {
+    if (IS_TAURI_RUNTIME) {
+      return tauriInvoke<number>('cmd_bulk_reclassify_workers', {
+        monthId,
+        ids,
+        newArea: newArea || null,
+        newVinculo: newVinculo || null,
+      });
+    }
+    const db = loadPreviewDb();
+    const month = db.months.find((m) => m.monthId === monthId);
+    if (month?.closed) {
+      throw new Error(`El mes "${month.label}" está cerrado.`);
+    }
+    const idSet = new Set(ids);
+    const list = db.workersByMonth[monthId] ?? [];
+    let count = 0;
+    const now = new Date().toISOString();
+    for (const w of list) {
+      if (idSet.has(w.id)) {
+        if (newArea?.trim()) {
+          w.estamento = newArea.trim();
+        }
+        if (newVinculo?.trim()) {
+          w.vinculo = newVinculo.trim() as any;
+          if (w.vinculo === 'Misión') {
+            w.enMision = true;
+          }
+        }
+        w.updatedAt = now;
+        count++;
+      }
+    }
+    savePreviewDb(db);
+    return count;
+  },
+
   async resequenceCardIds(year: number): Promise<number> {
     if (IS_TAURI_RUNTIME) {
       return tauriInvoke<number>('cmd_resequence_card_ids', { year });
@@ -1649,6 +1691,7 @@ export const dataAdapter = {
           sheetName: 'FEBRERO 2025',
           fileSha256: 'preview-sha256-ficticio',
           detectedPeriod: '2025-02',
+          detectedMonth: '02',
           estimatedWorkers: feb.length,
           vacantCount: feb.filter((w) => !w.plazaOcupada).length,
           cuadrosCount: feb.filter((w) => w.esCuadro).length,

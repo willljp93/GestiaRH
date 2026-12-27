@@ -542,23 +542,39 @@ function WorkspaceShell() {
                       <Button
                         size="small"
                         appearance="subtle"
-                        aria-label="Avisos"
-                        style={{ position: 'relative', minWidth: '32px' }}
-                        icon={<AlertRegular fontSize={18} />}
+                        aria-label={unreadCount > 0 ? `Avisos (${unreadCount} sin leer)` : 'Avisos'}
+                        style={{
+                          position: 'relative',
+                          minWidth: '38px',
+                          height: '34px',
+                          overflow: 'visible',
+                        }}
+                        icon={<AlertRegular fontSize={20} />}
                       >
                         {unreadCount > 0 && (
                           <Badge
-                            size="tiny"
+                            size="small"
                             color="danger"
                             appearance="filled"
                             style={{
                               position: 'absolute',
-                              top: '1px',
-                              right: '1px',
+                              top: '-3px',
+                              right: '-4px',
+                              minWidth: '18px',
+                              height: '18px',
+                              padding: '0 5px',
+                              fontSize: '11px',
+                              lineHeight: '18px',
+                              fontWeight: 700,
+                              borderRadius: '999px',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
                               pointerEvents: 'none',
+                              boxShadow: `0 0 0 2px ${tokens.colorNeutralBackground1}`,
                             }}
                           >
-                            {unreadCount > 9 ? '9+' : unreadCount}
+                            {unreadCount > 99 ? '99+' : unreadCount}
                           </Badge>
                         )}
                       </Button>
@@ -749,6 +765,7 @@ function WorkspaceShell() {
                             appearance="transparent"
                             icon={showCurPwd ? <EyeOffRegular /> : <EyeRegular />}
                             aria-label={showCurPwd ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+                            onMouseDown={(e) => e.preventDefault()}
                             onClick={() => setShowCurPwd((v) => !v)}
                           />
                         }
@@ -767,6 +784,7 @@ function WorkspaceShell() {
                             appearance="transparent"
                             icon={showNewPwd ? <EyeOffRegular /> : <EyeRegular />}
                             aria-label={showNewPwd ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+                            onMouseDown={(e) => e.preventDefault()}
                             onClick={() => setShowNewPwd((v) => !v)}
                           />
                         }
@@ -785,6 +803,7 @@ function WorkspaceShell() {
                             appearance="transparent"
                             icon={showConfirmPwd ? <EyeOffRegular /> : <EyeRegular />}
                             aria-label={showConfirmPwd ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+                            onMouseDown={(e) => e.preventDefault()}
                             onClick={() => setShowConfirmPwd((v) => !v)}
                           />
                         }

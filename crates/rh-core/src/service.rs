@@ -815,6 +815,13 @@ pub fn save_catalog_item(
                     params![old_code, old_label],
                     |r| r.get(0),
                 )?,
+                "plazas" => conn.query_row(
+                    "SELECT COUNT(*) FROM workers w
+                     INNER JOIN months m ON m.month_id = w.month_id
+                     WHERE m.closed = 1 AND (w.plaza = ?1 OR w.plaza = ?2)",
+                    params![old_code, old_label],
+                    |r| r.get(0),
+                )?,
                 _ => 0,
             };
             if closed_usage > 0 {
@@ -906,6 +913,14 @@ pub fn save_catalog_item(
                         params![code, now, old_code],
                     )?;
                 }
+                "plazas" => {
+                    tx.execute(
+                        "UPDATE workers SET plaza = ?1, updated_at = ?2
+                         WHERE (plaza = ?3 OR plaza = ?4)
+                           AND month_id IN (SELECT month_id FROM months WHERE closed = 0)",
+                        params![label, now, old_label, old_code],
+                    )?;
+                }
                 _ => {}
             }
         }
@@ -956,6 +971,11 @@ pub fn delete_catalog_item(
         )?,
         "grupos" => conn.query_row(
             "SELECT COUNT(*) FROM workers WHERE grupo = ?1 OR grupo = ?2",
+            params![code, label],
+            |r| r.get(0),
+        )?,
+        "plazas" => conn.query_row(
+            "SELECT COUNT(*) FROM workers WHERE plaza = ?1 OR plaza = ?2",
             params![code, label],
             |r| r.get(0),
         )?,
@@ -2059,6 +2079,102 @@ pub fn delete_workers(
     }
     tx.commit()?;
     Ok(removed)
+}
+
+pub fn bulk_reclassify_workers(
+    conn: &mut Connection,
+    actor: &UserAccount,
+    month_id: &str,
+    ids: &[String],
+    new_area: Option<&str>,
+    new_vinculo: Option<&str>,
+) -> RhResult<usize> {
+    require_admin(actor)?;
+    let month = get_month(conn, month_id)?;
+    if month.closed {
+        return Err(RhError::MonthClosed(month.label));
+    }
+    if ids.is_empty() {
+        return Ok(0);
+    }
+    let trimmed_area = new_area.map(str::trim).filter(|s| !s.is_empty());
+    let trimmed_vinculo = new_vinculo.map(str::trim).filter(|s| !s.is_empty());
+
+    if trimmed_area.is_none() && trimmed_vinculo.is_none() {
+        return Ok(0);
+    }
+
+    if let Some(area) = trimmed_area {
+        let norm = area.to_lowercase();
+        if norm == "cuadros" || norm == "cuadro" {
+            let msg = "Cuadros es un marcador administrativo, no un área de plantilla.";
+            return Err(RhError::Validation(msg.into()));
+        }
+    }
+
+    let now = Utc::now().to_rfc3339();
+    let tx = conn.transaction().map_err(RhError::Database)?;
+    let mut updated = 0_usize;
+
+    for id in ids {
+        let affected = match (trimmed_area, trimmed_vinculo) {
+            (Some(area), Some(vinc)) => {
+                let is_mision = vinc == "Misión";
+                tx.execute(
+                    "UPDATE workers
+                     SET estamento = ?1,
+                         vinculo = ?2,
+                         en_mision = CASE WHEN ?3 THEN 1 ELSE en_mision END,
+                         updated_at = ?4
+                     WHERE id = ?5 AND month_id = ?6",
+                    params![area, vinc, is_mision as i64, now, id, month_id],
+                )?
+            }
+            (Some(area), None) => tx.execute(
+                "UPDATE workers
+                 SET estamento = ?1, updated_at = ?2
+                 WHERE id = ?3 AND month_id = ?4",
+                params![area, now, id, month_id],
+            )?,
+            (None, Some(vinc)) => {
+                let is_mision = vinc == "Misión";
+                tx.execute(
+                    "UPDATE workers
+                     SET vinculo = ?1,
+                         en_mision = CASE WHEN ?2 THEN 1 ELSE en_mision END,
+                         updated_at = ?3
+                     WHERE id = ?4 AND month_id = ?5",
+                    params![vinc, is_mision as i64, now, id, month_id],
+                )?
+            }
+            (None, None) => 0,
+        };
+        updated += affected;
+    }
+    tx.commit()?;
+
+    let detail = match (trimmed_area, trimmed_vinculo) {
+        (Some(a), Some(v)) => {
+            format!("Reclasificación masiva de {updated} trabajadores a Área '{a}' y Vínculo '{v}'.")
+        }
+        (Some(a), None) => {
+            format!("Reclasificación masiva de {updated} trabajadores a Área '{a}'.")
+        }
+        (None, Some(v)) => {
+            format!("Reclasificación masiva de {updated} trabajadores a Vínculo '{v}'.")
+        }
+        (None, None) => String::new(),
+    };
+    record_auth_audit(
+        conn,
+        "worker_bulk_reclassified",
+        &actor.username,
+        Some(&actor.id),
+        true,
+        &detail,
+    )?;
+
+    Ok(updated)
 }
 
 pub fn get_dashboard_widgets(conn: &Connection) -> RhResult<Vec<DashboardWidget>> {

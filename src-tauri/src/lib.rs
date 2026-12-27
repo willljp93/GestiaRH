@@ -32,14 +32,14 @@ use rh_core::models::{
     WindowStateConfig, WorkerPageResult, WorkerQuery, WorkerRecord,
 };
 use rh_core::service::{
-    apply_salary_scales_to_open_months, clear_month_with_backup, compare_months_from_db,
-    compute_dashboard_summary, copy_month, create_empty_month, delete_approved_position,
-    delete_catalog_item, delete_month_with_backup, delete_schema_column, delete_workers,
-    get_approved_positions_overview, get_catalogs, get_dashboard_widgets, get_salary_scales,
-    get_schema, get_window_state, list_approved_positions, list_months, list_workers_paginated,
-    resequence_card_ids_for_year, reset_database_with_backup, save_approved_position,
-    save_catalog_item, save_dashboard_widgets, save_salary_scale, save_schema_column,
-    save_window_state, save_worker, set_month_closed,
+    apply_salary_scales_to_open_months, bulk_reclassify_workers, clear_month_with_backup,
+    compare_months_from_db, compute_dashboard_summary, copy_month, create_empty_month,
+    delete_approved_position, delete_catalog_item, delete_month_with_backup, delete_schema_column,
+    delete_workers, get_approved_positions_overview, get_catalogs, get_dashboard_widgets,
+    get_salary_scales, get_schema, get_window_state, list_approved_positions, list_months,
+    list_workers_paginated, resequence_card_ids_for_year, reset_database_with_backup,
+    save_approved_position, save_catalog_item, save_dashboard_widgets, save_salary_scale,
+    save_schema_column, save_window_state, save_worker, set_month_closed,
 };
 use rusqlite::Connection;
 use tauri::{Manager, PhysicalPosition, PhysicalSize, Position, Size, State, WindowEvent};
@@ -456,6 +456,28 @@ fn cmd_delete_workers(
     let mut conn = lock_conn(&state)?;
     let actor = require_session(&conn, token)?;
     delete_workers(&mut conn, &actor, &month_id, &ids).map_err(map_err)
+}
+
+#[tauri::command]
+fn cmd_bulk_reclassify_workers(
+    state: State<'_, AppState>,
+    month_id: String,
+    ids: Vec<String>,
+    new_area: Option<String>,
+    new_vinculo: Option<String>,
+    token: Option<String>,
+) -> Result<usize, ErrorPayload> {
+    let mut conn = lock_conn(&state)?;
+    let actor = require_session(&conn, token)?;
+    bulk_reclassify_workers(
+        &mut conn,
+        &actor,
+        &month_id,
+        &ids,
+        new_area.as_deref(),
+        new_vinculo.as_deref(),
+    )
+    .map_err(map_err)
 }
 
 #[tauri::command]
@@ -1156,6 +1178,7 @@ pub fn run() {
             cmd_list_workers,
             cmd_save_worker,
             cmd_delete_workers,
+            cmd_bulk_reclassify_workers,
             cmd_resequence_card_ids,
             cmd_get_schema,
             cmd_save_schema_column,

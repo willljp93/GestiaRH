@@ -33,6 +33,14 @@ textarea {
   font-family: inherit;
 }
 
+/* Suprimir botón nativo de revelar/limpiar contraseña de Edge/WebView2 para mantener un único ojito estable */
+input[type="password"]::-ms-reveal,
+input[type="password"]::-ms-clear,
+input::-ms-reveal,
+input::-ms-clear {
+  display: none;
+}
+
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }

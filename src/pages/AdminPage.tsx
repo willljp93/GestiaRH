@@ -175,9 +175,10 @@ const SECTIONS = [
 const CATALOG_LABELS: Record<CatalogItem['catalogKey'], string> = {
   estamentos: 'Áreas',
   categorias: 'Categorías',
-  grupos: 'Grupos',
-  vinculos: 'Vínculos',
+  grupos: 'Escala salarial',
+  vinculos: 'Vínculos laborales',
   cargos: 'Cargos',
+  plazas: 'Plazas',
 };
 
 const FIELD_TYPES: Array<{ value: FieldType; label: string }> = [
@@ -289,14 +290,24 @@ export function AdminPage() {
   );
 
   const catCols = useMemo<DataColumnDef<CatalogItem>[]>(
-    () => [
-      { id: 'code', accessorKey: 'code', header: 'Código', meta: { label: 'Código', defaultWidth: 90, align: 'center' } satisfies DataTableColumnMeta },
-      { id: 'label', accessorKey: 'label', header: 'Nombre / Opción', meta: { label: 'Nombre', defaultWidth: 210, isName: true } satisfies DataTableColumnMeta },
-      { id: 'altName', accessorKey: 'altName', header: 'Nombre alternativo', meta: { label: 'Nombre alternativo', defaultWidth: 185 } satisfies DataTableColumnMeta, cell: ({ getValue }) => String(getValue() ?? '') || '—' },
-      { id: 'description', accessorKey: 'description', header: 'Descripción', meta: { label: 'Descripción', defaultWidth: 220 } satisfies DataTableColumnMeta, cell: ({ getValue }) => String(getValue() ?? '') || '—' },
-      { id: 'active', accessorKey: 'active', header: 'Estado', meta: { label: 'Estado', defaultWidth: 85, align: 'center' } satisfies DataTableColumnMeta, cell: ({ getValue }) => (getValue() ? 'Activo' : 'Inactivo') },
-    ],
-    []
+    () => {
+      if (catFilter === 'categorias') {
+        return [
+          { id: 'code', accessorKey: 'code', header: 'Código', meta: { label: 'Código', defaultWidth: 90, align: 'center' } satisfies DataTableColumnMeta },
+          { id: 'altName', accessorKey: 'altName', header: 'Nombre alternativo', meta: { label: 'Nombre alternativo', defaultWidth: 260, isName: true } satisfies DataTableColumnMeta, cell: ({ getValue }) => String(getValue() ?? '') || '—' },
+          { id: 'description', accessorKey: 'description', header: 'Descripción', meta: { label: 'Descripción', defaultWidth: 260 } satisfies DataTableColumnMeta, cell: ({ getValue }) => String(getValue() ?? '') || '—' },
+          { id: 'active', accessorKey: 'active', header: 'Estado', meta: { label: 'Estado', defaultWidth: 85, align: 'center' } satisfies DataTableColumnMeta, cell: ({ getValue }) => (getValue() ? 'Activo' : 'Inactivo') },
+        ];
+      }
+      return [
+        { id: 'code', accessorKey: 'code', header: 'Código', meta: { label: 'Código', defaultWidth: 90, align: 'center' } satisfies DataTableColumnMeta },
+        { id: 'label', accessorKey: 'label', header: catFilter === 'grupos' ? 'Escala salarial' : 'Nombre / Opción', meta: { label: catFilter === 'grupos' ? 'Escala salarial' : 'Nombre', defaultWidth: 210, isName: true } satisfies DataTableColumnMeta },
+        { id: 'altName', accessorKey: 'altName', header: 'Nombre alternativo', meta: { label: 'Nombre alternativo', defaultWidth: 185 } satisfies DataTableColumnMeta, cell: ({ getValue }) => String(getValue() ?? '') || '—' },
+        { id: 'description', accessorKey: 'description', header: 'Descripción', meta: { label: 'Descripción', defaultWidth: 220 } satisfies DataTableColumnMeta, cell: ({ getValue }) => String(getValue() ?? '') || '—' },
+        { id: 'active', accessorKey: 'active', header: 'Estado', meta: { label: 'Estado', defaultWidth: 85, align: 'center' } satisfies DataTableColumnMeta, cell: ({ getValue }) => (getValue() ? 'Activo' : 'Inactivo') },
+      ];
+    },
+    [catFilter]
   );
 
   const scaleRows = useMemo(() => scales.map((s) => ({ ...s, id: s.grupo })), [scales]);
@@ -581,7 +592,7 @@ export function AdminPage() {
       {adminSection === 'catalogos' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', flex: 1, minHeight: '340px' }}>
           <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
-            {(['estamentos', 'categorias', 'grupos', 'vinculos', 'cargos'] as const).map((k) => (
+            {(['estamentos', 'categorias', 'grupos', 'vinculos', 'cargos', 'plazas'] as const).map((k) => (
               <Button
                 key={k}
                 size="small"
@@ -596,7 +607,15 @@ export function AdminPage() {
                 size="small"
                 value={newCatLabel}
                 onChange={(_, d) => setNewCatLabel(d.value)}
-                placeholder={catFilter === 'estamentos' ? 'Nueva Área…' : 'Nueva opción…'}
+                placeholder={
+                  catFilter === 'estamentos'
+                    ? 'Nueva Área…'
+                    : catFilter === 'categorias'
+                      ? 'Nueva categoría…'
+                      : catFilter === 'plazas'
+                        ? 'Nueva plaza…'
+                        : 'Nueva opción…'
+                }
               />
               <Button
                 size="small"
@@ -605,11 +624,13 @@ export function AdminPage() {
                 disabled={!newCatLabel.trim()}
                 onClick={async () => {
                   try {
+                    const trimmed = newCatLabel.trim();
                     await saveCatalog.mutateAsync({
                       id: '',
                       catalogKey: catFilter,
-                      code: newCatLabel.trim().slice(0, 4).toUpperCase(),
-                      label: newCatLabel.trim(),
+                      code: trimmed.slice(0, 4).toUpperCase(),
+                      label: trimmed,
+                      altName: catFilter === 'categorias' ? trimmed : '',
                       sortOrder: catRows.length * 10 + 10,
                       active: true,
                     });
@@ -1419,16 +1440,28 @@ export function AdminPage() {
                     onChange={(_, d) => setCatModal({ ...catModal, code: d.value })}
                   />
                 </Field>
-                <Field label="Etiqueta / Nombre *">
-                  <Input
-                    value={catModal.label}
-                    onChange={(_, d) => setCatModal({ ...catModal, label: d.value })}
-                  />
-                </Field>
-                <Field label="Nombre alternativo (se muestra en Plantilla si activa la opción en la tuerquita)">
+                {catModal.catalogKey !== 'categorias' && (
+                  <Field label="Etiqueta / Nombre *">
+                    <Input
+                      value={catModal.label}
+                      onChange={(_, d) => setCatModal({ ...catModal, label: d.value })}
+                    />
+                  </Field>
+                )}
+                <Field
+                  label={
+                    catModal.catalogKey === 'categorias'
+                      ? 'Nombre alternativo *'
+                      : 'Nombre alternativo (se muestra en Plantilla si activa la opción en la tuerquita)'
+                  }
+                >
                   <Input
                     value={catModal.altName ?? ''}
-                    placeholder="Ej. Técnicos, Grupo 11…"
+                    placeholder={
+                      catModal.catalogKey === 'categorias'
+                        ? 'Ej. Médicos, Personal de enfermería…'
+                        : 'Ej. Técnicos, Grupo 11…'
+                    }
                     onChange={(_, d) => setCatModal({ ...catModal, altName: d.value })}
                   />
                 </Field>
@@ -1458,14 +1491,24 @@ export function AdminPage() {
                 </Button>
                 <Button
                   appearance="primary"
-                  disabled={!catModal.label.trim()}
+                  disabled={
+                    catModal.catalogKey === 'categorias'
+                      ? !catModal.code.trim() && !catModal.altName?.trim()
+                      : !catModal.label.trim()
+                  }
                   onClick={async () => {
                     try {
+                      const trimmedAlt = catModal.altName?.trim() || '';
+                      const trimmedCode = catModal.code.trim();
+                      const effectiveLabel =
+                        catModal.catalogKey === 'categorias'
+                          ? trimmedAlt || catModal.label.trim() || trimmedCode
+                          : catModal.label.trim();
                       await saveCatalog.mutateAsync({
                         ...catModal,
-                        code: catModal.code.trim(),
-                        label: catModal.label.trim(),
-                        altName: catModal.altName?.trim() || '',
+                        code: trimmedCode,
+                        label: effectiveLabel,
+                        altName: trimmedAlt,
                         description: catModal.description?.trim() || '',
                       });
                       setCatModal(null);
