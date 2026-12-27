@@ -1045,7 +1045,7 @@ fn friendly_catalog_labels(cat_key: &str) -> (&'static str, &'static str) {
         "vinculos" => ("Vínculo laboral", "Vínculos laborales"),
         "cargos" => ("Cargo", "Cargos"),
         "plazas" => ("Plaza", "Plazas"),
-        _ => (cat_key, cat_key),
+        _ => ("Valor", "Valores"),
     }
 }
 
@@ -2183,6 +2183,11 @@ fn parse_sheet_rows_by_headers(
             fields,
             calculated_total_cents: row_calc,
             updated_at: now.clone(),
+            direccion: String::new(),
+            movil_1: String::new(),
+            movil_2: String::new(),
+            telefono_fijo: String::new(),
+            photo_data_url: String::new(),
         });
     }
 
@@ -2646,6 +2651,11 @@ fn parse_sheet_rows_positional(
             fields,
             calculated_total_cents: row_calc,
             updated_at: now.clone(),
+            direccion: String::new(),
+            movil_1: String::new(),
+            movil_2: String::new(),
+            telefono_fijo: String::new(),
+            photo_data_url: String::new(),
         });
     }
 

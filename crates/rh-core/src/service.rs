@@ -1201,6 +1201,11 @@ pub fn load_month_workers(conn: &Connection, month_id: &str) -> RhResult<Vec<Wor
                 fields,
                 calculated_total_cents: MoneyCents(r.get(19)?),
                 updated_at: r.get(20)?,
+                direccion: String::new(),
+                movil_1: String::new(),
+                movil_2: String::new(),
+                telefono_fijo: String::new(),
+                photo_data_url: String::new(),
             })
         })?
         .collect::<Result<Vec<_>, _>>()?;

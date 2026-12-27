@@ -775,7 +775,7 @@ pub fn run_migrations(conn: &Connection) -> RhResult<()> {
                 updated_at TEXT NOT NULL
             );",
         )?;
-        let mut add_col = |col_sql: &str| {
+        let add_col = |col_sql: &str| {
             let _ = tx.execute(col_sql, []);
         };
         add_col("ALTER TABLE workers ADD COLUMN photo_data TEXT");

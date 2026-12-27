@@ -68,6 +68,11 @@ fn sample_worker(id: &str, month_id: &str, ci: &str, plaza: &str, vinculo: &str)
         excel_total_cents: Some(MoneyCents(485_000)),
         fields,
         calculated_total_cents: MoneyCents(485_000),
+        direccion: String::new(),
+        movil_1: String::new(),
+        movil_2: String::new(),
+        telefono_fijo: String::new(),
+        photo_data_url: String::new(),
         updated_at: String::new(),
     }
 }
