@@ -275,7 +275,7 @@ pub fn classify_separator_with_areas(
         return None;
     }
 
-    if is_mision_text(&cleaned) {
+    if is_mision_text(cleaned) {
         return Some(SeparatorKind::Vinculo("Misión".to_string()));
     }
     if cleaned.contains("pluriempleo") {
@@ -299,7 +299,7 @@ pub fn classify_separator_with_areas(
             return Some(SeparatorKind::Estamento((*est).to_string()));
         }
     }
-    if let Some(canonical) = match_known_area_alias(&cleaned) {
+    if let Some(canonical) = match_known_area_alias(cleaned) {
         return Some(SeparatorKind::Estamento(canonical.to_string()));
     }
 
