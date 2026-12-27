@@ -160,6 +160,8 @@ pub fn run_migrations(conn: &Connection) -> RhResult<()> {
                 label TEXT NOT NULL,
                 sort_order INTEGER NOT NULL,
                 active INTEGER NOT NULL DEFAULT 1,
+                description TEXT NOT NULL DEFAULT '',
+                alt_name TEXT NOT NULL DEFAULT '',
                 UNIQUE(catalog_key, label)
             );
 
