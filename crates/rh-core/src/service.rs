@@ -1205,7 +1205,7 @@ pub fn load_month_workers(conn: &Connection, month_id: &str) -> RhResult<Vec<Wor
                 movil_1: String::new(),
                 movil_2: String::new(),
                 telefono_fijo: String::new(),
-                photo_data: String::new(),
+                photo_data: None,
             })
         })?
         .collect::<Result<Vec<_>, _>>()?;

@@ -2187,7 +2187,7 @@ fn parse_sheet_rows_by_headers(
             movil_1: String::new(),
             movil_2: String::new(),
             telefono_fijo: String::new(),
-            photo_data: String::new(),
+            photo_data: None,
         });
     }
 
@@ -2655,7 +2655,7 @@ fn parse_sheet_rows_positional(
             movil_1: String::new(),
             movil_2: String::new(),
             telefono_fijo: String::new(),
-            photo_data: String::new(),
+            photo_data: None,
         });
     }
 
