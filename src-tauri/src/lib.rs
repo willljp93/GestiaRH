@@ -1,22 +1,26 @@
 use std::collections::BTreeMap;
+use std::fs;
 use std::path::{Component, PathBuf};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 use rh_core::audit::{list_audit_items, update_audit_status};
 use rh_core::auth::{
     admin_delete_user, admin_reset_user_password, admin_save_user, bootstrap_admin,
-    change_password, get_system_ui_settings, list_auth_audit_logs, list_login_profiles, list_users,
-    login_session, logout_session, needs_first_run_setup, record_auth_audit, require_admin,
-    require_password_changed, reset_password_with_recovery_code, save_system_ui_settings,
-    update_own_avatar, validate_session,
+    change_password, clear_user_notifications, get_system_ui_settings, list_auth_audit_logs,
+    list_login_profiles, list_user_notifications, list_users, login_session, logout_session,
+    mark_all_user_notifications_read, mark_user_notification_read, needs_first_run_setup,
+    push_user_notification, record_auth_audit, require_admin, require_password_changed,
+    reset_password_with_recovery_code, save_system_ui_settings, update_own_avatar,
+    validate_session, verify_admin_password,
 };
 use rh_core::db::{
     create_verified_backup, default_db_path, list_backups, open_database, restore_verified_backup,
 };
 use rh_core::error::{ErrorPayload, RhError};
 use rh_core::excel::{
-    analyze_xlsx_with_db, export_workbook_from_db, import_sheets_from_xlsx,
-    import_workbook_with_options, preview_xlsx,
+    analyze_xlsx_with_db_cancelable, export_workbook_from_db, import_sheets_from_xlsx,
+    import_workbook_with_options_cancelable, preview_xlsx,
 };
 use rh_core::models::{
     AdminUserSaveInput, AdminUserSaveResult, ApprovedPosition, ApprovedPositionsOverview,
@@ -24,8 +28,8 @@ use rh_core::models::{
     CatalogItem, ComparisonReport, DashboardFilter, DashboardSummaryResponse, DashboardWidget,
     ExcelSheetAnalysis, ExportScope, ImportExecutionOptions, ImportSheetMapping, ImportSummary,
     LoginUserProfile, MonthRecord, PasswordResetResult, RestoreBackupResult, SalaryScale,
-    SchemaColumn, SessionInfo, SheetPreview, SystemUiSettings, UserAccount, WindowStateConfig,
-    WorkerPageResult, WorkerQuery, WorkerRecord,
+    SchemaColumn, SessionInfo, SheetPreview, SystemUiSettings, UserAccount, UserNotification,
+    WindowStateConfig, WorkerPageResult, WorkerQuery, WorkerRecord,
 };
 use rh_core::service::{
     apply_salary_scales_to_open_months, clear_month_with_backup, compare_months_from_db,
@@ -39,24 +43,39 @@ use rh_core::service::{
 };
 use rusqlite::Connection;
 use tauri::{Manager, PhysicalPosition, PhysicalSize, Position, Size, State, WindowEvent};
+use uuid::Uuid;
 
 pub struct AppState {
     pub db_path: PathBuf,
-    pub conn: Mutex<Connection>,
+    pub conn: Arc<Mutex<Connection>>,
     pub window_bounds: Mutex<WindowStateConfig>,
+    pub excel_cancel: Arc<AtomicBool>,
 }
 
 fn map_err(err: RhError) -> ErrorPayload {
     err.into()
 }
 
-fn lock_conn<'a>(
-    state: &'a State<'_, AppState>,
-) -> Result<std::sync::MutexGuard<'a, Connection>, ErrorPayload> {
-    state.conn.lock().map_err(|_| ErrorPayload {
+fn lock_conn_arc(
+    conn_arc: &Arc<Mutex<Connection>>,
+) -> Result<std::sync::MutexGuard<'_, Connection>, ErrorPayload> {
+    conn_arc.lock().map_err(|_| ErrorPayload {
         code: "LOCK_ERROR",
         message: "Error interno de bloqueo en SQLite.".into(),
     })
+}
+
+fn lock_conn<'a>(
+    state: &'a State<'_, AppState>,
+) -> Result<std::sync::MutexGuard<'a, Connection>, ErrorPayload> {
+    lock_conn_arc(&state.conn)
+}
+
+fn join_err(err: impl std::fmt::Display) -> ErrorPayload {
+    ErrorPayload {
+        code: "TASK_ERROR",
+        message: format!("La tarea en segundo plano se interrumpió: {err}"),
+    }
 }
 
 fn resolve_token(token: Option<String>) -> Result<String, ErrorPayload> {
@@ -352,41 +371,57 @@ fn cmd_set_month_closed(
 }
 
 #[tauri::command]
-fn cmd_delete_month(
+async fn cmd_delete_month(
     state: State<'_, AppState>,
     month_id: String,
     typed_confirmation: String,
+    admin_password: String,
     token: Option<String>,
 ) -> Result<BackupInfo, ErrorPayload> {
-    let mut conn = lock_conn(&state)?;
-    let actor = require_session(&conn, token)?;
-    delete_month_with_backup(
-        &mut conn,
-        &state.db_path,
-        &actor,
-        &month_id,
-        &typed_confirmation,
-    )
-    .map_err(map_err)
+    let conn_arc = Arc::clone(&state.conn);
+    let db_path = state.db_path.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut conn = lock_conn_arc(&conn_arc)?;
+        let actor = require_session(&conn, token)?;
+        delete_month_with_backup(
+            &mut conn,
+            &db_path,
+            &actor,
+            &month_id,
+            &typed_confirmation,
+            &admin_password,
+        )
+        .map_err(map_err)
+    })
+    .await
+    .map_err(join_err)?
 }
 
 #[tauri::command]
-fn cmd_clear_month(
+async fn cmd_clear_month(
     state: State<'_, AppState>,
     month_id: String,
     typed_confirmation: String,
+    admin_password: String,
     token: Option<String>,
 ) -> Result<BackupInfo, ErrorPayload> {
-    let mut conn = lock_conn(&state)?;
-    let actor = require_session(&conn, token)?;
-    clear_month_with_backup(
-        &mut conn,
-        &state.db_path,
-        &actor,
-        &month_id,
-        &typed_confirmation,
-    )
-    .map_err(map_err)
+    let conn_arc = Arc::clone(&state.conn);
+    let db_path = state.db_path.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut conn = lock_conn_arc(&conn_arc)?;
+        let actor = require_session(&conn, token)?;
+        clear_month_with_backup(
+            &mut conn,
+            &db_path,
+            &actor,
+            &month_id,
+            &typed_confirmation,
+            &admin_password,
+        )
+        .map_err(map_err)
+    })
+    .await
+    .map_err(join_err)?
 }
 
 #[tauri::command]
@@ -598,76 +633,142 @@ fn cmd_list_backups(
 }
 
 #[tauri::command]
-fn cmd_create_backup(
+async fn cmd_create_backup(
     state: State<'_, AppState>,
     token: Option<String>,
 ) -> Result<BackupInfo, ErrorPayload> {
-    let conn = lock_conn(&state)?;
-    let actor = require_session(&conn, token)?;
-    require_admin(&actor).map_err(map_err)?;
-    create_verified_backup(&conn, &state.db_path).map_err(map_err)
+    let conn_arc = Arc::clone(&state.conn);
+    let db_path = state.db_path.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let conn = lock_conn_arc(&conn_arc)?;
+        let actor = require_session(&conn, token)?;
+        require_admin(&actor).map_err(map_err)?;
+        create_verified_backup(&conn, &db_path).map_err(map_err)
+    })
+    .await
+    .map_err(join_err)?
 }
 
 #[tauri::command]
-fn cmd_preview_excel(
+fn cmd_cancel_excel_task(
+    state: State<'_, AppState>,
+    token: Option<String>,
+) -> Result<(), ErrorPayload> {
+    let conn = lock_conn(&state)?;
+    let _actor = require_session(&conn, token)?;
+    state.excel_cancel.store(true, Ordering::Relaxed);
+    Ok(())
+}
+
+#[tauri::command]
+async fn cmd_preview_excel(
     state: State<'_, AppState>,
     file_path: String,
     token: Option<String>,
 ) -> Result<Vec<SheetPreview>, ErrorPayload> {
-    let conn = lock_conn(&state)?;
-    let actor = require_session(&conn, token)?;
-    require_admin(&actor).map_err(map_err)?;
-    let path = validate_file_path(&file_path, true, &["xlsx", "xlsm"])?;
-    preview_xlsx(&path).map_err(map_err)
+    let conn_arc = Arc::clone(&state.conn);
+    tauri::async_runtime::spawn_blocking(move || {
+        let conn = lock_conn_arc(&conn_arc)?;
+        let actor = require_session(&conn, token)?;
+        require_admin(&actor).map_err(map_err)?;
+        drop(conn);
+        let path = validate_file_path(&file_path, true, &["xlsx", "xlsm"])?;
+        preview_xlsx(&path).map_err(map_err)
+    })
+    .await
+    .map_err(join_err)?
 }
 
 #[tauri::command]
-fn cmd_analyze_excel(
+async fn cmd_analyze_excel(
     state: State<'_, AppState>,
     file_path: String,
     overrides_by_sheet: Option<BTreeMap<String, BTreeMap<String, String>>>,
     target_periods_by_sheet: Option<BTreeMap<String, String>>,
     token: Option<String>,
 ) -> Result<Vec<ExcelSheetAnalysis>, ErrorPayload> {
-    let conn = lock_conn(&state)?;
-    let actor = require_session(&conn, token)?;
-    require_admin(&actor).map_err(map_err)?;
-    let path = validate_file_path(&file_path, true, &["xlsx", "xlsm"])?;
-    analyze_xlsx_with_db(
-        &conn,
-        &path,
-        overrides_by_sheet.as_ref(),
-        target_periods_by_sheet.as_ref(),
-    )
-    .map_err(map_err)
+    let conn_arc = Arc::clone(&state.conn);
+    let cancel = Arc::clone(&state.excel_cancel);
+    cancel.store(false, Ordering::Relaxed);
+    tauri::async_runtime::spawn_blocking(move || {
+        let conn = lock_conn_arc(&conn_arc)?;
+        let actor = require_session(&conn, token)?;
+        require_admin(&actor).map_err(map_err)?;
+        let path = validate_file_path(&file_path, true, &["xlsx", "xlsm"])?;
+        analyze_xlsx_with_db_cancelable(
+            &conn,
+            &path,
+            overrides_by_sheet.as_ref(),
+            target_periods_by_sheet.as_ref(),
+            Some(&cancel),
+        )
+        .map_err(map_err)
+    })
+    .await
+    .map_err(join_err)?
 }
 
 #[tauri::command]
-fn cmd_import_excel(
+async fn cmd_import_excel(
     state: State<'_, AppState>,
     file_path: String,
     mappings: Vec<ImportSheetMapping>,
     token: Option<String>,
 ) -> Result<Vec<ImportSummary>, ErrorPayload> {
-    let mut conn = lock_conn(&state)?;
-    let actor = require_session(&conn, token)?;
-    let path = validate_file_path(&file_path, true, &["xlsx", "xlsm"])?;
-    import_sheets_from_xlsx(&mut conn, &state.db_path, &actor, &path, mappings).map_err(map_err)
+    let conn_arc = Arc::clone(&state.conn);
+    let db_path = state.db_path.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut conn = lock_conn_arc(&conn_arc)?;
+        let actor = require_session(&conn, token)?;
+        let path = validate_file_path(&file_path, true, &["xlsx", "xlsm"])?;
+        import_sheets_from_xlsx(&mut conn, &db_path, &actor, &path, mappings).map_err(map_err)
+    })
+    .await
+    .map_err(join_err)?
 }
 
 #[tauri::command]
-fn cmd_import_excel_with_options(
+async fn cmd_import_excel_with_options(
     state: State<'_, AppState>,
     file_path: String,
     mappings: Vec<ImportSheetMapping>,
     options: ImportExecutionOptions,
     token: Option<String>,
 ) -> Result<Vec<ImportSummary>, ErrorPayload> {
-    let mut conn = lock_conn(&state)?;
-    let actor = require_session(&conn, token)?;
-    let path = validate_file_path(&file_path, true, &["xlsx", "xlsm"])?;
-    import_workbook_with_options(&mut conn, &state.db_path, &actor, &path, mappings, options)
+    let sha = options
+        .expected_file_sha256
+        .as_deref()
+        .map(str::trim)
+        .unwrap_or("");
+    if sha.is_empty() {
+        return Err(ErrorPayload {
+            code: "VALIDATION",
+            message: "Falta la huella de verificación del archivo Excel. \
+                      Vuelva a analizar el libro antes de importar."
+                .into(),
+        });
+    }
+    let conn_arc = Arc::clone(&state.conn);
+    let db_path = state.db_path.clone();
+    let cancel = Arc::clone(&state.excel_cancel);
+    cancel.store(false, Ordering::Relaxed);
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut conn = lock_conn_arc(&conn_arc)?;
+        let actor = require_session(&conn, token)?;
+        let path = validate_file_path(&file_path, true, &["xlsx", "xlsm"])?;
+        import_workbook_with_options_cancelable(
+            &mut conn,
+            &db_path,
+            &actor,
+            &path,
+            mappings,
+            options,
+            Some(&cancel),
+        )
         .map_err(map_err)
+    })
+    .await
+    .map_err(join_err)?
 }
 
 #[tauri::command]
@@ -748,65 +849,188 @@ fn cmd_save_window_state(
 }
 
 #[tauri::command]
-fn cmd_export_excel(
+async fn cmd_export_excel(
     state: State<'_, AppState>,
     output_path: String,
     scope: ExportScope,
     token: Option<String>,
 ) -> Result<usize, ErrorPayload> {
-    let conn = lock_conn(&state)?;
-    let actor = require_session(&conn, token)?;
-    let path = validate_file_path(&output_path, false, &["xlsx"])?;
-    let res = export_workbook_from_db(&conn, &actor, &path, scope);
-    res.map_err(map_err)
+    let conn_arc = Arc::clone(&state.conn);
+    tauri::async_runtime::spawn_blocking(move || {
+        let conn = lock_conn_arc(&conn_arc)?;
+        let actor = require_session(&conn, token)?;
+        let path = validate_file_path(&output_path, false, &["xlsx"])?;
+        export_workbook_from_db(&conn, &actor, &path, scope).map_err(map_err)
+    })
+    .await
+    .map_err(join_err)?
+}
+
+const MAX_EXPORT_PNG_BYTES: usize = 10 * 1024 * 1024;
+
+#[tauri::command]
+async fn cmd_save_worker_card_png(
+    state: State<'_, AppState>,
+    output_path: String,
+    bytes: Vec<u8>,
+    token: Option<String>,
+) -> Result<(), ErrorPayload> {
+    let conn_arc = Arc::clone(&state.conn);
+    tauri::async_runtime::spawn_blocking(move || {
+        let conn = lock_conn_arc(&conn_arc)?;
+        let _actor = require_session(&conn, token)?;
+        drop(conn);
+        let path = validate_file_path(&output_path, false, &["png"])?;
+        if bytes.is_empty() || bytes.len() > MAX_EXPORT_PNG_BYTES {
+            return Err(ErrorPayload {
+                code: "VALIDATION",
+                message: "La imagen PNG del carnet está vacía o supera el límite de 10 MB.".into(),
+            });
+        }
+        if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+            return Err(ErrorPayload {
+                code: "VALIDATION",
+                message: "El contenido generado no corresponde a una imagen PNG válida.".into(),
+            });
+        }
+        let tmp = path.with_extension(format!("png.{}.tmp", Uuid::new_v4()));
+        fs::write(&tmp, &bytes).map_err(|e| ErrorPayload {
+            code: "IO_ERROR",
+            message: format!("No se pudo escribir el carnet PNG: {e}"),
+        })?;
+        fs::rename(&tmp, &path).map_err(|e| {
+            let _ = fs::remove_file(&tmp);
+            ErrorPayload {
+                code: "IO_ERROR",
+                message: format!("No se pudo guardar el carnet PNG en destino: {e}"),
+            }
+        })
+    })
+    .await
+    .map_err(join_err)?
 }
 
 #[tauri::command]
-fn cmd_restore_backup(
+fn cmd_list_notifications(
+    state: State<'_, AppState>,
+    token: Option<String>,
+) -> Result<Vec<UserNotification>, ErrorPayload> {
+    let conn = lock_conn(&state)?;
+    let actor = require_session(&conn, token)?;
+    list_user_notifications(&conn, &actor).map_err(map_err)
+}
+
+#[tauri::command]
+fn cmd_push_notification(
+    state: State<'_, AppState>,
+    intent: String,
+    title: String,
+    body: String,
+    token: Option<String>,
+) -> Result<Vec<UserNotification>, ErrorPayload> {
+    let conn = lock_conn(&state)?;
+    let actor = require_session(&conn, token)?;
+    push_user_notification(&conn, &actor, &intent, &title, &body).map_err(map_err)
+}
+
+#[tauri::command]
+fn cmd_mark_notification_read(
+    state: State<'_, AppState>,
+    notification_id: String,
+    token: Option<String>,
+) -> Result<Vec<UserNotification>, ErrorPayload> {
+    let conn = lock_conn(&state)?;
+    let actor = require_session(&conn, token)?;
+    mark_user_notification_read(&conn, &actor, &notification_id).map_err(map_err)
+}
+
+#[tauri::command]
+fn cmd_mark_all_notifications_read(
+    state: State<'_, AppState>,
+    token: Option<String>,
+) -> Result<Vec<UserNotification>, ErrorPayload> {
+    let conn = lock_conn(&state)?;
+    let actor = require_session(&conn, token)?;
+    mark_all_user_notifications_read(&conn, &actor).map_err(map_err)
+}
+
+#[tauri::command]
+fn cmd_clear_notifications(
+    state: State<'_, AppState>,
+    token: Option<String>,
+) -> Result<Vec<UserNotification>, ErrorPayload> {
+    let conn = lock_conn(&state)?;
+    let actor = require_session(&conn, token)?;
+    clear_user_notifications(&conn, &actor).map_err(map_err)
+}
+
+#[tauri::command]
+async fn cmd_restore_backup(
     state: State<'_, AppState>,
     backup_path: String,
     expected_sha256: Option<String>,
     typed_confirmation: String,
+    admin_password: String,
     token: Option<String>,
 ) -> Result<RestoreBackupResult, ErrorPayload> {
-    let mut conn = lock_conn(&state)?;
-    let actor = require_session(&conn, token)?;
-    require_admin(&actor).map_err(map_err)?;
-    if typed_confirmation.trim() != "RESTAURAR RESPALDO" {
-        return Err(ErrorPayload {
-            code: "VALIDATION",
-            message: "Escriba exactamente 'RESTAURAR RESPALDO' para confirmar.".into(),
-        });
-    }
-    let path = validate_file_path(&backup_path, true, &["sqlite", "db"])?;
-    let expected = expected_sha256.as_deref();
-    let res = restore_verified_backup(&mut conn, &state.db_path, &path, expected);
-    let res = res.map_err(map_err)?;
-    let detail = format!(
-        "Restaurado respaldo '{}' (previo: '{}', {} sesiones revocadas).",
-        res.restored_from_path, res.safety_backup.path, res.revoked_sessions
-    );
-    let _ = record_auth_audit(
-        &conn,
-        "backup_restore",
-        &actor.username,
-        Some(&actor.id),
-        true,
-        &detail,
-    );
-    Ok(res)
+    let conn_arc = Arc::clone(&state.conn);
+    let db_path = state.db_path.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut conn = lock_conn_arc(&conn_arc)?;
+        let actor = require_session(&conn, token)?;
+        require_admin(&actor).map_err(map_err)?;
+        if typed_confirmation.trim() != "RESTAURAR RESPALDO" {
+            return Err(ErrorPayload {
+                code: "VALIDATION",
+                message: "Escriba exactamente 'RESTAURAR RESPALDO' para confirmar.".into(),
+            });
+        }
+        verify_admin_password(&conn, &actor, &admin_password, "RESTAURAR RESPALDO")
+            .map_err(map_err)?;
+        let path = validate_file_path(&backup_path, true, &["sqlite", "db"])?;
+        let expected = expected_sha256.as_deref();
+        let res = restore_verified_backup(&mut conn, &db_path, &path, expected).map_err(map_err)?;
+        let detail = format!(
+            "Restaurado respaldo '{}' (previo: '{}', {} sesiones revocadas).",
+            res.restored_from_path, res.safety_backup.path, res.revoked_sessions
+        );
+        let _ = record_auth_audit(
+            &conn,
+            "backup_restore",
+            &actor.username,
+            Some(&actor.id),
+            true,
+            &detail,
+        );
+        Ok(res)
+    })
+    .await
+    .map_err(join_err)?
 }
 
 #[tauri::command]
-fn cmd_danger_reset_database(
+async fn cmd_danger_reset_database(
     state: State<'_, AppState>,
     typed_confirmation: String,
+    admin_password: String,
     token: Option<String>,
 ) -> Result<BackupInfo, ErrorPayload> {
-    let mut conn = lock_conn(&state)?;
-    let actor = require_session(&conn, token)?;
-    let res = reset_database_with_backup(&mut conn, &state.db_path, &actor, &typed_confirmation);
-    res.map_err(map_err)
+    let conn_arc = Arc::clone(&state.conn);
+    let db_path = state.db_path.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut conn = lock_conn_arc(&conn_arc)?;
+        let actor = require_session(&conn, token)?;
+        reset_database_with_backup(
+            &mut conn,
+            &db_path,
+            &actor,
+            &typed_confirmation,
+            &admin_password,
+        )
+        .map_err(map_err)
+    })
+    .await
+    .map_err(join_err)?
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -835,8 +1059,9 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState {
             db_path,
-            conn: Mutex::new(conn),
+            conn: Arc::new(Mutex::new(conn)),
             window_bounds: Mutex::new(initial_bounds),
+            excel_cancel: Arc::new(AtomicBool::new(false)),
         })
         .setup(|app| {
             if let Some(win) = app.get_webview_window("main") {
@@ -958,7 +1183,14 @@ pub fn run() {
             cmd_analyze_excel,
             cmd_import_excel,
             cmd_import_excel_with_options,
+            cmd_cancel_excel_task,
             cmd_export_excel,
+            cmd_save_worker_card_png,
+            cmd_list_notifications,
+            cmd_push_notification,
+            cmd_mark_notification_read,
+            cmd_mark_all_notifications_read,
+            cmd_clear_notifications,
             cmd_get_window_state,
             cmd_save_window_state,
             cmd_danger_reset_database

@@ -367,6 +367,18 @@ export function ExcelImportWizardModal({
   const currentSignature = useMemo(() => buildAnalysisSignature(sheetForms), [sheetForms]);
   const isAnalysisDirty = analyses.length > 0 && currentSignature !== analyzedSignature;
 
+  const resetLoadedWorkbook = () => {
+    setFilePath(null);
+    setAnalyses([]);
+    setSheetForms({});
+    setAnalyzedSignature('');
+    setActiveSheet('');
+    setShowAdvancedMapping({});
+    setCuadroDecision('unset');
+    setScaleChoices({});
+    setStep(1);
+  };
+
   const handlePickFile = async () => {
     setError(null);
     setBusy(true);
@@ -380,9 +392,18 @@ export function ExcelImportWizardModal({
       if (!res) return;
       applyAnalysisResult(res.filePath, res.analyses, false);
     } catch (err) {
+      resetLoadedWorkbook();
       setError(err instanceof Error ? err.message : 'No se pudo analizar el archivo Excel.');
     } finally {
       setBusy(false);
+    }
+  };
+
+  const handleCancelOperation = async () => {
+    try {
+      await dataAdapter.cancelExcelTask();
+    } catch {
+      // Ignorar fallo de señal de cancelación si la tarea ya terminó
     }
   };
 
@@ -638,6 +659,16 @@ export function ExcelImportWizardModal({
                     </Text>
                     <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
                       Revisaremos los encabezados, las áreas, las plazas vacantes, el total de la columna Z y las escalas salariales antes de guardar cualquier dato.
+                    </Text>
+                    <Text
+                      size={100}
+                      style={{
+                        color: tokens.colorNeutralForeground3,
+                        display: 'block',
+                        marginTop: '8px',
+                      }}
+                    >
+                      Límites admitidos: hasta 25 MB, 20.000 filas por hoja, 100 columnas y 20 hojas.
                     </Text>
                   </Card>
                 ) : (
@@ -1252,9 +1283,16 @@ export function ExcelImportWizardModal({
             )}
           </DialogContent>
           <DialogActions style={{ justifyContent: 'space-between', paddingTop: '8px' }}>
-            <Button appearance="secondary" onClick={onClose} disabled={busy}>
-              Cancelar
-            </Button>
+            <div style={{ display: 'flex', gap: '8px' }}>
+              <Button appearance="secondary" onClick={onClose} disabled={busy}>
+                Cancelar
+              </Button>
+              {busy && IS_TAURI_RUNTIME && (
+                <Button appearance="outline" onClick={handleCancelOperation}>
+                  Detener operación
+                </Button>
+              )}
+            </div>
             <div style={{ display: 'flex', gap: '8px' }}>
               {step > 1 && (
                 <Button

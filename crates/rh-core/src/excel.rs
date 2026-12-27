@@ -4,6 +4,7 @@ use rusqlite::{params, Connection};
 use rust_xlsxwriter::{Color, Format, FormatAlign, FormatBorder, Workbook};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use uuid::Uuid;
 
 use crate::audit::{audit_month_workers, save_audit_items};
@@ -20,8 +21,71 @@ use crate::models::{
 use crate::money::MoneyCents;
 use crate::service::{get_catalogs, get_schema, list_months, load_month_workers};
 
+pub const MAX_EXCEL_FILE_BYTES: u64 = 25 * 1024 * 1024;
+pub const MAX_EXCEL_SHEETS: usize = 20;
+pub const MAX_EXCEL_ROWS: usize = 20_000;
+pub const MAX_EXCEL_COLS: usize = 100;
+
 pub const EXPORT_COL_PLAZA_OCUPADA: &str = "Plaza cubierta";
 pub const EXPORT_COL_EN_MISION: &str = "En misión";
+
+fn check_cancelled(cancel: Option<&AtomicBool>) -> RhResult<()> {
+    if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+        let msg = "Operación cancelada por el usuario. No se modificó la base de datos.";
+        return Err(RhError::Validation(msg.into()));
+    }
+    Ok(())
+}
+
+pub fn validate_excel_file_size(path: &Path) -> RhResult<u64> {
+    let meta = std::fs::metadata(path)?;
+    if meta.len() == 0 {
+        let msg = "El archivo Excel seleccionado está vacío.";
+        return Err(RhError::ExcelRead(msg.into()));
+    }
+    if meta.len() > MAX_EXCEL_FILE_BYTES {
+        let mb = meta.len() as f64 / (1024.0 * 1024.0);
+        let msg = format!(
+            "El archivo Excel pesa {mb:.1} MB y supera el límite máximo permitido de 25 MB."
+        );
+        return Err(RhError::ExcelRead(msg));
+    }
+    Ok(meta.len())
+}
+
+pub fn validate_excel_sheet_count(count: usize) -> RhResult<()> {
+    if count == 0 {
+        let msg = "El libro Excel no contiene hojas legibles.";
+        return Err(RhError::ExcelRead(msg.into()));
+    }
+    if count > MAX_EXCEL_SHEETS {
+        let msg = format!(
+            "El libro Excel tiene {count} hojas y supera el límite máximo de {MAX_EXCEL_SHEETS} hojas."
+        );
+        return Err(RhError::ExcelRead(msg));
+    }
+    Ok(())
+}
+
+pub fn validate_excel_sheet_dimensions(
+    sheet_name: &str,
+    rows: usize,
+    cols: usize,
+) -> RhResult<()> {
+    if rows > MAX_EXCEL_ROWS {
+        let msg = format!(
+            "La hoja '{sheet_name}' tiene {rows} filas y supera el límite máximo de {MAX_EXCEL_ROWS} filas."
+        );
+        return Err(RhError::ExcelRead(msg));
+    }
+    if cols > MAX_EXCEL_COLS {
+        let msg = format!(
+            "La hoja '{sheet_name}' tiene {cols} columnas y supera el límite máximo de {MAX_EXCEL_COLS} columnas."
+        );
+        return Err(RhError::ExcelRead(msg));
+    }
+    Ok(())
+}
 
 /// Mapa oficial de columnas de la hoja heredada tipo `FEBRERO` (índices 0-based).
 pub const MONEY_COLUMN_MAP: &[(usize, &str)] = &[
@@ -466,14 +530,14 @@ fn parse_date_cell(cell: &Data) -> Result<Option<String>, String> {
     }
 }
 
+fn try_default_schema() -> RhResult<Vec<SchemaColumn>> {
+    let mem = Connection::open_in_memory()?;
+    crate::db::run_migrations(&mem)?;
+    get_schema(&mem)
+}
+
 fn default_schema() -> Vec<SchemaColumn> {
-    let Ok(mem) = Connection::open_in_memory() else {
-        return Vec::new();
-    };
-    if crate::db::run_migrations(&mem).is_err() {
-        return Vec::new();
-    }
-    get_schema(&mem).unwrap_or_default()
+    try_default_schema().unwrap_or_default()
 }
 
 fn match_header_alias(norm: &str) -> Option<&'static str> {
@@ -982,20 +1046,20 @@ fn find_unknown_catalog_items(
 }
 
 pub fn preview_xlsx(path: &Path) -> RhResult<Vec<SheetPreview>> {
+    validate_excel_file_size(path)?;
     let mut wb = open_workbook_auto(path).map_err(|e| RhError::ExcelRead(e.to_string()))?;
     let sheet_names = wb.sheet_names().to_vec();
-    if sheet_names.is_empty() {
-        let msg = "El libro Excel no contiene hojas legibles.";
-        return Err(RhError::ExcelRead(msg.into()));
-    }
+    validate_excel_sheet_count(sheet_names.len())?;
     let mut previews = Vec::new();
     let empty_overrides = BTreeMap::new();
-    let schema = default_schema();
+    let schema = try_default_schema()?;
 
     for name in sheet_names {
         let range = wb
             .worksheet_range(&name)
             .map_err(|e| RhError::ExcelRead(format!("Hoja '{name}': {e}")))?;
+        let (row_count, col_count) = range.get_size();
+        validate_excel_sheet_dimensions(&name, row_count, col_count)?;
         let rows: Vec<Vec<Data>> = range.rows().map(|r| r.to_vec()).collect();
         let parsed = parse_sheet_rows_with_schema("preview", &rows, &empty_overrides, &schema);
         let sample_rows = parsed
@@ -1027,19 +1091,36 @@ pub fn analyze_xlsx_with_db(
     overrides_by_sheet: Option<&BTreeMap<String, BTreeMap<String, String>>>,
     target_periods_by_sheet: Option<&BTreeMap<String, String>>,
 ) -> RhResult<Vec<ExcelSheetAnalysis>> {
+    analyze_xlsx_with_db_cancelable(
+        conn,
+        path,
+        overrides_by_sheet,
+        target_periods_by_sheet,
+        None,
+    )
+}
+
+pub fn analyze_xlsx_with_db_cancelable(
+    conn: &Connection,
+    path: &Path,
+    overrides_by_sheet: Option<&BTreeMap<String, BTreeMap<String, String>>>,
+    target_periods_by_sheet: Option<&BTreeMap<String, String>>,
+    cancel: Option<&AtomicBool>,
+) -> RhResult<Vec<ExcelSheetAnalysis>> {
+    check_cancelled(cancel)?;
     if let Some(ov_map) = overrides_by_sheet {
         for sheet_ov in ov_map.values() {
             validate_column_overrides(sheet_ov)?;
         }
     }
+    validate_excel_file_size(path)?;
     let file_bytes = std::fs::read(path)?;
     let file_sha256 = sha256_hex(&file_bytes);
+    drop(file_bytes);
+    check_cancelled(cancel)?;
     let mut wb = open_workbook_auto(path).map_err(|e| RhError::ExcelRead(e.to_string()))?;
     let sheet_names = wb.sheet_names().to_vec();
-    if sheet_names.is_empty() {
-        let msg = "El libro Excel no contiene hojas legibles.";
-        return Err(RhError::ExcelRead(msg.into()));
-    }
+    validate_excel_sheet_count(sheet_names.len())?;
     let schema = get_schema(conn)?;
     let catalogs = get_catalogs(conn)?;
     let existing_months = list_months(conn)?;
@@ -1087,9 +1168,12 @@ pub fn analyze_xlsx_with_db(
     let mut analyses = Vec::new();
 
     for name in sheet_names {
+        check_cancelled(cancel)?;
         let range = wb
             .worksheet_range(&name)
             .map_err(|e| RhError::ExcelRead(format!("Hoja '{name}': {e}")))?;
+        let (row_count, col_count) = range.get_size();
+        validate_excel_sheet_dimensions(&name, row_count, col_count)?;
         let rows: Vec<Vec<Data>> = range.rows().map(|r| r.to_vec()).collect();
         let sheet_ov = overrides_by_sheet
             .and_then(|m| m.get(&name))
@@ -1392,10 +1476,14 @@ pub fn read_sheet_for_import_with_areas(
     schema: &[SchemaColumn],
     known_areas: &[String],
 ) -> RhResult<ParsedSheetResult> {
+    validate_excel_file_size(path)?;
     let mut wb = open_workbook_auto(path).map_err(|e| RhError::ExcelRead(e.to_string()))?;
+    validate_excel_sheet_count(wb.sheet_names().len())?;
     let range = wb
         .worksheet_range(sheet_name)
         .map_err(|e| RhError::ExcelRead(format!("Hoja '{sheet_name}': {e}")))?;
+    let (row_count, col_count) = range.get_size();
+    validate_excel_sheet_dimensions(sheet_name, row_count, col_count)?;
     let rows: Vec<Vec<Data>> = range.rows().map(|r| r.to_vec()).collect();
     Ok(parse_sheet_rows_with_areas(
         month_id,
@@ -2576,13 +2664,15 @@ fn upsert_scales_from_workers(
         }) else {
             continue;
         };
-        let current: Option<i64> = tx
-            .query_row(
-                "SELECT salario_escala_cents FROM salary_scales WHERE grupo = ?1",
-                params![grupo],
-                |r| r.get(0),
-            )
-            .ok();
+        let current: Option<i64> = match tx.query_row(
+            "SELECT salario_escala_cents FROM salary_scales WHERE grupo = ?1",
+            params![grupo],
+            |r| r.get(0),
+        ) {
+            Ok(val) => Some(val),
+            Err(rusqlite::Error::QueryReturnedNoRows) => None,
+            Err(e) => return Err(RhError::Database(e)),
+        };
         match current {
             None => {
                 ord += 10;
@@ -2747,7 +2837,22 @@ pub fn import_workbook_with_options(
     mappings: Vec<ImportSheetMapping>,
     options: ImportExecutionOptions,
 ) -> RhResult<Vec<ImportSummary>> {
+    import_workbook_with_options_cancelable(
+        conn, db_path, actor, excel_path, mappings, options, None,
+    )
+}
+
+pub fn import_workbook_with_options_cancelable(
+    conn: &mut Connection,
+    db_path: &Path,
+    actor: &UserAccount,
+    excel_path: &Path,
+    mappings: Vec<ImportSheetMapping>,
+    options: ImportExecutionOptions,
+    cancel: Option<&AtomicBool>,
+) -> RhResult<Vec<ImportSummary>> {
     require_admin(actor)?;
+    check_cancelled(cancel)?;
     if !options.import_month
         && !options.import_catalogs
         && !options.import_scales
@@ -2767,11 +2872,13 @@ pub fn import_workbook_with_options(
         validate_column_overrides(&map.column_overrides)?;
     }
 
+    validate_excel_file_size(excel_path)?;
     let file_bytes = std::fs::read(excel_path)?;
     let actual_sha256 = sha256_hex(&file_bytes);
+    drop(file_bytes);
     if let Some(expected) = &options.expected_file_sha256 {
         let trimmed = expected.trim();
-        if !trimmed.is_empty() && trimmed != actual_sha256 {
+        if !trimmed.is_empty() && !trimmed.eq_ignore_ascii_case(&actual_sha256) {
             let msg = "El archivo Excel cambió desde el último análisis. \
                        Re-analiza el libro antes de confirmar.";
             return Err(RhError::Conflict(msg.into()));
@@ -2783,13 +2890,15 @@ pub fn import_workbook_with_options(
     if options.import_month {
         for map in &selected {
             validate_period(&map.target_period)?;
-            let existing: Option<(String, i64)> = conn
-                .query_row(
-                    "SELECT label, closed FROM months WHERE period = ?1",
-                    params![map.target_period],
-                    |r| Ok((r.get(0)?, r.get(1)?)),
-                )
-                .ok();
+            let existing: Option<(String, i64)> = match conn.query_row(
+                "SELECT label, closed FROM months WHERE period = ?1",
+                params![map.target_period],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            ) {
+                Ok(val) => Some(val),
+                Err(rusqlite::Error::QueryReturnedNoRows) => None,
+                Err(e) => return Err(RhError::Database(e)),
+            };
             if let Some((lbl, closed)) = existing {
                 if closed != 0 {
                     let msg = format!("{lbl} ({})", map.target_period);
@@ -2806,6 +2915,7 @@ pub fn import_workbook_with_options(
         }
     }
 
+    check_cancelled(cancel)?;
     let backup = create_verified_backup(conn, db_path)?;
     let mut schema = get_schema(conn)?;
     let mut known_area_labels: Vec<String> = get_catalogs(conn)?
@@ -2819,6 +2929,7 @@ pub fn import_workbook_with_options(
     let mut audit_logs: Vec<String> = Vec::new();
 
     for map in selected {
+        check_cancelled(cancel)?;
         let mut schema_added = 0_usize;
         if options.import_schema {
             let initial_parse = read_sheet_for_import_with_areas(
@@ -2837,12 +2948,15 @@ pub fn import_workbook_with_options(
         }
 
         let existing_month_id: Option<String> = if options.import_month {
-            tx.query_row(
+            match tx.query_row(
                 "SELECT month_id FROM months WHERE period = ?1",
                 params![map.target_period],
                 |r| r.get(0),
-            )
-            .ok()
+            ) {
+                Ok(val) => Some(val),
+                Err(rusqlite::Error::QueryReturnedNoRows) => None,
+                Err(e) => return Err(RhError::Database(e)),
+            }
         } else {
             None
         };
@@ -2879,6 +2993,16 @@ pub fn import_workbook_with_options(
 
         if options.import_month {
             assign_missing_card_ids_for_import(&tx, &map.target_period, &mut parsed.workers)?;
+            let mut seen_slots: HashSet<(&str, &str)> = HashSet::new();
+            for w in &parsed.workers {
+                let ci = w.ci.trim();
+                if !ci.is_empty() && !seen_slots.insert((ci, w.plaza.trim())) {
+                    parsed.row_errors.push(format!(
+                        "Hoja '{}': CI y plaza duplicados ({} · {}) en el archivo; revise antes de cerrar el mes.",
+                        map.sheet_name, ci, w.plaza
+                    ));
+                }
+            }
         }
 
         let mut catalogs_added = 0_usize;
@@ -3016,14 +3140,16 @@ pub fn import_workbook_with_options(
                 let mut id_remap: HashMap<String, String> = HashMap::new();
                 for w in &parsed.workers {
                     if !w.ci.trim().is_empty() {
-                        let match_id: Option<String> = tx
-                            .query_row(
-                                "SELECT id FROM workers
-                                 WHERE month_id = ?1 AND ci = ?2 AND plaza = ?3",
-                                params![existing_mid, w.ci, w.plaza],
-                                |r| r.get(0),
-                            )
-                            .ok();
+                        let match_id: Option<String> = match tx.query_row(
+                            "SELECT id FROM workers
+                             WHERE month_id = ?1 AND ci = ?2 AND plaza = ?3",
+                            params![existing_mid, w.ci, w.plaza],
+                            |r| r.get(0),
+                        ) {
+                            Ok(val) => Some(val),
+                            Err(rusqlite::Error::QueryReturnedNoRows) => None,
+                            Err(e) => return Err(RhError::Database(e)),
+                        };
                         if let Some(eid) = match_id {
                             id_remap.insert(w.id.clone(), eid.clone());
                             let mut updated_w = w.clone();
@@ -3133,6 +3259,7 @@ pub fn import_workbook_with_options(
         });
     }
 
+    check_cancelled(cancel)?;
     tx.commit()?;
     for detail in audit_logs {
         record_auth_audit(

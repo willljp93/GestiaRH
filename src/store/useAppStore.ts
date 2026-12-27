@@ -203,6 +203,13 @@ function applyVisualPatch(
   };
 }
 
+type BannerListener = (notice: Omit<BannerNotice, 'id'>) => void;
+let activeBannerListener: BannerListener | null = null;
+
+export function setBannerListener(listener: BannerListener | null): void {
+  activeBannerListener = listener;
+}
+
 function makeBannerId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
     return `bn-${crypto.randomUUID()}`;
@@ -255,12 +262,21 @@ export const useAppStore = create<AppStoreState>()(
                   ...DEFAULT_USER_VISUAL_PREFS,
                   tablePrefs: { plantilla: { ...DEFAULT_TABLE_PREFS } },
                 };
+          const changedUser = prevKey !== nextKey;
           return {
             sessionUser: nextUser,
             sessionToken: session?.token ?? null,
             sessionExpiresAt: session?.expiresAt ?? null,
             ...loaded,
             visualPrefsByUser: nextByUser,
+            ...(changedUser
+              ? {
+                  plantillaQuickFilter: null,
+                  plantillaFullscreen: false,
+                  banners: [],
+                  notifications: [],
+                }
+              : {}),
           };
         }),
 
@@ -341,6 +357,9 @@ export const useAppStore = create<AppStoreState>()(
       pushBanner: (notice) =>
         set((s) => {
           const id = makeBannerId();
+          if (s.sessionUser && activeBannerListener) {
+            activeBannerListener(notice);
+          }
           const newNotif: AppNotification = {
             id,
             intent: notice.intent,
@@ -379,7 +398,7 @@ export const useAppStore = create<AppStoreState>()(
     }),
     {
       name: 'rh_salud_ui_prefs_v2',
-      version: 4,
+      version: 5,
       migrate: (persistedState: unknown, fromVersion: number) => {
         const st = (persistedState ?? {}) as Partial<AppStoreState>;
         if (fromVersion < 3 && st.tablePrefs?.plantilla) {
@@ -396,6 +415,9 @@ export const useAppStore = create<AppStoreState>()(
             st.tablePrefs.plantilla.showAltNamesByColumn = {};
           }
         }
+        if (fromVersion < 5) {
+          delete st.notifications;
+        }
         return st as AppStoreState;
       },
       partialize: (state) => ({
@@ -410,7 +432,6 @@ export const useAppStore = create<AppStoreState>()(
         visualPrefsByUser: state.visualPrefsByUser,
         activeMonthId: state.activeMonthId,
         dashboardMonthId: state.dashboardMonthId,
-        notifications: state.notifications,
       }),
     }
   )

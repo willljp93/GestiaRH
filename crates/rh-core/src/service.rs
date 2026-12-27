@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 use uuid::Uuid;
 
-use crate::auth::{record_auth_audit, require_admin};
+use crate::auth::{record_auth_audit, require_admin, verify_admin_password};
 use crate::ci::{normalize_grupo, validate_period, Ci11};
 use crate::db::create_verified_backup;
 use crate::error::{RhError, RhResult};
@@ -45,6 +45,32 @@ fn field_type_to_str(ft: FieldType) -> &'static str {
         FieldType::LongText => "long_text",
         FieldType::Calculated => "calculated",
     }
+}
+
+/// Valida y deserializa `fields_json` garantizando un objeto JSON plano sin fallbacks silenciosos.
+pub fn parse_worker_fields_json(raw: &str) -> RhResult<BTreeMap<String, serde_json::Value>> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let val: serde_json::Value = serde_json::from_str(trimmed).map_err(|e| {
+        RhError::Validation(format!(
+            "Los campos dinámicos guardados (fields_json) están dañados: {e}"
+        ))
+    })?;
+    let Some(obj) = val.as_object() else {
+        let msg = "Los campos dinámicos (fields_json) deben tener formato de objeto JSON.";
+        return Err(RhError::Validation(msg.into()));
+    };
+    let mut map = BTreeMap::new();
+    for (k, v) in obj {
+        if k.trim().is_empty() {
+            let msg = "Se detectó una clave vacía en fields_json.";
+            return Err(RhError::Validation(msg.into()));
+        }
+        map.insert(k.clone(), v.clone());
+    }
+    Ok(map)
 }
 
 pub fn list_months(conn: &Connection) -> RhResult<Vec<MonthRecord>> {
@@ -356,8 +382,10 @@ pub fn delete_month_with_backup(
     actor: &UserAccount,
     month_id: &str,
     typed_confirmation: &str,
+    admin_password: &str,
 ) -> RhResult<BackupInfo> {
     ensure_danger_confirmation(actor, "ELIMINAR MES", typed_confirmation)?;
+    verify_admin_password(conn, actor, admin_password, "ELIMINAR MES")?;
     let month = get_month(conn, month_id)?;
     if month.closed {
         return Err(RhError::MonthClosed(month.label));
@@ -395,8 +423,10 @@ pub fn clear_month_with_backup(
     actor: &UserAccount,
     month_id: &str,
     typed_confirmation: &str,
+    admin_password: &str,
 ) -> RhResult<BackupInfo> {
     ensure_danger_confirmation(actor, "VACIAR MES", typed_confirmation)?;
+    verify_admin_password(conn, actor, admin_password, "VACIAR MES")?;
     let month = get_month(conn, month_id)?;
     if month.closed {
         return Err(RhError::MonthClosed(month.label));
@@ -436,8 +466,10 @@ pub fn reset_database_with_backup(
     db_path: &Path,
     actor: &UserAccount,
     typed_confirmation: &str,
+    admin_password: &str,
 ) -> RhResult<BackupInfo> {
     ensure_danger_confirmation(actor, "RESTABLECER BASE", typed_confirmation)?;
+    verify_admin_password(conn, actor, admin_password, "RESTABLECER BASE")?;
     let backup = create_verified_backup(conn, db_path)?;
 
     let tx = conn.transaction()?;
@@ -520,8 +552,7 @@ fn recalculate_open_month_totals(tx: &Connection) -> RhResult<()> {
 
     let now = Utc::now().to_rfc3339();
     for (id, fjson) in targets {
-        let fields: BTreeMap<String, serde_json::Value> =
-            serde_json::from_str(&fjson).unwrap_or_default();
+        let fields = parse_worker_fields_json(&fjson)?;
         let total_cents: i64 = sum_keys
             .iter()
             .filter_map(|k| fields.get(k).and_then(|v| v.as_i64()))
@@ -700,8 +731,8 @@ pub fn get_catalogs(conn: &Connection) -> RhResult<Vec<CatalogItem>> {
                 label: r.get(3)?,
                 sort_order: r.get(4)?,
                 active: r.get::<_, i64>(5)? != 0,
-                description: r.get(6).unwrap_or_default(),
-                alt_name: r.get(7).unwrap_or_default(),
+                description: r.get(6)?,
+                alt_name: r.get(7)?,
             })
         })?
         .collect::<Result<Vec<_>, _>>()?;
@@ -1087,8 +1118,7 @@ pub fn apply_salary_scales_to_open_months(
                     continue;
                 }
             }
-            let mut fields: BTreeMap<String, serde_json::Value> =
-                serde_json::from_str(&fjson).unwrap_or_default();
+            let mut fields = parse_worker_fields_json(&fjson)?;
             fields.insert("sal_escala".to_string(), serde_json::json!(new_scale));
             let total_cents: i64 = sum_keys
                 .iter()
@@ -1122,8 +1152,13 @@ pub fn load_month_workers(conn: &Connection, month_id: &str) -> RhResult<Vec<Wor
     let rows = stmt
         .query_map(params![month_id], |r| {
             let fjson: String = r.get(18)?;
-            let fields: BTreeMap<String, serde_json::Value> =
-                serde_json::from_str(&fjson).unwrap_or_default();
+            let fields = parse_worker_fields_json(&fjson).map_err(|e| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    18,
+                    rusqlite::types::Type::Text,
+                    Box::new(e),
+                )
+            })?;
             Ok(WorkerRecord {
                 id: r.get(0)?,
                 month_id: r.get(1)?,
@@ -1786,20 +1821,19 @@ pub fn save_worker(
     // Al editar un trabajador, conserva campos dinámicos previos no enviados por el formulario
     // para evitar borrados accidentales.
     if !is_new {
-        let prev_json: Option<String> = conn
-            .query_row(
-                "SELECT fields_json FROM workers WHERE id = ?1",
-                params![worker.id],
-                |r| r.get(0),
-            )
-            .ok();
+        let prev_json: Option<String> = match conn.query_row(
+            "SELECT fields_json FROM workers WHERE id = ?1",
+            params![worker.id],
+            |r| r.get(0),
+        ) {
+            Ok(val) => Some(val),
+            Err(rusqlite::Error::QueryReturnedNoRows) => None,
+            Err(e) => return Err(RhError::Database(e)),
+        };
         if let Some(json_str) = prev_json {
-            if let Ok(prev_map) =
-                serde_json::from_str::<BTreeMap<String, serde_json::Value>>(&json_str)
-            {
-                for (k, v) in prev_map {
-                    worker.fields.entry(k).or_insert(v);
-                }
+            let prev_map = parse_worker_fields_json(&json_str)?;
+            for (k, v) in prev_map {
+                worker.fields.entry(k).or_insert(v);
             }
         }
     }

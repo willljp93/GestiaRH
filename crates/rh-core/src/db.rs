@@ -735,6 +735,32 @@ pub fn run_migrations(conn: &Connection) -> RhResult<()> {
         tx.commit()?;
     }
 
+    if current < 7 {
+        let tx = conn.unchecked_transaction()?;
+        tx.execute_batch(
+            "CREATE TABLE IF NOT EXISTS user_notifications (
+                id TEXT PRIMARY KEY,
+                user_id TEXT NOT NULL,
+                intent TEXT NOT NULL CHECK(intent IN ('info', 'success', 'warning', 'error')),
+                title TEXT NOT NULL,
+                body TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                read_at TEXT,
+                FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_user_notifications_user_created
+                ON user_notifications(user_id, created_at DESC);",
+        )?;
+        let description = "Avisos y notificaciones persistidos por usuario v7";
+        let applied_at = Utc::now().to_rfc3339();
+        tx.execute(
+            "INSERT INTO schema_migrations (version, description, applied_at) VALUES (?1, ?2, ?3)",
+            params![7_i64, description, applied_at],
+        )?;
+        tx.commit()?;
+    }
+
     Ok(())
 }
 
@@ -1729,6 +1755,8 @@ pub fn list_backups(conn: &Connection) -> RhResult<Vec<BackupInfo>> {
     Ok(rows)
 }
 
+const MAX_BACKUP_BYTES: u64 = 512 * 1024 * 1024;
+
 fn validate_standalone_backup(
     backup_path: &Path,
     expected_sha256: Option<&str>,
@@ -1737,11 +1765,16 @@ fn validate_standalone_backup(
         let msg = "El archivo de respaldo seleccionado no existe.";
         return Err(RhError::BackupFailed(msg.into()));
     }
-    let bytes = fs::read(backup_path)?;
-    if bytes.is_empty() {
+    let meta = fs::metadata(backup_path)?;
+    if meta.len() == 0 {
         let msg = "El archivo de respaldo está vacío.";
         return Err(RhError::BackupFailed(msg.into()));
     }
+    if meta.len() > MAX_BACKUP_BYTES {
+        let msg = "El archivo de respaldo supera el límite máximo permitido (512 MB).";
+        return Err(RhError::BackupFailed(msg.into()));
+    }
+    let bytes = fs::read(backup_path)?;
     let actual_sha = sha256_hex(&bytes);
     if let Some(exp) = expected_sha256.map(str::trim).filter(|s| !s.is_empty()) {
         if !actual_sha.eq_ignore_ascii_case(exp) {
@@ -1795,23 +1828,31 @@ fn rollback_db_files(
     prev_shm: &Path,
     wal_path: &Path,
     shm_path: &Path,
-) {
-    let _ = fs::remove_file(db_path);
-    let _ = fs::remove_file(wal_path);
-    let _ = fs::remove_file(shm_path);
-    if prev_db.exists() {
-        let _ = fs::rename(prev_db, db_path);
+) -> Vec<String> {
+    let mut errs = Vec::new();
+    for path in [db_path, wal_path, shm_path] {
+        if path.exists() {
+            if let Err(e) = fs::remove_file(path) {
+                errs.push(format!("No se pudo limpiar '{}': {e}", path.display()));
+            }
+        }
     }
-    if prev_wal.exists() {
-        let _ = fs::rename(prev_wal, wal_path);
+    for (src, dst) in [(prev_db, db_path), (prev_wal, wal_path), (prev_shm, shm_path)] {
+        if src.exists() {
+            if let Err(e) = fs::rename(src, dst) {
+                errs.push(format!(
+                    "No se pudo restaurar '{}' hacia '{}': {e}",
+                    src.display(),
+                    dst.display()
+                ));
+            }
+        }
     }
-    if prev_shm.exists() {
-        let _ = fs::rename(prev_shm, shm_path);
-    }
+    errs
 }
 
 /// Restaura de forma segura un respaldo SQLite verificado:
-/// 1) Valida existencia, SHA-256 (si se proporciona o figura en backups_log), integridad y tablas.
+/// 1) Impide autorrestauración y valida tamaño, SHA-256, integridad y tablas.
 /// 2) Crea un respaldo previo verificado de la base activa antes de tocarla.
 /// 3) Sustituye el archivo mediante copias temporales y revierte intacto ante cualquier fallo.
 /// 4) Reabre, ejecuta migraciones pendientes y revoca todas las sesiones activas.
@@ -1821,14 +1862,23 @@ pub fn restore_verified_backup(
     backup_path: &Path,
     expected_sha256: Option<&str>,
 ) -> RhResult<RestoreBackupResult> {
+    let canon_db = fs::canonicalize(db_path).unwrap_or_else(|_| db_path.to_path_buf());
+    let canon_backup = fs::canonicalize(backup_path).unwrap_or_else(|_| backup_path.to_path_buf());
+    if canon_db == canon_backup {
+        let msg = "No se puede restaurar la propia base de datos activa sobre sí misma.";
+        return Err(RhError::BackupFailed(msg.into()));
+    }
+
     let backup_str = backup_path.to_string_lossy().to_string();
-    let logged_sha: Option<String> = conn
-        .query_row(
-            "SELECT sha256 FROM backups_log WHERE path = ?1 ORDER BY created_at DESC LIMIT 1",
-            params![backup_str],
-            |r| r.get(0),
-        )
-        .ok();
+    let logged_sha: Option<String> = match conn.query_row(
+        "SELECT sha256 FROM backups_log WHERE path = ?1 ORDER BY created_at DESC LIMIT 1",
+        params![backup_str],
+        |r| r.get(0),
+    ) {
+        Ok(val) => Some(val),
+        Err(rusqlite::Error::QueryReturnedNoRows) => None,
+        Err(e) => return Err(RhError::Database(e)),
+    };
     let effective_sha = expected_sha256
         .map(str::trim)
         .filter(|s| !s.is_empty())
@@ -1876,35 +1926,67 @@ pub fn restore_verified_backup(
         }
     }
     if wal_path.exists() {
-        let _ = fs::rename(&wal_path, &prev_wal);
+        if let Err(e) = fs::rename(&wal_path, &prev_wal) {
+            let _ = fs::remove_file(&tmp_restore);
+            let _ = fs::rename(&prev_db, db_path);
+            if let Ok(reopened) = open_database(db_path) {
+                *conn = reopened;
+            }
+            let msg = format!("No se pudo apartar archivo temporal WAL: {e}");
+            return Err(RhError::BackupFailed(msg));
+        }
     }
     if shm_path.exists() {
-        let _ = fs::rename(&shm_path, &prev_shm);
+        if let Err(e) = fs::rename(&shm_path, &prev_shm) {
+            let _ = fs::remove_file(&tmp_restore);
+            let _ = fs::rename(&prev_db, db_path);
+            if prev_wal.exists() {
+                let _ = fs::rename(&prev_wal, &wal_path);
+            }
+            if let Ok(reopened) = open_database(db_path) {
+                *conn = reopened;
+            }
+            let msg = format!("No se pudo apartar archivo temporal SHM: {e}");
+            return Err(RhError::BackupFailed(msg));
+        }
     }
 
     if let Err(e) = fs::rename(&tmp_restore, db_path) {
         let _ = fs::remove_file(&tmp_restore);
-        rollback_db_files(
+        let rollback_errs = rollback_db_files(
             db_path, &prev_db, &prev_wal, &prev_shm, &wal_path, &shm_path,
         );
         if let Ok(reopened) = open_database(db_path) {
             *conn = reopened;
         }
-        let msg = format!("No se pudo activar el archivo restaurado: {e}");
+        let suffix = if rollback_errs.is_empty() {
+            String::new()
+        } else {
+            format!(" Advertencias al revertir: {}", rollback_errs.join("; "))
+        };
+        let msg = format!("No se pudo activar el archivo restaurado: {e}.{suffix}");
         return Err(RhError::BackupFailed(msg));
     }
 
     let reopened = match open_database(db_path) {
         Ok(c) => c,
         Err(err) => {
-            rollback_db_files(
+            let rollback_errs = rollback_db_files(
                 db_path, &prev_db, &prev_wal, &prev_shm, &wal_path, &shm_path,
             );
             if let Ok(orig) = open_database(db_path) {
                 *conn = orig;
             }
+            let suffix = if rollback_errs.is_empty() {
+                "se revirtió intacta".to_string()
+            } else {
+                format!(
+                    "reversión con advertencias ({})",
+                    rollback_errs.join("; ")
+                )
+            };
             return Err(RhError::BackupFailed(format!(
-                "La base restaurada no pudo abrirse ni migrarse; se revirtió intacta: {err}"
+                "La base restaurada no pudo abrirse ni migrarse; {suffix}: {err}"
             )));
         }
     };
@@ -1921,7 +2003,7 @@ pub fn restore_verified_backup(
     )?;
 
     let log_id = Uuid::new_v4().to_string();
-    let _ = conn.execute(
+    conn.execute(
         "INSERT OR IGNORE INTO backups_log (
             id, path, sha256, bytes, integrity_ok, verified_tables, created_at
          ) VALUES (?1, ?2, ?3, ?4, 1, ?5, ?6)",
@@ -1933,7 +2015,7 @@ pub fn restore_verified_backup(
             safety_backup.verified_tables,
             now
         ],
-    );
+    )?;
 
     Ok(RestoreBackupResult {
         restored_from_path: backup_str,

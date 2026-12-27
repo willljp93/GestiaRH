@@ -84,6 +84,16 @@ export interface AuthAuditEntry {
   createdAt: string;
 }
 
+export interface UserNotification {
+  id: string;
+  userId: string;
+  intent: 'info' | 'success' | 'warning' | 'error';
+  title: string;
+  body: string;
+  createdAt: string;
+  readAt: string | null;
+}
+
 export interface MonthRecord {
   monthId: string;
   period: string; // YYYY-MM

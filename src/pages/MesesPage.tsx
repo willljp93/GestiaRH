@@ -91,6 +91,7 @@ export function MesesPage() {
   const [copySource, setCopySource] = useState<MonthRecord | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<MonthRecord | null>(null);
   const [deleteConfirmText, setDeleteConfirmText] = useState('');
+  const [deletePassword, setDeletePassword] = useState('');
   const [period, setPeriod] = useState(() => nextPeriod());
   const [label, setLabel] = useState(() => formatPeriodLabel(nextPeriod()));
 
@@ -224,6 +225,7 @@ export function MesesPage() {
                         icon={<DeleteRegular style={{ color: tokens.colorPaletteRedForeground1 }} />}
                         onClick={() => {
                           setDeleteConfirmText('');
+                          setDeletePassword('');
                           setDeleteTarget(m);
                         }}
                         aria-label="Eliminar mes"
@@ -318,6 +320,7 @@ export function MesesPage() {
           if (!d.open) {
             setDeleteTarget(null);
             setDeleteConfirmText('');
+            setDeletePassword('');
           }
         }}
       >
@@ -333,14 +336,25 @@ export function MesesPage() {
                   Este mes está cerrado. Debe reabrirlo antes de poder eliminarlo.
                 </Text>
               ) : (
-                <Field label='Escriba exactamente "ELIMINAR MES" para confirmar'>
-                  <Input
-                    className="mono-num"
-                    value={deleteConfirmText}
-                    onChange={(_, d) => setDeleteConfirmText(d.value)}
-                    placeholder="ELIMINAR MES"
-                  />
-                </Field>
+                <>
+                  <Field label='Escriba exactamente "ELIMINAR MES" para confirmar'>
+                    <Input
+                      className="mono-num"
+                      value={deleteConfirmText}
+                      onChange={(_, d) => setDeleteConfirmText(d.value)}
+                      placeholder="ELIMINAR MES"
+                    />
+                  </Field>
+                  <Field label="Su contraseña actual de administrador *">
+                    <Input
+                      type="password"
+                      value={deletePassword}
+                      onChange={(_, d) => setDeletePassword(d.value)}
+                      autoComplete="current-password"
+                      placeholder="Confirme su contraseña"
+                    />
+                  </Field>
+                </>
               )}
             </DialogContent>
             <DialogActions>
@@ -349,20 +363,28 @@ export function MesesPage() {
                 onClick={() => {
                   setDeleteTarget(null);
                   setDeleteConfirmText('');
+                  setDeletePassword('');
                 }}
               >
                 Cancelar
               </Button>
               <Button
                 appearance="primary"
-                disabled={Boolean(deleteTarget?.closed) || deleteConfirmText.trim() !== 'ELIMINAR MES'}
+                disabled={
+                  Boolean(deleteTarget?.closed) ||
+                  deleteConfirmText.trim() !== 'ELIMINAR MES' ||
+                  !deletePassword
+                }
                 style={{ backgroundColor: tokens.colorPaletteRedBackground3 }}
                 onClick={async () => {
                   if (!deleteTarget) return;
+                  const pwd = deletePassword;
+                  setDeletePassword('');
                   try {
                     const backup = await dataAdapter.deleteMonth(
                       deleteTarget.monthId,
-                      deleteConfirmText.trim()
+                      deleteConfirmText.trim(),
+                      pwd
                     );
                     refresh();
                     setDeleteTarget(null);

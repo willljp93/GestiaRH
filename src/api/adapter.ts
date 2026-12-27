@@ -56,6 +56,7 @@ import type {
   SessionInfo,
   SystemUiSettings,
   UserAccount,
+  UserNotification,
   WorkerPageResult,
   WorkerQuery,
   WorkerRecord,
@@ -653,15 +654,23 @@ export const dataAdapter = {
     return [...db.months].sort((a, b) => b.period.localeCompare(a.period));
   },
 
-  async deleteMonth(monthId: string, typedConfirmation: string): Promise<BackupInfo> {
+  async deleteMonth(
+    monthId: string,
+    typedConfirmation: string,
+    adminPassword: string
+  ): Promise<BackupInfo> {
     if (IS_TAURI_RUNTIME) {
       return tauriInvoke<BackupInfo>('cmd_delete_month', {
         monthId,
         typedConfirmation,
+        adminPassword,
       });
     }
     if (typedConfirmation.trim() !== 'ELIMINAR MES') {
       throw new Error('Debe escribir exactamente: ELIMINAR MES');
+    }
+    if (!adminPassword) {
+      throw new Error('Debe ingresar su contraseña actual de administrador.');
     }
     const db = loadPreviewDb();
     const target = db.months.find((m) => m.monthId === monthId);
@@ -678,12 +687,23 @@ export const dataAdapter = {
     return backup;
   },
 
-  async clearMonth(monthId: string, typedConfirmation: string): Promise<BackupInfo> {
+  async clearMonth(
+    monthId: string,
+    typedConfirmation: string,
+    adminPassword: string
+  ): Promise<BackupInfo> {
     if (IS_TAURI_RUNTIME) {
-      return tauriInvoke<BackupInfo>('cmd_clear_month', { monthId, typedConfirmation });
+      return tauriInvoke<BackupInfo>('cmd_clear_month', {
+        monthId,
+        typedConfirmation,
+        adminPassword,
+      });
     }
     if (typedConfirmation.trim() !== 'VACIAR MES') {
       throw new Error('Debe escribir exactamente: VACIAR MES');
+    }
+    if (!adminPassword) {
+      throw new Error('Debe ingresar su contraseña actual de administrador.');
     }
     const db = loadPreviewDb();
     const backup = createMockBackup(`clear-month-${monthId}`);
@@ -694,12 +714,21 @@ export const dataAdapter = {
     return backup;
   },
 
-  async resetEntireDatabase(typedConfirmation: string): Promise<BackupInfo> {
+  async resetEntireDatabase(
+    typedConfirmation: string,
+    adminPassword: string
+  ): Promise<BackupInfo> {
     if (IS_TAURI_RUNTIME) {
-      return tauriInvoke<BackupInfo>('cmd_danger_reset_database', { typedConfirmation });
+      return tauriInvoke<BackupInfo>('cmd_danger_reset_database', {
+        typedConfirmation,
+        adminPassword,
+      });
     }
     if (typedConfirmation.trim() !== 'RESTABLECER BASE') {
       throw new Error('Debe escribir exactamente: RESTABLECER BASE');
+    }
+    if (!adminPassword) {
+      throw new Error('Debe ingresar su contraseña actual de administrador.');
     }
     const backup = createMockBackup('full-reset');
     const fresh = createFreshPreviewDb();
@@ -1878,13 +1907,15 @@ export const dataAdapter = {
   async restoreBackup(
     backupPath: string,
     expectedSha256: string | null,
-    typedConfirmation: string
+    typedConfirmation: string,
+    adminPassword: string
   ): Promise<RestoreBackupResult> {
     if (IS_TAURI_RUNTIME) {
       const res = await tauriInvoke<RestoreBackupResult>('cmd_restore_backup', {
         backupPath,
         expectedSha256: expectedSha256 && expectedSha256.trim() ? expectedSha256.trim() : null,
         typedConfirmation,
+        adminPassword,
       });
       useAppStore.getState().setSession(null);
       return res;
@@ -1892,5 +1923,131 @@ export const dataAdapter = {
     throw new Error(
       'La restauración de copias de seguridad está disponible únicamente en la aplicación instalada.'
     );
+  },
+
+  async cancelExcelTask(): Promise<void> {
+    if (IS_TAURI_RUNTIME) {
+      await tauriInvoke<void>('cmd_cancel_excel_task');
+    }
+  },
+
+  async saveWorkerCardPng(defaultFileName: string, bytes: Uint8Array): Promise<boolean> {
+    if (IS_TAURI_RUNTIME) {
+      const chosen = await saveDialog({
+        defaultPath: defaultFileName,
+        filters: [{ name: 'Imagen PNG', extensions: ['png'] }],
+      });
+      if (!chosen) return false;
+      await tauriInvoke<void>('cmd_save_worker_card_png', {
+        outputPath: chosen,
+        bytes: Array.from(bytes),
+      });
+      return true;
+    }
+    return false;
+  },
+
+  // --- Notificaciones por usuario (SQLite en Tauri, aisladas por userId en vista web) ---
+  async listNotifications(): Promise<UserNotification[]> {
+    if (IS_TAURI_RUNTIME) {
+      return tauriInvoke<UserNotification[]>('cmd_list_notifications');
+    }
+    const uidKey = useAppStore.getState().sessionUser?.id;
+    if (!uidKey) return [];
+    try {
+      const raw = localStorage.getItem(`rh_salud_preview_notifs_${uidKey}`);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? (parsed as UserNotification[]) : [];
+    } catch {
+      return [];
+    }
+  },
+
+  async pushNotification(
+    intent: 'info' | 'success' | 'warning' | 'error',
+    title: string,
+    body: string
+  ): Promise<UserNotification[]> {
+    if (IS_TAURI_RUNTIME) {
+      return tauriInvoke<UserNotification[]>('cmd_push_notification', {
+        intent,
+        title,
+        body,
+      });
+    }
+    const uidKey = useAppStore.getState().sessionUser?.id;
+    if (!uidKey) return [];
+    const current = await this.listNotifications();
+    const next: UserNotification[] = [
+      {
+        id: uid('ntf'),
+        userId: uidKey,
+        intent,
+        title,
+        body,
+        createdAt: new Date().toISOString(),
+        readAt: null,
+      },
+      ...current,
+    ].slice(0, 60);
+    try {
+      localStorage.setItem(`rh_salud_preview_notifs_${uidKey}`, JSON.stringify(next));
+    } catch {
+      // Ignorar cuota de almacenamiento en vista previa web
+    }
+    return next;
+  },
+
+  async markNotificationRead(notificationId: string): Promise<UserNotification[]> {
+    if (IS_TAURI_RUNTIME) {
+      return tauriInvoke<UserNotification[]>('cmd_mark_notification_read', {
+        notificationId,
+      });
+    }
+    const uidKey = useAppStore.getState().sessionUser?.id;
+    if (!uidKey) return [];
+    const current = await this.listNotifications();
+    const now = new Date().toISOString();
+    const next = current.map((n) =>
+      n.id === notificationId ? { ...n, readAt: n.readAt ?? now } : n
+    );
+    try {
+      localStorage.setItem(`rh_salud_preview_notifs_${uidKey}`, JSON.stringify(next));
+    } catch {
+      // Ignorar cuota en vista previa web
+    }
+    return next;
+  },
+
+  async markAllNotificationsRead(): Promise<UserNotification[]> {
+    if (IS_TAURI_RUNTIME) {
+      return tauriInvoke<UserNotification[]>('cmd_mark_all_notifications_read');
+    }
+    const uidKey = useAppStore.getState().sessionUser?.id;
+    if (!uidKey) return [];
+    const current = await this.listNotifications();
+    const now = new Date().toISOString();
+    const next = current.map((n) => ({ ...n, readAt: n.readAt ?? now }));
+    try {
+      localStorage.setItem(`rh_salud_preview_notifs_${uidKey}`, JSON.stringify(next));
+    } catch {
+      // Ignorar cuota en vista previa web
+    }
+    return next;
+  },
+
+  async clearNotifications(): Promise<UserNotification[]> {
+    if (IS_TAURI_RUNTIME) {
+      return tauriInvoke<UserNotification[]>('cmd_clear_notifications');
+    }
+    const uidKey = useAppStore.getState().sessionUser?.id;
+    if (!uidKey) return [];
+    try {
+      localStorage.removeItem(`rh_salud_preview_notifs_${uidKey}`);
+    } catch {
+      // Ignorar
+    }
+    return [];
   },
 };

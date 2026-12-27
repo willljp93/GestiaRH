@@ -125,6 +125,18 @@ pub struct AuthAuditEntry {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct UserNotification {
+    pub id: String,
+    pub user_id: String,
+    pub intent: String, // "info" | "success" | "warning" | "error"
+    pub title: String,
+    pub body: String,
+    pub created_at: String,
+    pub read_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct MonthRecord {
     pub month_id: String,
     pub period: String, // YYYY-MM

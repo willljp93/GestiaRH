@@ -52,6 +52,8 @@ import {
   useAuthAuditQuery,
   useBackupsQuery,
   useCatalogsQuery,
+  useCreateBackupMutation,
+  useDeleteCatalogMutation,
   useMonthsQuery,
   useSalaryScalesQuery,
   useSaveApprovedPositionMutation,
@@ -207,6 +209,8 @@ export function AdminPage() {
   );
 
   const saveCatalog = useSaveCatalogMutation();
+  const deleteCatalog = useDeleteCatalogMutation();
+  const createBackup = useCreateBackupMutation();
   const saveScale = useSaveScaleMutation();
   const saveSchema = useSaveSchemaMutation();
   const saveUser = useSaveUserMutation();
@@ -258,9 +262,11 @@ export function AdminPage() {
   const [dangerAction, setDangerAction] = useState<'clear_month' | 'delete_month' | 'reset_db' | null>(null);
   const [dangerMonthId, setDangerMonthId] = useState<string>('');
   const [dangerText, setDangerText] = useState('');
+  const [dangerPassword, setDangerPassword] = useState('');
   const [restorePath, setRestorePath] = useState('');
   const [restoreSha, setRestoreSha] = useState('');
   const [restoreConfirm, setRestoreConfirm] = useState('');
+  const [restorePassword, setRestorePassword] = useState('');
   const [restoring, setRestoring] = useState(false);
 
   const activeMeta = SECTIONS.find((s) => s.key === adminSection) ?? SECTIONS[0];
@@ -442,26 +448,36 @@ export function AdminPage() {
       pushBanner({ intent: 'error', title: 'Confirmación inválida', body: `Debe escribir exactamente: ${expectedPhrase}` });
       return;
     }
+    if (!dangerPassword) {
+      pushBanner({
+        intent: 'error',
+        title: 'Contraseña requerida',
+        body: 'Ingrese su contraseña actual de administrador para confirmar esta acción.',
+      });
+      return;
+    }
     try {
       let backup;
       if (dangerAction === 'reset_db') {
-        backup = await dataAdapter.resetEntireDatabase(phrase);
+        backup = await dataAdapter.resetEntireDatabase(phrase, dangerPassword);
       } else if (dangerAction === 'clear_month') {
         if (!resolvedDangerMonthId) throw new Error('Seleccione un mes para vaciar.');
-        backup = await dataAdapter.clearMonth(resolvedDangerMonthId, phrase);
+        backup = await dataAdapter.clearMonth(resolvedDangerMonthId, phrase, dangerPassword);
       } else if (dangerAction === 'delete_month') {
         if (!resolvedDangerMonthId) throw new Error('Seleccione un mes para eliminar.');
-        backup = await dataAdapter.deleteMonth(resolvedDangerMonthId, phrase);
+        backup = await dataAdapter.deleteMonth(resolvedDangerMonthId, phrase, dangerPassword);
       }
       qc.invalidateQueries();
       setDangerAction(null);
       setDangerText('');
+      setDangerPassword('');
       pushBanner({
         intent: 'warning',
         title: 'Acción completada con copia de seguridad',
         body: `Se guardó una copia de seguridad previa en: ${backup?.path ?? 'carpeta de respaldos'}.`,
       });
     } catch (err) {
+      setDangerPassword('');
       pushBanner({
         intent: 'error',
         title: 'Operación cancelada o bloqueada',
@@ -621,8 +637,7 @@ export function AdminPage() {
             onEditRow={(c) => setCatModal(c)}
             onDeleteRow={async (c) => {
               try {
-                await dataAdapter.deleteCatalogItem(c.id);
-                qc.invalidateQueries({ queryKey: qk.catalogs });
+                await deleteCatalog.mutateAsync(c.id);
               } catch (err) {
                 pushBanner({
                   intent: 'error',
@@ -1235,8 +1250,7 @@ export function AdminPage() {
                 icon={<ShieldCheckmarkRegular />}
                 onClick={async () => {
                   try {
-                    const b = await dataAdapter.createVerifiedBackupNow();
-                    qc.invalidateQueries({ queryKey: qk.backups });
+                    const b = await createBackup.mutateAsync();
                     pushBanner({
                       intent: 'success',
                       title: 'Respaldo verificado creado',
@@ -1338,6 +1352,15 @@ export function AdminPage() {
                 />
               </Field>
             </div>
+            <Field label="Contraseña actual del administrador (obligatoria)">
+              <Input
+                type="password"
+                value={restorePassword}
+                onChange={(_, d) => setRestorePassword(d.value)}
+                placeholder="Ingrese su contraseña para autorizar la restauración"
+                autoComplete="current-password"
+              />
+            </Field>
             <div>
               <Button
                 appearance="primary"
@@ -1345,7 +1368,8 @@ export function AdminPage() {
                 disabled={
                   restoring ||
                   !restorePath.trim() ||
-                  restoreConfirm.trim() !== 'RESTAURAR RESPALDO'
+                  restoreConfirm.trim() !== 'RESTAURAR RESPALDO' ||
+                  !restorePassword
                 }
                 onClick={async () => {
                   setRestoring(true);
@@ -1353,8 +1377,10 @@ export function AdminPage() {
                     const res = await dataAdapter.restoreBackup(
                       restorePath.trim(),
                       restoreSha.trim() || null,
-                      restoreConfirm.trim()
+                      restoreConfirm.trim(),
+                      restorePassword
                     );
+                    setRestorePassword('');
                     qc.clear();
                     pushBanner({
                       intent: 'success',
@@ -1362,6 +1388,7 @@ export function AdminPage() {
                       body: `Restaurado desde ${res.restoredFromPath}. Respaldo previo: ${res.safetyBackup.path}. Inicie sesión nuevamente.`,
                     });
                   } catch (err) {
+                    setRestorePassword('');
                     pushBanner({
                       intent: 'error',
                       title: 'Restauración cancelada (base intacta)',
@@ -1737,30 +1764,57 @@ export function AdminPage() {
       </Dialog>
 
       {/* Confirmación fuerte Zona Peligrosa */}
-      <Dialog open={Boolean(dangerAction)} onOpenChange={(_, d) => !d.open && setDangerAction(null)}>
+      <Dialog
+        open={Boolean(dangerAction)}
+        onOpenChange={(_, d) => {
+          if (!d.open) {
+            setDangerAction(null);
+            setDangerText('');
+            setDangerPassword('');
+          }
+        }}
+      >
         <DialogSurface style={{ maxWidth: '440px' }}>
           <DialogBody>
             <DialogTitle>Confirmación fuerte obligatoria</DialogTitle>
             <DialogContent style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
               <Text>
                 Se guardará una copia de seguridad antes de ejecutar esta acción. Escriba exactamente{' '}
-                <strong>{expectedPhrase}</strong> para confirmar:
+                <strong>{expectedPhrase}</strong> e ingrese su contraseña actual de administrador:
               </Text>
-              <Input
-                value={dangerText}
-                onChange={(_, d) => setDangerText(d.value)}
-                placeholder={expectedPhrase}
-                className="mono-num"
-              />
+              <Field label={`Frase de confirmación (${expectedPhrase})`}>
+                <Input
+                  value={dangerText}
+                  onChange={(_, d) => setDangerText(d.value)}
+                  placeholder={expectedPhrase}
+                  className="mono-num"
+                />
+              </Field>
+              <Field label="Contraseña actual de administrador">
+                <Input
+                  type="password"
+                  value={dangerPassword}
+                  onChange={(_, d) => setDangerPassword(d.value)}
+                  placeholder="Contraseña obligatoria"
+                  autoComplete="current-password"
+                />
+              </Field>
             </DialogContent>
             <DialogActions>
-              <Button appearance="secondary" onClick={() => setDangerAction(null)}>
+              <Button
+                appearance="secondary"
+                onClick={() => {
+                  setDangerAction(null);
+                  setDangerText('');
+                  setDangerPassword('');
+                }}
+              >
                 Cancelar
               </Button>
               <Button
                 appearance="primary"
                 style={{ backgroundColor: tokens.colorPaletteRedBackground3 }}
-                disabled={dangerText.trim() !== expectedPhrase}
+                disabled={dangerText.trim() !== expectedPhrase || !dangerPassword}
                 onClick={handleConfirmDanger}
               >
                 Ejecutar con respaldo

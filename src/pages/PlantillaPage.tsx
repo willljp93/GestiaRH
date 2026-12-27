@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { SortingState } from '@tanstack/react-table';
 import {
   Badge,
@@ -281,6 +281,7 @@ export function PlantillaPage() {
 
   // Filtros en barra superior
   const [searchText, setSearchText] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [page, setPage] = useState(1);
   const [sorting, setSorting] = useState<SortingState>([]);
   const [filterGrupo, setFilterGrupo] = useState('');
@@ -293,6 +294,35 @@ export function PlantillaPage() {
   const [filterAuditOnly, setFilterAuditOnly] = useState(false);
 
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+
+  useEffect(() => {
+    const trimmed = searchText.trim();
+    if (!trimmed) {
+      setDebouncedSearch('');
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setDebouncedSearch(trimmed);
+    }, 260);
+    return () => window.clearTimeout(timer);
+  }, [searchText]);
+
+  useEffect(() => {
+    setSelectedIds([]);
+  }, [
+    currentMonthId,
+    debouncedSearch,
+    filterGrupo,
+    filterCategoria,
+    filterArea,
+    filterVinculo,
+    filterCargo,
+    filterVacante,
+    filterSoloCuadros,
+    filterAuditOnly,
+    plantillaQuickFilter,
+    prefs.showVacantes,
+  ]);
   const [modalOpen, setModalOpen] = useState(false);
   const [editingWorker, setEditingWorker] = useState<WorkerRecord | null>(null);
   const [viewingWorker, setViewingWorker] = useState<WorkerRecord | null>(null);
@@ -321,7 +351,7 @@ export function PlantillaPage() {
     const primarySort = sorting[0];
     return {
       monthId: currentMonthId,
-      search: searchText.trim() || undefined,
+      search: debouncedSearch || undefined,
       estamentos: filterArea ? [filterArea] : undefined,
       categorias: filterCategoria ? [filterCategoria] : undefined,
       grupos: filterGrupo ? [filterGrupo] : undefined,
@@ -339,7 +369,7 @@ export function PlantillaPage() {
     };
   }, [
     currentMonthId,
-    searchText,
+    debouncedSearch,
     filterArea,
     filterCategoria,
     filterGrupo,
@@ -357,15 +387,20 @@ export function PlantillaPage() {
 
   const { data: pageResult, error: workersError } = useWorkersPageQuery(queryParams);
   const workers = pageResult?.items ?? [];
-  const filteredIds = useMemo(
-    () =>
-      pageResult?.filteredIds && pageResult.filteredIds.length > 0
-        ? pageResult.filteredIds
-        : workers.map((w) => w.id),
-    [pageResult?.filteredIds, workers]
-  );
   const totalCount = pageResult?.totalCount ?? 0;
   const filteredCount = pageResult?.filteredCount ?? 0;
+  const filteredIds = useMemo(() => {
+    const serverIds = pageResult?.filteredIds;
+    if (Array.isArray(serverIds) && serverIds.length > 0) {
+      return serverIds;
+    }
+    if (filteredCount <= workers.length) {
+      return workers.map((w) => w.id);
+    }
+    return [];
+  }, [pageResult?.filteredIds, filteredCount, workers]);
+  const hasCompleteFilteredIds =
+    filteredIds.length > 0 && filteredIds.length >= filteredCount;
   const grandTotalCents = pageResult?.grandTotalCents ?? 0;
   const groupSummaryMap = useMemo(() => {
     const map = new Map<string, NonNullable<typeof pageResult>['groupSummaries'][number]>();
@@ -1234,6 +1269,8 @@ export function PlantillaPage() {
         enableSelection={canMutate}
         selectedIds={selectedIds}
         onSelectionChange={setSelectedIds}
+        allFilteredIds={hasCompleteFilteredIds ? filteredIds : undefined}
+        allFilteredCount={filteredCount}
         canEdit={canMutate}
         onViewRow={(w) => setViewingWorker(w)}
         onEditRow={(w) => {
@@ -1298,7 +1335,7 @@ export function PlantillaPage() {
         }
         topActions={
           <>
-            {canMutate && filteredCount > workers.length && (
+            {canMutate && filteredCount > workers.length && hasCompleteFilteredIds && (
               <Button
                 size="small"
                 appearance="subtle"

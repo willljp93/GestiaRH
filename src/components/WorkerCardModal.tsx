@@ -18,6 +18,8 @@ import { ArrowDownloadRegular, DismissRegular } from '@fluentui/react-icons';
 import type { CatalogItem, SchemaColumn, WorkerRecord } from '../api/types';
 import { formatCubanCents } from '../utils/format';
 import { romanToInt } from '../utils/roman';
+import { dataAdapter, IS_TAURI_RUNTIME } from '../api/adapter';
+import { useAppStore } from '../store/useAppStore';
 
 interface WorkerCardModalProps {
   open: boolean;
@@ -145,7 +147,9 @@ export function WorkerCardModal({
   onClose,
 }: WorkerCardModalProps) {
   const styles = useStyles();
+  const pushBanner = useAppStore((s) => s.pushBanner);
   const [includeSalary, setIncludeSalary] = useState(false);
+  const [exporting, setExporting] = useState(false);
 
   useEffect(() => {
     if (!open) {
@@ -332,12 +336,52 @@ export function WorkerCardModal({
       .replace(/[^a-z0-9]+/g, '_')
       .replace(/^_|_$/g, '')
       .slice(0, 32);
-    const link = document.createElement('a');
-    link.download = `carnet_${worker.idTarjeta ?? 'sin_id'}_${safeName || 'trabajador'}.png`;
-    link.href = canvas.toDataURL('image/png');
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
+    const fileName = `carnet_${worker.idTarjeta ?? 'sin_id'}_${safeName || 'trabajador'}.png`;
+
+    setExporting(true);
+    canvas.toBlob(async (blob) => {
+      try {
+        if (!blob) {
+          throw new Error('No se pudo generar la imagen PNG del carnet.');
+        }
+        if (IS_TAURI_RUNTIME) {
+          const buffer = await blob.arrayBuffer();
+          const saved = await dataAdapter.saveWorkerCardPng(fileName, new Uint8Array(buffer));
+          if (saved) {
+            pushBanner({
+              intent: 'success',
+              title: 'Carnet exportado',
+              body: `La imagen "${fileName}" se guardó correctamente.`,
+            });
+          }
+        } else {
+          const url = URL.createObjectURL(blob);
+          try {
+            const link = document.createElement('a');
+            link.download = fileName;
+            link.href = url;
+            document.body.appendChild(link);
+            link.click();
+            link.remove();
+            pushBanner({
+              intent: 'success',
+              title: 'Carnet descargado',
+              body: `Se inició la descarga de "${fileName}".`,
+            });
+          } finally {
+            window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+          }
+        }
+      } catch (err) {
+        pushBanner({
+          intent: 'error',
+          title: 'No se pudo exportar el carnet',
+          body: err instanceof Error ? err.message : 'Intente elegir otra carpeta de destino.',
+        });
+      } finally {
+        setExporting(false);
+      }
+    }, 'image/png');
   };
 
   return (
@@ -495,9 +539,10 @@ export function WorkerCardModal({
               appearance="primary"
               icon={<ArrowDownloadRegular />}
               onClick={handleDownloadPng}
+              disabled={exporting}
               style={{ whiteSpace: 'nowrap' }}
             >
-              Exportar imagen
+              {exporting ? 'Exportando…' : 'Exportar imagen'}
             </Button>
           </DialogActions>
         </DialogBody>

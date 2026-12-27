@@ -7,10 +7,11 @@ use uuid::Uuid;
 use crate::audit::{audit_month_workers, save_audit_items, update_audit_status};
 use crate::auth::{
     admin_reset_user_password, admin_save_user, bootstrap_admin, change_password,
-    get_system_ui_settings, list_auth_audit_logs, list_login_profiles, login_session,
-    logout_session, needs_first_run_setup, require_admin, require_can_export,
-    require_password_changed, reset_password_with_recovery_code, save_system_ui_settings,
-    update_own_avatar, validate_session,
+    clear_user_notifications, get_system_ui_settings, list_auth_audit_logs, list_login_profiles,
+    list_user_notifications, login_session, logout_session, mark_all_user_notifications_read,
+    mark_user_notification_read, needs_first_run_setup, push_user_notification, require_admin,
+    require_can_export, require_password_changed, reset_password_with_recovery_code,
+    save_system_ui_settings, update_own_avatar, validate_session, verify_admin_password,
 };
 use crate::ci::{normalize_grupo, validate_period, Ci11};
 use crate::db::{
@@ -20,7 +21,9 @@ use crate::db::{
 use crate::error::RhError;
 use crate::excel::{
     analyze_xlsx_with_db, classify_separator, export_workbook_from_db, import_sheets_from_xlsx,
-    import_workbook_with_options, parse_sheet_rows, preview_xlsx, SeparatorKind,
+    import_workbook_with_options, parse_sheet_rows, preview_xlsx, validate_excel_file_size,
+    validate_excel_sheet_count, validate_excel_sheet_dimensions, SeparatorKind, MAX_EXCEL_COLS,
+    MAX_EXCEL_ROWS, MAX_EXCEL_SHEETS,
 };
 use crate::models::{
     AdminUserSaveInput, ApprovedPosition, AuditItem, AuditSeverity, AuditStatus, CatalogItem,
@@ -34,9 +37,9 @@ use crate::service::{
     compute_dashboard_summary, copy_month, create_empty_month, delete_catalog_item,
     delete_month_with_backup, delete_schema_column, delete_workers,
     get_approved_positions_overview, get_catalogs, get_schema, get_window_state,
-    list_workers_paginated, resequence_card_ids_for_year, save_approved_position,
-    save_catalog_item, save_dashboard_widgets, save_salary_scale, save_schema_column,
-    save_window_state, save_worker, set_month_closed,
+    list_workers_paginated, parse_worker_fields_json, resequence_card_ids_for_year,
+    reset_database_with_backup, save_approved_position, save_catalog_item, save_dashboard_widgets,
+    save_salary_scale, save_schema_column, save_window_state, save_worker, set_month_closed,
 };
 use rust_xlsxwriter::Workbook;
 
@@ -370,9 +373,15 @@ fn months_copy_close_scales_and_delete_cascade() {
     assert_eq!(updated, 1);
 
     // Eliminar m2 crea respaldo verificado y limpia trabajadores sin huérfanos
-    let backup =
-        delete_month_with_backup(&mut conn, &db_path, &admin, &m2.month_id, "ELIMINAR MES")
-            .unwrap();
+    let backup = delete_month_with_backup(
+        &mut conn,
+        &db_path,
+        &admin,
+        &m2.month_id,
+        "ELIMINAR MES",
+        "ClaveSegura2025",
+    )
+    .unwrap();
     assert!(backup.integrity_ok);
     let remaining_m2: i64 = conn
         .query_row(
@@ -1843,18 +1852,47 @@ fn closed_months_danger_confirmations_and_cross_year_card_isolation() {
     let jan_id = &m26_jan.month_id;
     let feb_id = &m26_feb.month_id;
     assert!(matches!(
-        delete_month_with_backup(&mut conn, &db_path, &admin, feb_id, "borrar"),
+        delete_month_with_backup(
+            &mut conn,
+            &db_path,
+            &admin,
+            feb_id,
+            "borrar",
+            "ClaveSegura2025"
+        ),
         Err(RhError::Validation(_))
     ));
     assert!(matches!(
-        delete_month_with_backup(&mut conn, &db_path, &admin, jan_id, "ELIMINAR MES"),
+        delete_month_with_backup(
+            &mut conn,
+            &db_path,
+            &admin,
+            jan_id,
+            "ELIMINAR MES",
+            "ClaveSegura2025"
+        ),
         Err(RhError::MonthClosed(_))
     ));
     assert!(matches!(
-        clear_month_with_backup(&mut conn, &db_path, &admin, jan_id, "VACIAR MES"),
+        clear_month_with_backup(
+            &mut conn,
+            &db_path,
+            &admin,
+            jan_id,
+            "VACIAR MES",
+            "ClaveSegura2025"
+        ),
         Err(RhError::MonthClosed(_))
     ));
-    clear_month_with_backup(&mut conn, &db_path, &admin, feb_id, "VACIAR MES").unwrap();
+    clear_month_with_backup(
+        &mut conn,
+        &db_path,
+        &admin,
+        feb_id,
+        "VACIAR MES",
+        "ClaveSegura2025",
+    )
+    .unwrap();
 
     let _ = fs::remove_dir_all(&tmp_dir);
 }
@@ -2250,4 +2288,194 @@ fn export_experimental_area_hidden_col_and_formulas_roundtrip() {
     );
 
     let _ = fs::remove_dir_all(&tmp_dir);
+}
+
+#[test]
+fn parse_worker_fields_json_validates_shape_and_rejects_corruption() {
+    assert!(parse_worker_fields_json("").unwrap().is_empty());
+    assert!(parse_worker_fields_json("   ").unwrap().is_empty());
+
+    let ok = parse_worker_fields_json(r#"{"sal_escala":450000,"nota":"Ficticia"}"#).unwrap();
+    assert_eq!(ok.get("sal_escala"), Some(&serde_json::json!(450_000)));
+    assert_eq!(ok.get("nota"), Some(&serde_json::json!("Ficticia")));
+
+    assert!(parse_worker_fields_json("{corrupt").is_err());
+    assert!(parse_worker_fields_json("[1,2,3]").is_err());
+    assert!(parse_worker_fields_json(r#"{"":123}"#).is_err());
+}
+
+#[test]
+fn excel_limits_reject_empty_oversized_sheets_rows_and_cols() {
+    let tmp_dir = std::env::temp_dir().join(format!("rh_lim_{}", Uuid::new_v4()));
+    fs::create_dir_all(&tmp_dir).unwrap();
+    let empty_xlsx = tmp_dir.join("empty.xlsx");
+    fs::write(&empty_xlsx, b"").unwrap();
+    assert!(validate_excel_file_size(&empty_xlsx).is_err());
+
+    assert!(validate_excel_sheet_count(0).is_err());
+    assert!(validate_excel_sheet_count(MAX_EXCEL_SHEETS).is_ok());
+    assert!(validate_excel_sheet_count(MAX_EXCEL_SHEETS + 1).is_err());
+
+    assert!(validate_excel_sheet_dimensions("Hoja1", MAX_EXCEL_ROWS, MAX_EXCEL_COLS).is_ok());
+    assert!(validate_excel_sheet_dimensions("Hoja1", MAX_EXCEL_ROWS + 1, 10).is_err());
+    assert!(validate_excel_sheet_dimensions("Hoja1", 10, MAX_EXCEL_COLS + 1).is_err());
+
+    let _ = fs::remove_dir_all(&tmp_dir);
+}
+
+#[test]
+fn danger_zone_requires_admin_password_and_rate_limits_failures() {
+    let tmp_dir = std::env::temp_dir().join(format!("rh_reauth_{}", Uuid::new_v4()));
+    fs::create_dir_all(&tmp_dir).unwrap();
+    let db_path = tmp_dir.join("reauth.sqlite");
+    let mut conn = open_database(&db_path).unwrap();
+    let admin = bootstrap_admin(&mut conn, "admin_fict", "Admin Ficticio", "ClaveSegura2025")
+        .unwrap()
+        .session
+        .user;
+
+    assert!(matches!(
+        verify_admin_password(&conn, &admin, "", "PRUEBA"),
+        Err(RhError::Auth(_))
+    ));
+    assert!(matches!(
+        verify_admin_password(&conn, &admin, "ClaveIncorrecta", "PRUEBA"),
+        Err(RhError::Auth(_))
+    ));
+    assert!(matches!(
+        reset_database_with_backup(&mut conn, &db_path, &admin, "RESTABLECER BASE", "MalaClave"),
+        Err(RhError::Auth(_))
+    ));
+    verify_admin_password(&conn, &admin, "ClaveSegura2025", "PRUEBA").unwrap();
+
+    // Tras 5 fallos consecutivos debe bloquear por límite de intentos
+    let mut got_limited = false;
+    for _ in 0..8 {
+        if matches!(
+            verify_admin_password(&conn, &admin, "Incorrecta", "PRUEBA"),
+            Err(RhError::RateLimited(_))
+        ) {
+            got_limited = true;
+            break;
+        }
+    }
+    assert!(got_limited);
+
+    let _ = fs::remove_dir_all(&tmp_dir);
+}
+
+#[test]
+fn avatar_rejects_svg_and_invalid_magic_bytes_and_accepts_png() {
+    let mut conn = Connection::open_in_memory().unwrap();
+    run_migrations(&conn).unwrap();
+    let boot = bootstrap_admin(&mut conn, "admin_av", "Admin Avatar", "ClaveSegura2025").unwrap();
+    let token = &boot.session.token;
+
+    let svg_uri = "data:image/svg+xml;base64,PHN2Zy8+".to_string();
+    assert!(matches!(
+        update_own_avatar(&conn, token, Some(svg_uri)),
+        Err(RhError::Validation(_))
+    ));
+
+    let fake_png = "data:image/png;base64,bm90LWEtcG5n".to_string();
+    assert!(matches!(
+        update_own_avatar(&conn, token, Some(fake_png)),
+        Err(RhError::Validation(_))
+    ));
+
+    // Cabecera PNG válida mínima (89 50 4E 47 0D 0A 1A 0A)
+    let valid_png = concat!(
+        "data:image/png;base64,",
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJ",
+        "AAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+    )
+    .to_string();
+    let updated = update_own_avatar(&conn, token, Some(valid_png)).unwrap();
+    assert!(updated.avatar_data.is_some());
+}
+
+#[test]
+fn restore_verified_backup_blocks_self_restore() {
+    let tmp_dir = std::env::temp_dir().join(format!("rh_self_{}", Uuid::new_v4()));
+    fs::create_dir_all(&tmp_dir).unwrap();
+    let db_path = tmp_dir.join("active.sqlite");
+    let mut conn = open_database(&db_path).unwrap();
+    let _admin = bootstrap_admin(&mut conn, "admin_r", "Admin Restore", "ClaveSegura2025").unwrap();
+
+    assert!(matches!(
+        restore_verified_backup(&mut conn, &db_path, &db_path, None),
+        Err(RhError::BackupFailed(_))
+    ));
+
+    let _ = fs::remove_dir_all(&tmp_dir);
+}
+
+#[test]
+fn migration_v7_isolates_user_notifications_and_cascades_on_delete() {
+    let mut conn = Connection::open_in_memory().unwrap();
+    run_migrations(&conn).unwrap();
+    // Ejecutar migraciones dos veces valida idempotencia
+    run_migrations(&conn).unwrap();
+
+    let admin = bootstrap_admin(&mut conn, "adm_n", "Admin Notif", "ClaveSegura2025")
+        .unwrap()
+        .session
+        .user;
+    let reader_res = admin_save_user(
+        &mut conn,
+        &admin,
+        AdminUserSaveInput {
+            id: None,
+            username: "lector_fict".into(),
+            display_name: "Lector Ficticio".into(),
+            role: Role::Reader,
+            can_export: false,
+            active: true,
+            initial_password: Some("ClaveLector2025".into()),
+            avatar_data: None,
+        },
+    )
+    .unwrap();
+    assert!(reader_res
+        .users
+        .iter()
+        .any(|u| u.username == "lector_fict"));
+    let reader_session = login_session(&conn, "lector_fict", "ClaveLector2025").unwrap();
+    change_password(
+        &mut conn,
+        &reader_session.token,
+        "ClaveLector2025",
+        "NuevaClaveLector2026",
+    )
+    .unwrap();
+    let reader = login_session(&conn, "lector_fict", "NuevaClaveLector2026")
+        .unwrap()
+        .user;
+
+    let a_list = push_user_notification(&conn, &admin, "success", "Aviso A", "Solo admin").unwrap();
+    assert_eq!(a_list.len(), 1);
+    let r_list_before = list_user_notifications(&conn, &reader).unwrap();
+    assert!(r_list_before.is_empty());
+
+    // El lector no puede marcar como leído ni borrar avisos del administrador
+    let r_after_cross = mark_user_notification_read(&conn, &reader, &a_list[0].id).unwrap();
+    assert!(r_after_cross.is_empty());
+    let a_still_unread = list_user_notifications(&conn, &admin).unwrap();
+    assert!(a_still_unread[0].read_at.is_none());
+
+    push_user_notification(&conn, &reader, "info", "Aviso B", "Solo lector").unwrap();
+    mark_all_user_notifications_read(&conn, &reader).unwrap();
+    let a_check = list_user_notifications(&conn, &admin).unwrap();
+    assert!(a_check[0].read_at.is_none());
+
+    clear_user_notifications(&conn, &reader).unwrap();
+    assert_eq!(list_user_notifications(&conn, &admin).unwrap().len(), 1);
+
+    // Eliminar usuario admin en SQLite dispara cascada y no deja huérfanos
+    conn.execute("DELETE FROM users WHERE id = ?1", [&admin.id])
+        .unwrap();
+    let orphan_count: i64 = conn
+        .query_row("SELECT COUNT(*) FROM user_notifications", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(orphan_count, 0);
 }

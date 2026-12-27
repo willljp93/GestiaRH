@@ -138,8 +138,13 @@ export function AvatarCropModal({
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
-    if (!file.type.startsWith('image/')) {
-      setError('Seleccione un archivo de imagen válido (PNG, JPG o WebP).');
+    const allowedTypes = new Set(['image/png', 'image/jpeg', 'image/webp']);
+    if (!allowedTypes.has(file.type)) {
+      setError('Solo se permiten imágenes PNG, JPG o WebP.');
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setError('La imagen seleccionada supera el límite máximo de 5 MB.');
       return;
     }
     const reader = new FileReader();
@@ -156,8 +161,11 @@ export function AvatarCropModal({
   };
 
   const renderExportDataUrl = (): string | null => {
+    if (!sourceUrl) return null;
     const img = imgRef.current;
-    if (!img || !imgReady) return sourceUrl;
+    if (!img || !imgReady) {
+      throw new Error('Espere a que la imagen termine de cargar antes de guardar.');
+    }
 
     const sizes = [EXPORT_SIZE, 192, 144];
     for (const dim of sizes) {

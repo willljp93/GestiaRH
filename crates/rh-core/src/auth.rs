@@ -9,10 +9,80 @@ use crate::db::sha256_hex;
 use crate::error::{RhError, RhResult};
 use crate::models::{
     AdminUserSaveInput, AdminUserSaveResult, AuthAuditEntry, BootstrapResult, LoginUserProfile,
-    PasswordResetResult, Role, SessionInfo, SystemUiSettings, UserAccount,
+    PasswordResetResult, Role, SessionInfo, SystemUiSettings, UserAccount, UserNotification,
 };
 
 const MAX_AVATAR_BYTES: usize = 220_000;
+const MAX_AVATAR_DECODED_BYTES: usize = 160_000;
+
+fn decode_base64_strict(input: &str) -> RhResult<Vec<u8>> {
+    fn val(b: u8) -> Option<u8> {
+        match b {
+            b'A'..=b'Z' => Some(b - b'A'),
+            b'a'..=b'z' => Some(b - b'a' + 26),
+            b'0'..=b'9' => Some(b - b'0' + 52),
+            b'+' => Some(62),
+            b'/' => Some(63),
+            _ => None,
+        }
+    }
+
+    let bytes: Vec<u8> = input
+        .bytes()
+        .filter(|b| !matches!(b, b'\r' | b'\n' | b' ' | b'\t'))
+        .collect();
+    if bytes.is_empty() || bytes.len() % 4 != 0 {
+        let msg = "La imagen del avatar contiene codificación base64 inválida.";
+        return Err(RhError::Validation(msg.into()));
+    }
+    let mut out = Vec::with_capacity((bytes.len() / 4) * 3);
+    for (chunk_idx, chunk) in bytes.chunks_exact(4).enumerate() {
+        let is_last = chunk_idx + 1 == bytes.len() / 4;
+        let a = val(chunk[0])
+            .ok_or_else(|| RhError::Validation("Caracter inválido en imagen del avatar.".into()))?;
+        let b = val(chunk[1])
+            .ok_or_else(|| RhError::Validation("Caracter inválido en imagen del avatar.".into()))?;
+        if chunk[2] == b'=' {
+            if !is_last || chunk[3] != b'=' {
+                let msg = "Relleno base64 inválido en imagen del avatar.";
+                return Err(RhError::Validation(msg.into()));
+            }
+            out.push((a << 2) | (b >> 4));
+        } else {
+            let c = val(chunk[2]).ok_or_else(|| {
+                RhError::Validation("Caracter inválido en imagen del avatar.".into())
+            })?;
+            out.push((a << 2) | (b >> 4));
+            if chunk[3] == b'=' {
+                if !is_last {
+                    let msg = "Relleno base64 inválido en imagen del avatar.";
+                    return Err(RhError::Validation(msg.into()));
+                }
+                out.push(((b & 0x0F) << 4) | (c >> 2));
+            } else {
+                let d = val(chunk[3]).ok_or_else(|| {
+                    RhError::Validation("Caracter inválido en imagen del avatar.".into())
+                })?;
+                out.push(((b & 0x0F) << 4) | (c >> 2));
+                out.push(((c & 0x03) << 6) | d);
+            }
+        }
+        if out.len() > MAX_AVATAR_DECODED_BYTES {
+            let msg = "La imagen del avatar supera el límite permitido (150 KB aprox.).";
+            return Err(RhError::Validation(msg.into()));
+        }
+    }
+    Ok(out)
+}
+
+fn has_valid_image_magic(mime: &str, data: &[u8]) -> bool {
+    match mime {
+        "image/png" => data.starts_with(b"\x89PNG\r\n\x1a\n"),
+        "image/jpeg" => data.starts_with(&[0xFF, 0xD8, 0xFF]),
+        "image/webp" => data.len() >= 12 && data.starts_with(b"RIFF") && &data[8..12] == b"WEBP",
+        _ => false,
+    }
+}
 
 fn normalize_avatar_data(raw: Option<String>) -> RhResult<Option<String>> {
     let Some(val) = raw else {
@@ -22,12 +92,26 @@ fn normalize_avatar_data(raw: Option<String>) -> RhResult<Option<String>> {
     if trimmed.is_empty() {
         return Ok(None);
     }
-    if !trimmed.starts_with("data:image/") {
-        let msg = "El avatar debe enviarse como imagen Data URI válida.";
-        return Err(RhError::Validation(msg.into()));
-    }
     if trimmed.len() > MAX_AVATAR_BYTES {
         let msg = "La imagen del avatar supera el límite permitido (150 KB aprox.).";
+        return Err(RhError::Validation(msg.into()));
+    }
+    let Some((header, payload)) = trimmed.split_once(";base64,") else {
+        let msg = "El avatar debe enviarse como PNG, JPEG o WebP en base64.";
+        return Err(RhError::Validation(msg.into()));
+    };
+    let mime = header
+        .strip_prefix("data:")
+        .map(|s| s.trim().to_ascii_lowercase())
+        .unwrap_or_default();
+    if !matches!(mime.as_str(), "image/png" | "image/jpeg" | "image/webp") {
+        let msg = "Solo se permiten imágenes PNG, JPEG o WebP para la foto de perfil.";
+        return Err(RhError::Validation(msg.into()));
+    }
+    let decoded = decode_base64_strict(payload)?;
+    if !has_valid_image_magic(&mime, &decoded) {
+        let msg =
+            "El contenido real del archivo no coincide con una imagen PNG, JPEG o WebP válida.";
         return Err(RhError::Validation(msg.into()));
     }
     Ok(Some(trimmed.to_string()))
@@ -793,15 +877,22 @@ pub fn update_own_avatar(
 }
 
 pub fn get_system_ui_settings(conn: &Connection) -> RhResult<SystemUiSettings> {
-    let raw: Option<String> = conn
-        .query_row(
-            "SELECT value FROM app_state WHERE key = 'system_ui_settings'",
-            [],
-            |r| r.get(0),
-        )
-        .ok();
+    let raw: Option<String> = match conn.query_row(
+        "SELECT value FROM app_state WHERE key = 'system_ui_settings'",
+        [],
+        |r| r.get(0),
+    ) {
+        Ok(val) => Some(val),
+        Err(rusqlite::Error::QueryReturnedNoRows) => None,
+        Err(e) => return Err(RhError::Database(e)),
+    };
     match raw {
-        Some(json) => Ok(serde_json::from_str(&json).unwrap_or_default()),
+        Some(json) => {
+            if json.trim().is_empty() {
+                return Ok(SystemUiSettings::default());
+            }
+            serde_json::from_str(&json).map_err(RhError::Json)
+        }
         None => Ok(SystemUiSettings::default()),
     }
 }
@@ -1114,4 +1205,174 @@ pub fn require_can_export(user: &UserAccount) -> RhResult<()> {
             "Su cuenta de solo lectura no tiene permiso de exportación.".into(),
         ))
     }
+}
+
+/// Reautenticación obligatoria de administrador con contraseña actual (sin ventana de gracia).
+pub fn verify_admin_password(
+    conn: &Connection,
+    actor: &UserAccount,
+    current_password: &str,
+    operation_label: &str,
+) -> RhResult<()> {
+    require_admin(actor)?;
+    let rate_key = format!("reauth:{}", actor.id);
+    check_rate_limit(conn, &rate_key)?;
+    if current_password.is_empty() {
+        let msg = "Debe ingresar su contraseña actual de administrador para confirmar esta acción.";
+        return Err(RhError::Auth(msg.into()));
+    }
+    let pw_hash: String = conn
+        .query_row(
+            "SELECT password_hash FROM users WHERE id = ?1 AND active = 1",
+            params![actor.id],
+            |r| r.get(0),
+        )
+        .map_err(|_| RhError::Auth("La cuenta administradora no está activa.".into()))?;
+    if !verify_secret(current_password, &pw_hash) {
+        let lock_secs = register_rate_failure(
+            conn,
+            &rate_key,
+            "reauth_danger",
+            &actor.username,
+            Some(&actor.id),
+        )?;
+        let _ = record_auth_audit(
+            conn,
+            "danger_reauth_failed",
+            &actor.username,
+            Some(&actor.id),
+            false,
+            &format!("Contraseña incorrecta al intentar: {operation_label}"),
+        );
+        if let Some(secs) = lock_secs {
+            let msg = format!(
+                "Demasiados intentos incorrectos. Reautenticación bloqueada por {secs} s."
+            );
+            return Err(RhError::RateLimited(msg));
+        }
+        let msg = "La contraseña de administrador es incorrecta. Operación cancelada.";
+        return Err(RhError::Auth(msg.into()));
+    }
+    clear_rate_limit(conn, &rate_key);
+    Ok(())
+}
+
+const MAX_NOTIFICATIONS_PER_USER: i64 = 100;
+
+fn normalize_notification_intent(raw: &str) -> &'static str {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "success" => "success",
+        "warning" => "warning",
+        "error" => "error",
+        _ => "info",
+    }
+}
+
+pub fn list_user_notifications(
+    conn: &Connection,
+    actor: &UserAccount,
+) -> RhResult<Vec<UserNotification>> {
+    require_password_changed(actor)?;
+    let mut stmt = conn.prepare(
+        "SELECT id, user_id, intent, title, body, created_at, read_at
+         FROM user_notifications
+         WHERE user_id = ?1
+         ORDER BY created_at DESC
+         LIMIT ?2",
+    )?;
+    let rows = stmt
+        .query_map(params![actor.id, MAX_NOTIFICATIONS_PER_USER], |r| {
+            Ok(UserNotification {
+                id: r.get(0)?,
+                user_id: r.get(1)?,
+                intent: r.get(2)?,
+                title: r.get(3)?,
+                body: r.get(4)?,
+                created_at: r.get(5)?,
+                read_at: r.get(6)?,
+            })
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(rows)
+}
+
+pub fn push_user_notification(
+    conn: &Connection,
+    actor: &UserAccount,
+    intent: &str,
+    title: &str,
+    body: &str,
+) -> RhResult<Vec<UserNotification>> {
+    require_password_changed(actor)?;
+    let clean_title = title.trim();
+    if clean_title.is_empty() {
+        let msg = "El título del aviso no puede estar vacío.";
+        return Err(RhError::Validation(msg.into()));
+    }
+    let clean_intent = normalize_notification_intent(intent);
+    let clean_body = body.trim();
+    let title_trunc: String = clean_title.chars().take(160).collect();
+    let body_trunc: String = clean_body.chars().take(1000).collect();
+    let id = format!("ntf-{}", Uuid::new_v4());
+    let now = Utc::now().to_rfc3339();
+    conn.execute(
+        "INSERT INTO user_notifications (id, user_id, intent, title, body, created_at, read_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, NULL)",
+        params![id, actor.id, clean_intent, title_trunc, body_trunc, now],
+    )?;
+    conn.execute(
+        "DELETE FROM user_notifications
+         WHERE user_id = ?1
+           AND id NOT IN (
+               SELECT id FROM user_notifications
+               WHERE user_id = ?1
+               ORDER BY created_at DESC
+               LIMIT ?2
+           )",
+        params![actor.id, MAX_NOTIFICATIONS_PER_USER],
+    )?;
+    list_user_notifications(conn, actor)
+}
+
+pub fn mark_user_notification_read(
+    conn: &Connection,
+    actor: &UserAccount,
+    notification_id: &str,
+) -> RhResult<Vec<UserNotification>> {
+    require_password_changed(actor)?;
+    let now = Utc::now().to_rfc3339();
+    conn.execute(
+        "UPDATE user_notifications
+         SET read_at = COALESCE(read_at, ?1)
+         WHERE id = ?2 AND user_id = ?3",
+        params![now, notification_id.trim(), actor.id],
+    )?;
+    list_user_notifications(conn, actor)
+}
+
+pub fn mark_all_user_notifications_read(
+    conn: &Connection,
+    actor: &UserAccount,
+) -> RhResult<Vec<UserNotification>> {
+    require_password_changed(actor)?;
+    let now = Utc::now().to_rfc3339();
+    conn.execute(
+        "UPDATE user_notifications
+         SET read_at = ?1
+         WHERE user_id = ?2 AND read_at IS NULL",
+        params![now, actor.id],
+    )?;
+    list_user_notifications(conn, actor)
+}
+
+pub fn clear_user_notifications(
+    conn: &Connection,
+    actor: &UserAccount,
+) -> RhResult<Vec<UserNotification>> {
+    require_password_changed(actor)?;
+    conn.execute(
+        "DELETE FROM user_notifications WHERE user_id = ?1",
+        params![actor.id],
+    )?;
+    Ok(Vec::new())
 }

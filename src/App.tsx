@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import {
   Avatar,
@@ -21,6 +21,7 @@ import {
   Popover,
   PopoverSurface,
   PopoverTrigger,
+  Spinner,
   Text,
   tokens,
   Tooltip,
@@ -45,22 +46,44 @@ import {
 } from '@fluentui/react-icons';
 import { AppIcon } from './components/AppIcon';
 import { AuthGate } from './components/AuthGate';
-import { DashboardPage } from './pages/DashboardPage';
-import { PlantillaPage } from './pages/PlantillaPage';
-import { ComparativoPage } from './pages/ComparativoPage';
-import { AuditoriaPage } from './pages/AuditoriaPage';
-import { MesesPage } from './pages/MesesPage';
-import { AdminPage } from './pages/AdminPage';
-import { SettingsPage } from './pages/SettingsPage';
 import {
   buildFluentTheme,
   resolveAccentRgb,
   resolveAccentSwatch,
   resolveEffectiveMode,
 } from './theme/fluentTheme';
-import { useAppStore, type NavRoute } from './store/useAppStore';
+import { setBannerListener, useAppStore, type NavRoute } from './store/useAppStore';
 import { dataAdapter, IS_TAURI_RUNTIME } from './api/adapter';
+import {
+  qk,
+  useClearNotificationsMutation,
+  useMarkAllNotificationsReadMutation,
+  useMarkNotificationReadMutation,
+  useNotificationsQuery,
+} from './api/hooks';
 import { APP_VERSION, type SessionInfo } from './api/types';
+
+const DashboardPage = lazy(() =>
+  import('./pages/DashboardPage').then((m) => ({ default: m.DashboardPage }))
+);
+const PlantillaPage = lazy(() =>
+  import('./pages/PlantillaPage').then((m) => ({ default: m.PlantillaPage }))
+);
+const ComparativoPage = lazy(() =>
+  import('./pages/ComparativoPage').then((m) => ({ default: m.ComparativoPage }))
+);
+const AuditoriaPage = lazy(() =>
+  import('./pages/AuditoriaPage').then((m) => ({ default: m.AuditoriaPage }))
+);
+const MesesPage = lazy(() =>
+  import('./pages/MesesPage').then((m) => ({ default: m.MesesPage }))
+);
+const AdminPage = lazy(() =>
+  import('./pages/AdminPage').then((m) => ({ default: m.AdminPage }))
+);
+const SettingsPage = lazy(() =>
+  import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage }))
+);
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -182,17 +205,37 @@ function WorkspaceShell() {
     banners,
     dismissBanner,
     pushBanner,
-    notifications,
-    markNotificationRead,
-    markAllNotificationsRead,
-    clearNotifications,
     plantillaFullscreen,
   } = useAppStore();
 
+  const currentUserId = sessionUser?.id;
+  const { data: notifications = [] } = useNotificationsQuery(currentUserId);
+  const markNotifRead = useMarkNotificationReadMutation(currentUserId);
+  const markAllNotifsRead = useMarkAllNotificationsReadMutation(currentUserId);
+  const clearNotifs = useClearNotificationsMutation(currentUserId);
+
   const unreadCount = useMemo(
-    () => notifications.filter((n) => !n.read).length,
+    () => notifications.filter((n) => !n.readAt).length,
     [notifications]
   );
+
+  useEffect(() => {
+    if (!currentUserId) {
+      setBannerListener(null);
+      return;
+    }
+    setBannerListener((notice) => {
+      dataAdapter
+        .pushNotification(notice.intent, notice.title, notice.body)
+        .then((next) => {
+          queryClient.setQueryData(qk.notifications(currentUserId), next);
+        })
+        .catch(() => {
+          // No interrumpir la interfaz si no se pudo persistir el aviso
+        });
+    });
+    return () => setBannerListener(null);
+  }, [currentUserId]);
 
   const [prefersDark, setPrefersDark] = useState<boolean>(() =>
     typeof window !== 'undefined' && window.matchMedia
@@ -268,9 +311,11 @@ function WorkspaceShell() {
     try {
       await dataAdapter.logout();
     } catch {
+      // Asegurar cierre local aunque falle la llamada remota
+    } finally {
       setSession(null);
+      queryClient.clear();
     }
-    queryClient.clear();
   };
 
   const handleChangeOwnPassword = async (e: React.FormEvent) => {
@@ -529,7 +574,8 @@ function WorkspaceShell() {
                               size="small"
                               appearance="subtle"
                               icon={<CheckmarkCircleRegular />}
-                              onClick={markAllNotificationsRead}
+                              onClick={() => markAllNotifsRead.mutate()}
+                              disabled={markAllNotifsRead.isPending}
                             >
                               Leídas
                             </Button>
@@ -539,7 +585,8 @@ function WorkspaceShell() {
                               size="small"
                               appearance="subtle"
                               icon={<DeleteRegular />}
-                              onClick={clearNotifications}
+                              onClick={() => clearNotifs.mutate()}
+                              disabled={clearNotifs.isPending}
                               aria-label="Limpiar avisos"
                             >
                               Limpiar
@@ -553,48 +600,51 @@ function WorkspaceShell() {
                         </Text>
                       ) : (
                         <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', maxHeight: '320px', overflowY: 'auto' }}>
-                          {notifications.map((n) => (
-                            <button
-                              key={n.id}
-                              type="button"
-                              onClick={() => markNotificationRead(n.id)}
-                              style={{
-                                textAlign: 'left',
-                                border: `1px solid ${tokens.colorNeutralStroke2}`,
-                                borderLeft: `3px solid ${
-                                  n.intent === 'error'
-                                    ? tokens.colorPaletteRedBackground3
-                                    : n.intent === 'warning'
-                                      ? tokens.colorPaletteYellowBackground3
-                                      : n.intent === 'success'
-                                        ? tokens.colorPaletteGreenBackground3
-                                        : accentHex
-                                }`,
-                                borderRadius: '6px',
-                                padding: '8px 10px',
-                                backgroundColor: n.read
-                                  ? tokens.colorNeutralBackground1
-                                  : tokens.colorSubtleBackgroundSelected,
-                                color: 'inherit',
-                                cursor: 'pointer',
-                                display: 'flex',
-                                flexDirection: 'column',
-                                gap: '2px',
-                              }}
-                            >
-                              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px' }}>
-                                <Text size={200} weight={n.read ? 'regular' : 'semibold'}>
-                                  {n.title}
+                          {notifications.map((n) => {
+                            const isRead = Boolean(n.readAt);
+                            return (
+                              <button
+                                key={n.id}
+                                type="button"
+                                onClick={() => !isRead && markNotifRead.mutate(n.id)}
+                                style={{
+                                  textAlign: 'left',
+                                  border: `1px solid ${tokens.colorNeutralStroke2}`,
+                                  borderLeft: `3px solid ${
+                                    n.intent === 'error'
+                                      ? tokens.colorPaletteRedBackground3
+                                      : n.intent === 'warning'
+                                        ? tokens.colorPaletteYellowBackground3
+                                        : n.intent === 'success'
+                                          ? tokens.colorPaletteGreenBackground3
+                                          : accentHex
+                                  }`,
+                                  borderRadius: '6px',
+                                  padding: '8px 10px',
+                                  backgroundColor: isRead
+                                    ? tokens.colorNeutralBackground1
+                                    : tokens.colorSubtleBackgroundSelected,
+                                  color: 'inherit',
+                                  cursor: 'pointer',
+                                  display: 'flex',
+                                  flexDirection: 'column',
+                                  gap: '2px',
+                                }}
+                              >
+                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px' }}>
+                                  <Text size={200} weight={isRead ? 'regular' : 'semibold'}>
+                                    {n.title}
+                                  </Text>
+                                  <Text size={100} style={{ color: tokens.colorNeutralForeground3, whiteSpace: 'nowrap' }}>
+                                    {new Date(n.createdAt).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' })}
+                                  </Text>
+                                </div>
+                                <Text size={100} style={{ color: tokens.colorNeutralForeground2 }}>
+                                  {n.body}
                                 </Text>
-                                <Text size={100} style={{ color: tokens.colorNeutralForeground3, whiteSpace: 'nowrap' }}>
-                                  {new Date(n.createdAt).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' })}
-                                </Text>
-                              </div>
-                              <Text size={100} style={{ color: tokens.colorNeutralForeground2 }}>
-                                {n.body}
-                              </Text>
-                            </button>
-                          ))}
+                              </button>
+                            );
+                          })}
                         </div>
                       )}
                     </PopoverSurface>
@@ -633,21 +683,36 @@ function WorkspaceShell() {
                     : styles.content
                 }
               >
-                {activeRoute === 'dashboard' && <DashboardPage effectiveMode={effectiveMode} />}
-                {activeRoute === 'plantilla' && <PlantillaPage />}
-                {activeRoute === 'comparativo' && <ComparativoPage />}
-                {activeRoute === 'auditoria' && <AuditoriaPage />}
-                {activeRoute === 'meses' && <MesesPage />}
-                {activeRoute === 'administracion' && sessionUser.role === 'admin' && <AdminPage />}
-                {activeRoute === 'settings' && (
-                  <SettingsPage
-                    onOpenPasswordDialog={() => {
-                      setPwdError(null);
-                      setNewRecovery(null);
-                      setPwdDialogOpen(true);
-                    }}
-                  />
-                )}
+                <Suspense
+                  fallback={
+                    <div
+                      style={{
+                        flex: 1,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                      }}
+                    >
+                      <Spinner size="medium" label="Cargando vista…" />
+                    </div>
+                  }
+                >
+                  {activeRoute === 'dashboard' && <DashboardPage effectiveMode={effectiveMode} />}
+                  {activeRoute === 'plantilla' && <PlantillaPage />}
+                  {activeRoute === 'comparativo' && <ComparativoPage />}
+                  {activeRoute === 'auditoria' && <AuditoriaPage />}
+                  {activeRoute === 'meses' && <MesesPage />}
+                  {activeRoute === 'administracion' && sessionUser.role === 'admin' && <AdminPage />}
+                  {activeRoute === 'settings' && (
+                    <SettingsPage
+                      onOpenPasswordDialog={() => {
+                        setPwdError(null);
+                        setNewRecovery(null);
+                        setPwdDialogOpen(true);
+                      }}
+                    />
+                  )}
+                </Suspense>
               </main>
             </div>
           </div>

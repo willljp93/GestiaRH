@@ -95,6 +95,8 @@ export interface DataTableProps<T extends { id: string }> {
   enableSelection?: boolean;
   selectedIds?: string[];
   onSelectionChange?: (ids: string[]) => void;
+  allFilteredIds?: string[];
+  allFilteredCount?: number;
   onEditRow?: (row: T) => void;
   onViewRow?: (row: T) => void;
   onCopyRow?: (row: T) => void;
@@ -368,6 +370,8 @@ export function DataTable<T extends { id: string }>({
   enableSelection = false,
   selectedIds = [],
   onSelectionChange,
+  allFilteredIds,
+  allFilteredCount,
   onEditRow,
   onViewRow,
   onCopyRow,
@@ -480,13 +484,32 @@ export function DataTable<T extends { id: string }>({
   const actionsColWidth = onViewRow ? 128 : 102;
   const hasActionsColumn = Boolean(onViewRow || onEditRow || onCopyRow || onDeleteRow);
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+  const hasFullFilteredList =
+    Array.isArray(allFilteredIds) &&
+    allFilteredIds.length > 0 &&
+    (allFilteredCount === undefined || allFilteredIds.length === allFilteredCount);
+  const selectableIds = hasFullFilteredList
+    ? allFilteredIds
+    : filteredRows.map((r) => r.id);
+  const selectedInScopeCount = selectableIds.filter((id) => selectedSet.has(id)).length;
   const allSelected =
-    enableSelection && filteredRows.length > 0 && filteredRows.every((r) => selectedSet.has(r.id));
+    enableSelection &&
+    selectableIds.length > 0 &&
+    selectedInScopeCount === selectableIds.length;
+  const someSelected =
+    enableSelection &&
+    selectedInScopeCount > 0 &&
+    selectedInScopeCount < selectableIds.length;
+  const selectAllLabel = hasFullFilteredList
+    ? `Seleccionar todos los ${selectableIds.length} registros filtrados`
+    : allFilteredCount !== undefined && allFilteredCount > filteredRows.length
+      ? `Seleccionar los ${filteredRows.length} registros de esta página`
+      : `Seleccionar los ${filteredRows.length} registros visibles`;
 
   const toggleAllSelection = () => {
     if (!onSelectionChange) return;
     if (allSelected) onSelectionChange([]);
-    else onSelectionChange(filteredRows.map((r) => r.id));
+    else onSelectionChange(selectableIds);
   };
 
   const toggleGroupSelection = (rowIds: string[]) => {
@@ -745,7 +768,13 @@ export function DataTable<T extends { id: string }>({
                   backgroundColor: tokens.colorNeutralBackground3,
                 }}
               >
-                <Checkbox checked={allSelected} onChange={toggleAllSelection} aria-label="Seleccionar todo" />
+                <Tooltip content={selectAllLabel} relationship="label">
+                  <Checkbox
+                    checked={someSelected ? 'mixed' : allSelected}
+                    onChange={toggleAllSelection}
+                    aria-label={selectAllLabel}
+                  />
+                </Tooltip>
               </div>
             )}
             {table.getHeaderGroups().map((hg) =>

@@ -34,6 +34,7 @@ export const qk = {
   authAudit: ['auth-audit'] as const,
   compare: (baseId: string, targetId: string) => ['compare', baseId, targetId] as const,
   backups: ['backups'] as const,
+  notifications: (userId: string) => ['notifications', userId] as const,
 };
 
 export function useMonthsQuery() {
@@ -134,6 +135,14 @@ export function useComparisonQuery(baseMonthId: string, targetMonthId: string) {
 
 export function useBackupsQuery() {
   return useQuery({ queryKey: qk.backups, queryFn: () => dataAdapter.listBackups() });
+}
+
+export function useNotificationsQuery(userId: string | undefined) {
+  return useQuery({
+    queryKey: qk.notifications(userId ?? ''),
+    queryFn: () => dataAdapter.listNotifications(),
+    enabled: Boolean(userId),
+  });
 }
 
 export function useSaveWorkerMutation(monthId: string) {
@@ -245,6 +254,56 @@ export function useSaveSystemUiSettingsMutation() {
     mutationFn: (settings: SystemUiSettings) => dataAdapter.saveSystemUiSettings(settings),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: qk.systemUiSettings });
+    },
+  });
+}
+
+export function useDeleteCatalogMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => dataAdapter.deleteCatalogItem(id),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: qk.catalogs });
+    },
+  });
+}
+
+export function useCreateBackupMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => dataAdapter.createVerifiedBackupNow(),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: qk.backups });
+    },
+  });
+}
+
+export function useMarkNotificationReadMutation(userId: string | undefined) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (notificationId: string) => dataAdapter.markNotificationRead(notificationId),
+    onSuccess: (data) => {
+      if (userId) qc.setQueryData(qk.notifications(userId), data);
+    },
+  });
+}
+
+export function useMarkAllNotificationsReadMutation(userId: string | undefined) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => dataAdapter.markAllNotificationsRead(),
+    onSuccess: (data) => {
+      if (userId) qc.setQueryData(qk.notifications(userId), data);
+    },
+  });
+}
+
+export function useClearNotificationsMutation(userId: string | undefined) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => dataAdapter.clearNotifications(),
+    onSuccess: (data) => {
+      if (userId) qc.setQueryData(qk.notifications(userId), data);
     },
   });
 }
