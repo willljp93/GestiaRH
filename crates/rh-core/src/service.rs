@@ -2208,11 +2208,13 @@ pub fn compute_dashboard_summary(
         estamentos: &est_filter,
         vinculos: &vin_filter,
         grupos: &grp_filter,
+        categorias: &[],
         cargos: &crg_filter,
         plazas: &plz_filter,
         plaza_ocupada: None,
         include_vacantes: true,
         solo_cuadros: false,
+        audit_worker_ids: None,
     };
 
     let workers: Vec<WorkerRecord> = all_workers
