@@ -1245,9 +1245,8 @@ pub fn verify_admin_password(
             &format!("Contraseña incorrecta al intentar: {operation_label}"),
         );
         if let Some(secs) = lock_secs {
-            let msg = format!(
-                "Demasiados intentos incorrectos. Reautenticación bloqueada por {secs} s."
-            );
+            let msg =
+                format!("Demasiados intentos incorrectos. Reautenticación bloqueada por {secs} s.");
             return Err(RhError::RateLimited(msg));
         }
         let msg = "La contraseña de administrador es incorrecta. Operación cancelada.";

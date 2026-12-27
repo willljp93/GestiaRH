@@ -67,11 +67,7 @@ pub fn validate_excel_sheet_count(count: usize) -> RhResult<()> {
     Ok(())
 }
 
-pub fn validate_excel_sheet_dimensions(
-    sheet_name: &str,
-    rows: usize,
-    cols: usize,
-) -> RhResult<()> {
+pub fn validate_excel_sheet_dimensions(sheet_name: &str, rows: usize, cols: usize) -> RhResult<()> {
     if rows > MAX_EXCEL_ROWS {
         let msg = format!(
             "La hoja '{sheet_name}' tiene {rows} filas y supera el límite máximo de {MAX_EXCEL_ROWS} filas."

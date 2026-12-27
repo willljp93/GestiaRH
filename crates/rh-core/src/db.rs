@@ -1837,7 +1837,11 @@ fn rollback_db_files(
             }
         }
     }
-    for (src, dst) in [(prev_db, db_path), (prev_wal, wal_path), (prev_shm, shm_path)] {
+    for (src, dst) in [
+        (prev_db, db_path),
+        (prev_wal, wal_path),
+        (prev_shm, shm_path),
+    ] {
         if src.exists() {
             if let Err(e) = fs::rename(src, dst) {
                 errs.push(format!(
@@ -1980,10 +1984,7 @@ pub fn restore_verified_backup(
             let suffix = if rollback_errs.is_empty() {
                 "se revirtió intacta".to_string()
             } else {
-                format!(
-                    "reversión con advertencias ({})",
-                    rollback_errs.join("; ")
-                )
+                format!("reversión con advertencias ({})", rollback_errs.join("; "))
             };
             return Err(RhError::BackupFailed(format!(
                 "La base restaurada no pudo abrirse ni migrarse; {suffix}: {err}"

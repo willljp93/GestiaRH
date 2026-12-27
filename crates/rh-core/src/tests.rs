@@ -2436,10 +2436,7 @@ fn migration_v7_isolates_user_notifications_and_cascades_on_delete() {
         },
     )
     .unwrap();
-    assert!(reader_res
-        .users
-        .iter()
-        .any(|u| u.username == "lector_fict"));
+    assert!(reader_res.users.iter().any(|u| u.username == "lector_fict"));
     let reader_session = login_session(&conn, "lector_fict", "ClaveLector2025").unwrap();
     change_password(
         &mut conn,
