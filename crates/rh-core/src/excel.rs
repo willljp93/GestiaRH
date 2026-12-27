@@ -1063,10 +1063,9 @@ fn find_unknown_catalog_items(
         }
     }
     let now = Utc::now().to_rfc3339();
-    let mut grouped_unknown: BTreeMap<
-        (&'static str, &'static str, String),
-        Vec<(String, String, String)>,
-    > = BTreeMap::new();
+    type GroupedUnknown =
+        BTreeMap<(&'static str, &'static str, String), Vec<(String, String, String)>>;
+    let mut grouped_unknown: GroupedUnknown = BTreeMap::new();
 
     for w in workers {
         let checks = [
