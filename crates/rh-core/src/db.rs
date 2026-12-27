@@ -723,7 +723,8 @@ pub fn run_migrations(conn: &Connection) -> RhResult<()> {
             )?;
         }
 
-        let description = "Descripción y nombre alternativo en catálogos, y liberación de Provisional R/S v6";
+        let description =
+            "Descripción y nombre alternativo en catálogos, y liberación de Provisional R/S v6";
         let applied_at = Utc::now().to_rfc3339();
         tx.execute(
             "INSERT INTO schema_migrations (version, description, applied_at) VALUES (?1, ?2, ?3)",
@@ -1499,11 +1500,26 @@ fn seed_default_schema_and_catalogs(conn: &Connection) -> RhResult<()> {
     }
 
     for (idx, (code, label, alt, desc)) in [
-        ("C", "Cuadros", "Cuadro", "Personal con funciones de dirección"),
+        (
+            "C",
+            "Cuadros",
+            "Cuadro",
+            "Personal con funciones de dirección",
+        ),
         ("T", "Técnicos", "Técnico", "Personal técnico y profesional"),
-        ("S", "Servicios", "Servicio", "Personal de servicios de apoyo"),
+        (
+            "S",
+            "Servicios",
+            "Servicio",
+            "Personal de servicios de apoyo",
+        ),
         ("O", "Operarios", "Operario", "Personal operario"),
-        ("A", "Administrativos", "Administrativo", "Personal administrativo"),
+        (
+            "A",
+            "Administrativos",
+            "Administrativo",
+            "Personal administrativo",
+        ),
     ]
     .iter()
     .enumerate()
