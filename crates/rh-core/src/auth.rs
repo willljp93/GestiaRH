@@ -36,7 +36,7 @@ fn decode_base64_strict(input: &str) -> RhResult<Vec<u8>> {
         return Err(RhError::Validation(msg.into()));
     }
     let mut out = Vec::with_capacity((bytes.len() / 4) * 3);
-    for (chunk_idx, chunk) in bytes.chunks_exact(4).enumerate() {
+    for (chunk_idx, chunk) in bytes.as_chunks::<4>().0.iter().enumerate() {
         let is_last = chunk_idx + 1 == bytes.len() / 4;
         let a = val(chunk[0])
             .ok_or_else(|| RhError::Validation("Caracter inválido en imagen del avatar.".into()))?;
