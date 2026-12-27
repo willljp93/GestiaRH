@@ -2155,7 +2155,9 @@ pub fn bulk_reclassify_workers(
 
     let detail = match (trimmed_area, trimmed_vinculo) {
         (Some(a), Some(v)) => {
-            format!("Reclasificación masiva de {updated} trabajadores a Área '{a}' y Vínculo '{v}'.")
+            format!(
+                "Reclasificación masiva de {updated} trabajadores a Área '{a}' y Vínculo '{v}'."
+            )
         }
         (Some(a), None) => {
             format!("Reclasificación masiva de {updated} trabajadores a Área '{a}'.")

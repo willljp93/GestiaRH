@@ -2503,10 +2503,7 @@ fn test_behavioral_phases_2_to_5() {
     );
 
     let sep = classify_separator("Plantilla", "", "", "", "");
-    assert_eq!(
-        sep,
-        Some(SeparatorKind::Vinculo("Plantilla".to_string()))
-    );
+    assert_eq!(sep, Some(SeparatorKind::Vinculo("Plantilla".to_string())));
 
     let sep_area = classify_separator("Médicos", "", "", "", "");
     assert_eq!(
@@ -2516,15 +2513,10 @@ fn test_behavioral_phases_2_to_5() {
 
     let mut conn = Connection::open_in_memory().unwrap();
     run_migrations(&conn).unwrap();
-    let admin = bootstrap_admin(
-        &mut conn,
-        "adm_test",
-        "Admin Test",
-        "ClaveSegura2025",
-    )
-    .unwrap()
-    .session
-    .user;
+    let admin = bootstrap_admin(&mut conn, "adm_test", "Admin Test", "ClaveSegura2025")
+        .unwrap()
+        .session
+        .user;
 
     let month_id = "m-2026-02";
     conn.execute(
@@ -2540,13 +2532,7 @@ fn test_behavioral_phases_2_to_5() {
     )
     .unwrap();
 
-    let mut w = sample_worker(
-        "w-1",
-        month_id,
-        "85010112345",
-        "Plantilla",
-        "Plantilla",
-    );
+    let mut w = sample_worker("w-1", month_id, "85010112345", "Plantilla", "Plantilla");
     w.direccion = "Calle 23 #456".to_string();
     w.movil_1 = "52345678".to_string();
     w.id_tarjeta = Some(101);
