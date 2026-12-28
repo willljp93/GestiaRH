@@ -1009,7 +1009,7 @@ fn build_report_pdf(institution: &str, title: &str, subtitle: &str, lines: &[Str
             let text = line.trim_start_matches("## ");
             s.push_str(&format!(
                 "BT /F1 {} Tf 40 {} Td ({}) Tj ET\n",
-                if bold { 11 } else { 9.5 },
+                if bold { 11.0 } else { 9.5 },
                 y,
                 pdf_escape(&text.chars().take(118).collect::<String>())
             ));
