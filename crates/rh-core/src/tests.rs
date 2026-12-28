@@ -40,11 +40,11 @@ use crate::service::{
     apply_salary_scales_to_open_months, clear_month_with_backup, compare_months,
     compute_dashboard_summary, copy_month, create_empty_month, delete_catalog_item,
     delete_month_with_backup, delete_schema_column, delete_work_history_period, delete_workers,
-    get_approved_positions_overview, get_catalogs, get_salary_scales, get_schema,
-    get_window_state, get_work_history_summary, list_workers_paginated, load_month_workers,
-    parse_worker_fields_json, resequence_card_ids_for_year, reset_database_with_backup,
-    save_approved_position, save_catalog_item, save_dashboard_widgets, save_salary_scale,
-    save_schema_column, save_window_state, save_work_history_period, save_worker, set_month_closed,
+    get_approved_positions_overview, get_catalogs, get_salary_scales, get_schema, get_window_state,
+    get_work_history_summary, list_workers_paginated, load_month_workers, parse_worker_fields_json,
+    resequence_card_ids_for_year, reset_database_with_backup, save_approved_position,
+    save_catalog_item, save_dashboard_widgets, save_salary_scale, save_schema_column,
+    save_window_state, save_work_history_period, save_worker, set_month_closed,
 };
 use rust_xlsxwriter::Workbook;
 
@@ -1389,9 +1389,8 @@ fn febrero_a_aa_double_header_hidden_cols_large_sheet_and_sha_check() {
         ws.write_number(r, 17, 20.0).unwrap(); // R sin texto
         ws.write_number(r, 18, 30.0).unwrap(); // S sin texto
         ws.write_number(r, 19, 40.0).unwrap(); // T (AS DOC) oculta, suma
-        ws.write_number(r, 22, 12.0).unwrap(); // W (G. ELEC) oculta, suma
         ws.write_number(r, 23, 8.0).unwrap(); // X (Ptes. Hosp X) oculta, suma
-        ws.write_number(r, 25, 5310.0).unwrap(); // Total exacto
+        ws.write_number(r, 25, 5298.0).unwrap(); // Total exacto sin G. ELEC (eliminado en fase 4)
         ws.write_string(r, 26, "No importar AA").unwrap();
         ws.write_number(r, 27, 150.5).unwrap(); // AB extra dinero
         r += 1;
@@ -1436,7 +1435,7 @@ fn febrero_a_aa_double_header_hidden_cols_large_sheet_and_sha_check() {
     assert_eq!(a.legacy_cuadro_rows, 2);
     assert_eq!(a.diff_vs_db.as_ref().unwrap().period, "2026-09");
     assert_eq!(a.preview_workers[0].estamento, "Sin clasificar");
-    assert_eq!(a.preview_workers[0].calculated_total_cents.0, 531_000);
+    assert_eq!(a.preview_workers[0].calculated_total_cents.0, 529_800);
 
     // El análisis debe detectar AB como FieldType::Money
     let ab_col = a
@@ -1517,7 +1516,7 @@ fn febrero_a_aa_double_header_hidden_cols_large_sheet_and_sha_check() {
     )
     .unwrap();
     assert_eq!(page.items[0].estamento, "Sin clasificar");
-    assert_eq!(page.items[0].calculated_total_cents.0, 531_000);
+    assert_eq!(page.items[0].calculated_total_cents.0, 529_800);
     // Grupo "X" en médicos no genera hallazgo de normalización
     let med_x = list_workers_paginated(
         &conn,
@@ -3152,7 +3151,8 @@ fn test_v12_migration_optimizations_fks_and_invariants() {
             "Plantilla",
             "Plantilla",
         );
-        w.fields.insert("sal_escala".into(), serde_json::json!(441_000));
+        w.fields
+            .insert("sal_escala".into(), serde_json::json!(441_000));
         w.fields.insert("sium".into(), serde_json::json!(0));
         save_worker(&mut conn, &admin, w).unwrap();
 
@@ -3215,11 +3215,9 @@ fn test_v12_migration_optimizations_fks_and_invariants() {
 
     let conn = open_database(&db_path).unwrap();
     let ver: i64 = conn
-        .query_row(
-            "SELECT MAX(version) FROM schema_migrations",
-            [],
-            |r| r.get(0),
-        )
+        .query_row("SELECT MAX(version) FROM schema_migrations", [], |r| {
+            r.get(0)
+        })
         .unwrap();
     assert_eq!(ver, CURRENT_SCHEMA_VERSION);
     assert!(!list_backups(&conn).unwrap().is_empty());
@@ -3259,13 +3257,8 @@ fn test_v12_migration_optimizations_fks_and_invariants() {
     assert_eq!(scales[31].grupo, "XXXII");
 
     // Verificar importes fuera de fields_json en worker_amounts, FKs y total descontado G. ELEC.
-    let (fields_json, calc_cents, area_fk, grp_fk): (
-        String,
-        i64,
-        Option<String>,
-        Option<String>,
-    ) = conn
-        .query_row(
+    let (fields_json, calc_cents, area_fk, grp_fk): (String, i64, Option<String>, Option<String>) =
+        conn.query_row(
             "SELECT fields_json, calculated_total_cents, area_catalog_id, grupo_scale_id
              FROM workers WHERE id = 'w-v12-1'",
             [],
@@ -3403,16 +3396,28 @@ fn test_work_history_interval_merging_and_open_month_sync() {
     };
     let summary = save_work_history_period(&mut conn, &admin, active_period).unwrap();
     assert!(summary.total_years >= 15);
-    assert_eq!(get_work_history_summary(&conn, "85050512345").unwrap().periods.len(), 1);
+    assert_eq!(
+        get_work_history_summary(&conn, "85050512345")
+            .unwrap()
+            .periods
+            .len(),
+        1
+    );
 
     let open_workers = load_month_workers(&conn, &m_open.month_id).unwrap();
     assert_eq!(
-        open_workers[0].fields.get("antig_anios").and_then(|v| v.as_str()),
+        open_workers[0]
+            .fields
+            .get("antig_anios")
+            .and_then(|v| v.as_str()),
         Some(summary.formatted_years_months.as_str())
     );
     let closed_workers = load_month_workers(&conn, &m_closed.month_id).unwrap();
     assert_eq!(
-        closed_workers[0].fields.get("antig_anios").and_then(|v| v.as_str()),
+        closed_workers[0]
+            .fields
+            .get("antig_anios")
+            .and_then(|v| v.as_str()),
         Some("3.00")
     );
 
@@ -3491,8 +3496,15 @@ fn test_res17_2026_antiguedad_tiers_and_manual_override_audit() {
     )
     .unwrap();
 
-    let mut w = sample_worker("r17-w", &m.month_id, "85010112345", "Plantilla", "Plantilla");
-    w.fields.insert("antiguedad".into(), serde_json::json!(90_000));
+    let mut w = sample_worker(
+        "r17-w",
+        &m.month_id,
+        "85010112345",
+        "Plantilla",
+        "Plantilla",
+    );
+    w.fields
+        .insert("antiguedad".into(), serde_json::json!(90_000));
     let saved = save_worker(&mut conn, &admin, w).unwrap();
     assert_eq!(
         saved.fields.get("antiguedad").and_then(|v| v.as_i64()),
@@ -3509,7 +3521,7 @@ fn test_res17_2026_antiguedad_tiers_and_manual_override_audit() {
     let applied = update_audit_status(
         &mut conn,
         &admin,
-        &[mismatch.id.clone()],
+        std::slice::from_ref(&mismatch.id),
         AuditStatus::Applied,
     )
     .unwrap();
@@ -3517,7 +3529,10 @@ fn test_res17_2026_antiguedad_tiers_and_manual_override_audit() {
 
     let refreshed = load_month_workers(&conn, &m.month_id).unwrap();
     assert_eq!(
-        refreshed[0].fields.get("antiguedad").and_then(|v| v.as_i64()),
+        refreshed[0]
+            .fields
+            .get("antiguedad")
+            .and_then(|v| v.as_i64()),
         Some(140_000)
     );
 }

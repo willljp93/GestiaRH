@@ -814,10 +814,9 @@ pub struct WorkHistoryPeriod {
 #[serde(rename_all = "camelCase")]
 pub struct WorkHistorySummary {
     pub ci: String,
-    pub years: u32,
-    pub months: u32,
+    pub total_years: u32,
+    pub total_months: u32,
     pub formatted_years_months: String,
-    pub period_count: usize,
     pub tooltip: String,
     pub periods: Vec<WorkHistoryPeriod>,
 }

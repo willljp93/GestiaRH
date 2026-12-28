@@ -588,9 +588,7 @@ fn match_header_alias(norm: &str) -> Option<&'static str> {
         "antiguedad" | "antig" => Some("antiguedad"),
         "antiguedad 1" | "antig 1" | "antig_1" | "cond. esp. 1" | "cond esp 1" => Some("antig_1"),
         "antiguedad 2" | "antig 2" | "antig_2" | "cond. esp. 2" | "cond esp 2" => Some("antig_2"),
-        "antiguedad 3" | "antig 3" | "antig_3" | "cond. esp. gb" | "cond esp gb" => {
-            Some("antig_3")
-        }
+        "antiguedad 3" | "antig 3" | "antig_3" | "cond. esp. gb" | "cond esp gb" => Some("antig_3"),
         "antiguedad 4" | "antig 4" | "antig_4" | "cond. esp. 3" | "cond esp 3" => Some("antig_4"),
         "cond. laborables"
         | "cond laborables"
@@ -606,12 +604,8 @@ fn match_header_alias(norm: &str) -> Option<&'static str> {
         | "cond_especiales" => Some("cond_especiales"),
         "sium" => Some("sium"),
         "maestria" => Some("maestria"),
-        "cat. docente"
-        | "cat docente"
-        | "cat. docente a"
-        | "cat docente a"
-        | "categoria docente"
-        | "cat_docente" => Some("cat_docente"),
+        "cat. docente" | "cat docente" | "cat. docente a" | "cat docente a"
+        | "categoria docente" | "cat_docente" => Some("cat_docente"),
         "cat. docente b" | "cat docente b" | "cat_docente_b" => Some("cat_docente_b"),
         "cat. docente c" | "cat docente c" | "cat_docente_c" => Some("cat_docente_c"),
         "provisional r" | "prov r" | "prov_r" => Some("prov_r"),
@@ -633,10 +627,9 @@ fn match_header_alias(norm: &str) -> Option<&'static str> {
         | "cond esp p hosp"
         | "ptes_hosp_x" => Some("ptes_hosp_x"),
         "guayabo" => Some("guayabo"),
-        "vac. acumuladas"
-        | "vac acumuladas"
-        | "vacaciones acumuladas"
-        | "vac_acumuladas" => Some("vac_acumuladas"),
+        "vac. acumuladas" | "vac acumuladas" | "vacaciones acumuladas" | "vac_acumuladas" => {
+            Some("vac_acumuladas")
+        }
         "total a cobrar" | "total cobrar" | "total calculado" | "total_calculado" | "total" => {
             Some("total_calculado")
         }

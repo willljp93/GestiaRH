@@ -30,8 +30,8 @@ use rh_core::models::{
     ImportSummary, LoginUserProfile, MonthRecord, PasswordResetResult, ReportTemplate,
     RestoreBackupResult, Role, SalaryScale, SchemaColumn, SessionInfo, SheetPreview,
     SystemUiSettings, UserAccount, UserNotification, VacationPlan, VacationRecord,
-    WindowStateConfig, WorkHistoryPeriod, WorkHistorySummary, WorkerExtraProfile,
-    WorkerPageResult, WorkerQuery, WorkerRecord,
+    WindowStateConfig, WorkHistoryPeriod, WorkHistorySummary, WorkerExtraProfile, WorkerPageResult,
+    WorkerQuery, WorkerRecord,
 };
 use rh_core::pdf::build_report_pdf;
 use rh_core::service::{
@@ -39,13 +39,13 @@ use rh_core::service::{
     compare_months_from_db, compute_dashboard_summary, copy_month, create_empty_month,
     delete_approved_position, delete_catalog_item, delete_month_with_backup,
     delete_report_template, delete_schema_column, delete_vacacion, delete_vacacion_plan,
-    delete_work_history_period, delete_workers, get_approved_positions_overview,
-    get_catalog_usage, get_catalogs, get_dashboard_widgets, get_salary_scales, get_schema,
-    get_window_state, get_work_history_summary, list_approved_positions, list_months,
-    list_report_templates, list_vacacion_planes, list_vacaciones, list_worker_extra_profiles,
-    list_workers_paginated, resequence_card_ids_for_year, reset_database_with_backup,
-    save_approved_position, save_catalog_item, save_dashboard_widgets, save_report_template,
-    save_salary_scale, save_schema_column, save_vacacion, save_vacacion_plan, save_window_state,
+    delete_work_history_period, delete_workers, get_approved_positions_overview, get_catalog_usage,
+    get_catalogs, get_dashboard_widgets, get_salary_scales, get_schema, get_window_state,
+    get_work_history_summary, list_approved_positions, list_months, list_report_templates,
+    list_vacacion_planes, list_vacaciones, list_worker_extra_profiles, list_workers_paginated,
+    resequence_card_ids_for_year, reset_database_with_backup, save_approved_position,
+    save_catalog_item, save_dashboard_widgets, save_report_template, save_salary_scale,
+    save_schema_column, save_vacacion, save_vacacion_plan, save_window_state,
     save_work_history_period, save_worker, save_worker_extra_profile, set_month_closed,
 };
 use rusqlite::Connection;

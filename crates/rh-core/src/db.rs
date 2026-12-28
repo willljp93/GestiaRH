@@ -1,7 +1,7 @@
 use chrono::Utc;
 use rusqlite::{params, Connection};
 use sha2::{Digest, Sha256};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
@@ -1169,10 +1169,7 @@ fn migrate_to_v12(conn: &Connection) -> RhResult<()> {
             }
             let map: BTreeMap<String, serde_json::Value> =
                 serde_json::from_str(&fjson).unwrap_or_default();
-            let g_elec_cents = map
-                .get("g_elec")
-                .and_then(|v| v.as_i64())
-                .unwrap_or(0);
+            let g_elec_cents = map.get("g_elec").and_then(|v| v.as_i64()).unwrap_or(0);
             entry.total_calc_after_drop += calc_cents - g_elec_cents;
             for k in &surviving_money_keys {
                 if let Some(cents) = map.get(k).and_then(|v| v.as_i64()) {
@@ -1223,9 +1220,15 @@ fn migrate_to_v12(conn: &Connection) -> RhResult<()> {
     for (label, desc) in [
         ("Plantilla", "Personal propio en plantilla aprobada"),
         ("Pluriempleo", "Segunda plaza laboral autorizada"),
-        ("Contrato Determinado", "Personal contratado por tiempo determinado"),
+        (
+            "Contrato Determinado",
+            "Personal contratado por tiempo determinado",
+        ),
         ("Misión", "Personal en colaboración internacional"),
-        ("Prestación Económica", "Personal acogido a prestación económica"),
+        (
+            "Prestación Económica",
+            "Personal acogido a prestación económica",
+        ),
         ("Prestación Social", "Personal acogido a prestación social"),
         ("Subsidio", "Personal acogido a subsidio salarial"),
         ("Peritaje", "Personal en proceso de peritaje médico"),
@@ -1239,11 +1242,36 @@ fn migrate_to_v12(conn: &Connection) -> RhResult<()> {
         )?;
     }
     for (code, label, desc, ord) in [
-        ("PE", "Prestación Económica", "Personal acogido a prestación económica", 50_i64),
-        ("PS", "Prestación Social", "Personal acogido a prestación social", 60_i64),
-        ("SB", "Subsidio", "Personal acogido a subsidio salarial", 70_i64),
-        ("PJ", "Peritaje", "Personal en proceso de peritaje médico", 80_i64),
-        ("LS", "Licencia sin Sueldo", "Personal con licencia sin sueldo", 90_i64),
+        (
+            "PE",
+            "Prestación Económica",
+            "Personal acogido a prestación económica",
+            50_i64,
+        ),
+        (
+            "PS",
+            "Prestación Social",
+            "Personal acogido a prestación social",
+            60_i64,
+        ),
+        (
+            "SB",
+            "Subsidio",
+            "Personal acogido a subsidio salarial",
+            70_i64,
+        ),
+        (
+            "PJ",
+            "Peritaje",
+            "Personal en proceso de peritaje médico",
+            80_i64,
+        ),
+        (
+            "LS",
+            "Licencia sin Sueldo",
+            "Personal con licencia sin sueldo",
+            90_i64,
+        ),
     ] {
         let id = format!("vin-{code}");
         tx.execute(
@@ -1293,10 +1321,8 @@ fn migrate_to_v12(conn: &Connection) -> RhResult<()> {
     for (idx, roman) in crate::ci::ROMAN_GROUPS_1_TO_32.iter().enumerate() {
         let num = idx + 1;
         let sort_order = (num as i64) * 10;
-        let (default_cents, default_desc) = scale_presets
-            .get(roman)
-            .copied()
-            .unwrap_or((0_i64, ""));
+        let (default_cents, default_desc) =
+            scale_presets.get(roman).copied().unwrap_or((0_i64, ""));
         let scale_desc = if default_desc.is_empty() {
             format!("Grupo salarial {num}")
         } else {
@@ -2830,7 +2856,10 @@ fn verify_backup_schema_and_fks(conn: &Connection) -> RhResult<()> {
 
     if version >= 12 {
         for (table, cols) in [
-            ("worker_amounts", &["worker_id", "column_key", "amount_cents"][..]),
+            (
+                "worker_amounts",
+                &["worker_id", "column_key", "amount_cents"][..],
+            ),
             ("worker_work_history", &["id", "ci", "fecha_inicio"][..]),
         ] {
             for col in cols {

@@ -18,8 +18,8 @@ use crate::models::{
     DashboardChartData, DashboardChartPoint, DashboardFilter, DashboardKpiValue,
     DashboardSummaryResponse, DashboardWidget, FieldType, GroupSummary, MonthRecord,
     ReportTemplate, Role, SalaryScale, SchemaColumn, UserAccount, VacationPlan, VacationRecord,
-    WindowStateConfig, WorkHistoryPeriod, WorkHistorySummary, WorkerExtraProfile,
-    WorkerPageResult, WorkerQuery, WorkerRecord,
+    WindowStateConfig, WorkHistoryPeriod, WorkHistorySummary, WorkerExtraProfile, WorkerPageResult,
+    WorkerQuery, WorkerRecord,
 };
 use crate::money::MoneyCents;
 
@@ -2197,14 +2197,16 @@ pub fn save_worker(
                 worker.fields.entry(k).or_insert(v);
             }
         }
-        let mut amt_stmt = conn.prepare(
-            "SELECT column_key, amount_cents FROM worker_amounts WHERE worker_id = ?1",
-        )?;
+        let mut amt_stmt = conn
+            .prepare("SELECT column_key, amount_cents FROM worker_amounts WHERE worker_id = ?1")?;
         for row in amt_stmt.query_map(params![worker.id], |r| {
             Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
         })? {
             let (k, cents) = row?;
-            worker.fields.entry(k).or_insert_with(|| serde_json::json!(cents));
+            worker
+                .fields
+                .entry(k)
+                .or_insert_with(|| serde_json::json!(cents));
         }
     }
 
@@ -2664,7 +2666,16 @@ pub fn bulk_reclassify_workers(
                          en_mision = CASE WHEN ?5 THEN 1 ELSE en_mision END,
                          updated_at = ?6
                      WHERE id = ?7 AND month_id = ?8",
-                    params![area, area_fk, vinc, vin_fk, is_mision as i64, now, id, month_id],
+                    params![
+                        area,
+                        area_fk,
+                        vinc,
+                        vin_fk,
+                        is_mision as i64,
+                        now,
+                        id,
+                        month_id
+                    ],
                 )?
             }
             (Some(area), None) => tx.execute(
@@ -4079,8 +4090,7 @@ pub fn save_work_history_period(
     )?;
 
     let periods = load_work_history_periods(&tx, &clean_ci)?;
-    let summary =
-        compute_work_history_summary_as_of(&clean_ci, &periods, Utc::now().date_naive())?;
+    let summary = compute_work_history_summary_as_of(&clean_ci, &periods, Utc::now().date_naive())?;
     sync_open_months_for_ci_history_tx(&tx, &clean_ci, &periods, &summary)?;
     tx.commit()?;
     Ok(summary)
@@ -4100,8 +4110,7 @@ pub fn delete_work_history_period(
         params![id.trim(), clean_ci],
     )?;
     let periods = load_work_history_periods(&tx, &clean_ci)?;
-    let summary =
-        compute_work_history_summary_as_of(&clean_ci, &periods, Utc::now().date_naive())?;
+    let summary = compute_work_history_summary_as_of(&clean_ci, &periods, Utc::now().date_naive())?;
     sync_open_months_for_ci_history_tx(&tx, &clean_ci, &periods, &summary)?;
     tx.commit()?;
     Ok(summary)
