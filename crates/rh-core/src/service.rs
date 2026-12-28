@@ -1691,12 +1691,27 @@ pub fn save_worker(
     if !worker.plaza_ocupada && worker.nombre.is_empty() {
         worker.nombre = "Vacante".to_string();
     }
+    if !worker.plaza_ocupada
+        && !worker.ci.trim().is_empty()
+        && worker.nombre != "Vacante"
+        && !worker.en_mision
+        && !worker.certificado_medico
+        && !worker.licencia_maternidad
+        && worker.direccion.trim().is_empty()
+    {
+        worker.plaza_ocupada = true;
+    }
     if !worker.plaza_ocupada {
         worker.ci = String::new();
         worker.id_tarjeta = None;
         worker.en_mision = false;
         worker.certificado_medico = false;
         worker.licencia_maternidad = false;
+        worker.direccion = String::new();
+        worker.movil_1 = String::new();
+        worker.movil_2 = String::new();
+        worker.telefono_fijo = String::new();
+        worker.photo_data = None;
     }
     worker.categoria = worker.categoria.trim().to_string();
     let (grupo_norm, _) = normalize_grupo(&worker.grupo);
