@@ -209,13 +209,13 @@ pub fn copy_month(
                 w.plaza, w.cargo, w.vinculo, w.plaza_ocupada, w.en_mision, w.es_cuadro,
                 w.certificado_medico, w.licencia_maternidad, w.fields_json,
                 w.calculated_total_cents,
-                COALESCE(NULLIF(w.direccion, ''), wp.direccion, ''),
-                COALESCE(NULLIF(w.movil_1, ''), wp.movil_1, ''),
-                COALESCE(NULLIF(w.movil_2, ''), wp.movil_2, ''),
-                COALESCE(NULLIF(w.telefono_fijo, ''), wp.telefono_fijo, ''),
-                COALESCE(NULLIF(w.photo_data, ''), wp.photo_data)
+                COALESCE(NULLIF(trim(w.direccion), ''), wp.direccion, ''),
+                COALESCE(NULLIF(trim(w.movil_1), ''), wp.movil_1, ''),
+                COALESCE(NULLIF(trim(w.movil_2), ''), wp.movil_2, ''),
+                COALESCE(NULLIF(trim(w.telefono_fijo), ''), wp.telefono_fijo, ''),
+                COALESCE(NULLIF(trim(w.photo_data), ''), wp.photo_data)
          FROM workers w
-         LEFT JOIN worker_profiles wp ON trim(w.ci) <> '' AND wp.ci = w.ci
+         LEFT JOIN worker_profiles wp ON trim(w.ci) <> '' AND wp.ci = trim(w.ci)
          WHERE w.month_id = ?1
          ORDER BY w.row_order ASC",
     )?;
@@ -1210,13 +1210,13 @@ pub fn load_month_workers(conn: &Connection, month_id: &str) -> RhResult<Vec<Wor
                 w.grupo, w.ci, w.plaza, w.cargo, w.vinculo, w.plaza_ocupada, w.en_mision,
                 w.es_cuadro, w.certificado_medico, w.licencia_maternidad, w.excel_total_cents,
                 w.fields_json, w.calculated_total_cents, w.updated_at,
-                COALESCE(NULLIF(w.direccion, ''), wp.direccion, ''),
-                COALESCE(NULLIF(w.movil_1, ''), wp.movil_1, ''),
-                COALESCE(NULLIF(w.movil_2, ''), wp.movil_2, ''),
-                COALESCE(NULLIF(w.telefono_fijo, ''), wp.telefono_fijo, ''),
-                COALESCE(NULLIF(w.photo_data, ''), wp.photo_data)
+                COALESCE(NULLIF(trim(w.direccion), ''), wp.direccion, ''),
+                COALESCE(NULLIF(trim(w.movil_1), ''), wp.movil_1, ''),
+                COALESCE(NULLIF(trim(w.movil_2), ''), wp.movil_2, ''),
+                COALESCE(NULLIF(trim(w.telefono_fijo), ''), wp.telefono_fijo, ''),
+                COALESCE(NULLIF(trim(w.photo_data), ''), wp.photo_data)
          FROM workers w
-         LEFT JOIN worker_profiles wp ON trim(w.ci) <> '' AND wp.ci = w.ci
+         LEFT JOIN worker_profiles wp ON trim(w.ci) <> '' AND wp.ci = trim(w.ci)
          WHERE w.month_id = ?1
          ORDER BY w.row_order ASC, w.nombre ASC",
     )?;
@@ -1814,7 +1814,8 @@ pub fn save_worker(
 
     worker.en_mision = worker.en_mision || worker.vinculo == "Misión";
 
-    let is_new = worker.id.trim().is_empty();
+    worker.id = worker.id.trim().to_string();
+    let mut is_new = worker.id.is_empty();
     if is_new {
         worker.id = Uuid::new_v4().to_string();
     } else {
@@ -1830,6 +1831,8 @@ pub fn save_worker(
                 let msg = "El trabajador pertenece a otro mes y no puede sobrescribirse aquí.";
                 return Err(RhError::Conflict(msg.into()));
             }
+        } else {
+            is_new = true;
         }
     }
 
