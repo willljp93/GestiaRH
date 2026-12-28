@@ -3,6 +3,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { DataTable, type DataColumnDef, type DataTableColumnMeta } from '../components/DataTable/DataTable';
 import { AvatarCropModal } from '../components/AvatarCropModal';
 import { ExcelImportWizardModal } from '../components/ExcelImportWizardModal';
+import { romanToInt } from '../utils/roman';
 import {
   Avatar,
   Badge,
@@ -163,8 +164,8 @@ const useStyles = makeStyles({
 });
 
 const SECTIONS = [
-  { key: 'catalogos', group: 'Datos', label: 'Catálogos', desc: 'Áreas, plazas aprobadas por vigencia anual, categorías, grupos, vínculos y cargos.', icon: <BookOpenRegular fontSize={18} /> },
-  { key: 'escalas', group: 'Datos', label: 'Escalas salariales', desc: 'Grupos romanos editables con vigencia opcional que recalculan meses abiertos sin tocar cerrados.', icon: <MoneyRegular fontSize={18} /> },
+  { key: 'catalogos', group: 'Datos', label: 'Catálogos', desc: 'Áreas, plazas, categorías, escala salarial, vínculos y cargos. Edite cada opción con el botón de editar.', icon: <BookOpenRegular fontSize={18} /> },
+  { key: 'escalas', group: 'Datos', label: 'Escalas salariales', desc: 'Importes de la escala salarial editables, con vigencia opcional. Recalculan los meses abiertos sin tocar los cerrados.', icon: <MoneyRegular fontSize={18} /> },
   { key: 'esquema', group: 'Datos', label: 'Esquema fijo', desc: 'Columnas, tipos, orden, visibilidad, origen Excel y suma al total. Columnas base protegidas.', icon: <BoardRegular fontSize={18} /> },
   { key: 'usuarios', group: 'Aplicación', label: 'Usuarios y permisos', desc: 'Cuentas Administrador y Solo lectura, avatares circulares, reseteo de clave y bitácora.', icon: <PeopleRegular fontSize={18} /> },
   { key: 'excel', group: 'Aplicación', label: 'Importar / Exportar', desc: 'Asistente guiado .xlsx (5 pasos) y exportación .xlsx con subtotales, filtros y vacantes.', icon: <DatabaseRegular fontSize={18} /> },
@@ -291,19 +292,28 @@ export function AdminPage() {
 
   const catCols = useMemo<DataColumnDef<CatalogItem>[]>(
     () => {
+      const wrap = (v: unknown) => (
+        <span title={String(v ?? '')} style={{ whiteSpace: 'normal', overflowWrap: 'anywhere', lineHeight: 1.35 }}>
+          {String(v ?? '') || '—'}
+        </span>
+      );
       if (catFilter === 'categorias') {
         return [
           { id: 'code', accessorKey: 'code', header: 'Código', meta: { label: 'Código', defaultWidth: 90, align: 'center' } satisfies DataTableColumnMeta },
-          { id: 'altName', accessorKey: 'altName', header: 'Nombre alternativo', meta: { label: 'Nombre alternativo', defaultWidth: 260, isName: true } satisfies DataTableColumnMeta, cell: ({ getValue }) => String(getValue() ?? '') || '—' },
-          { id: 'description', accessorKey: 'description', header: 'Descripción', meta: { label: 'Descripción', defaultWidth: 260 } satisfies DataTableColumnMeta, cell: ({ getValue }) => String(getValue() ?? '') || '—' },
+          { id: 'altName', accessorKey: 'altName', header: 'Nombre alternativo', meta: { label: 'Nombre alternativo', defaultWidth: 320, isName: true } satisfies DataTableColumnMeta, cell: ({ row }) => wrap(row.original.altName?.trim() || row.original.label) },
           { id: 'active', accessorKey: 'active', header: 'Estado', meta: { label: 'Estado', defaultWidth: 85, align: 'center' } satisfies DataTableColumnMeta, cell: ({ getValue }) => (getValue() ? 'Activo' : 'Inactivo') },
+        ];
+      }
+      if (catFilter === 'grupos') {
+        return [
+          { id: 'code', accessorKey: 'code', header: 'Código', meta: { label: 'Código', defaultWidth: 110, align: 'center' } satisfies DataTableColumnMeta },
+          { id: 'label', accessorKey: 'label', header: 'Nombre', meta: { label: 'Nombre', defaultWidth: 320, isName: true } satisfies DataTableColumnMeta, cell: ({ row }) => { const n = romanToInt(row.original.code); return wrap(n ? `Grupo ${n}` : row.original.label); } },
         ];
       }
       return [
         { id: 'code', accessorKey: 'code', header: 'Código', meta: { label: 'Código', defaultWidth: 90, align: 'center' } satisfies DataTableColumnMeta },
-        { id: 'label', accessorKey: 'label', header: catFilter === 'grupos' ? 'Escala salarial' : 'Nombre / Opción', meta: { label: catFilter === 'grupos' ? 'Escala salarial' : 'Nombre', defaultWidth: 210, isName: true } satisfies DataTableColumnMeta },
-        { id: 'altName', accessorKey: 'altName', header: 'Nombre alternativo', meta: { label: 'Nombre alternativo', defaultWidth: 185 } satisfies DataTableColumnMeta, cell: ({ getValue }) => String(getValue() ?? '') || '—' },
-        { id: 'description', accessorKey: 'description', header: 'Descripción', meta: { label: 'Descripción', defaultWidth: 220 } satisfies DataTableColumnMeta, cell: ({ getValue }) => String(getValue() ?? '') || '—' },
+        { id: 'label', accessorKey: 'label', header: 'Nombre', meta: { label: 'Nombre', defaultWidth: 280, isName: true } satisfies DataTableColumnMeta, cell: ({ getValue }) => wrap(getValue()) },
+        { id: 'altName', accessorKey: 'altName', header: 'Nombre alternativo', meta: { label: 'Nombre alternativo', defaultWidth: 220 } satisfies DataTableColumnMeta, cell: ({ getValue }) => wrap(getValue()) },
         { id: 'active', accessorKey: 'active', header: 'Estado', meta: { label: 'Estado', defaultWidth: 85, align: 'center' } satisfies DataTableColumnMeta, cell: ({ getValue }) => (getValue() ? 'Activo' : 'Inactivo') },
       ];
     },
@@ -314,7 +324,7 @@ export function AdminPage() {
 
   const scaleCols = useMemo<DataColumnDef<SalaryScale & { id: string }>[]>(
     () => [
-      { id: 'grupo', accessorKey: 'grupo', header: 'Grupo', meta: { label: 'Grupo', defaultWidth: 85, align: 'center' } satisfies DataTableColumnMeta },
+      { id: 'grupo', accessorKey: 'grupo', header: 'Código', meta: { label: 'Código', defaultWidth: 85, align: 'center' } satisfies DataTableColumnMeta },
       { id: 'description', accessorKey: 'description', header: 'Descripción', meta: { label: 'Descripción', defaultWidth: 215, isName: true } satisfies DataTableColumnMeta },
       {
         id: 'effectiveFrom',
@@ -1441,13 +1451,14 @@ export function AdminPage() {
                   />
                 </Field>
                 {catModal.catalogKey !== 'categorias' && (
-                  <Field label="Etiqueta / Nombre *">
+                  <Field label="Nombre *">
                     <Input
                       value={catModal.label}
                       onChange={(_, d) => setCatModal({ ...catModal, label: d.value })}
                     />
                   </Field>
                 )}
+                {catModal.catalogKey !== 'grupos' && (
                 <Field
                   label={
                     catModal.catalogKey === 'categorias'
@@ -1465,13 +1476,16 @@ export function AdminPage() {
                     onChange={(_, d) => setCatModal({ ...catModal, altName: d.value })}
                   />
                 </Field>
-                <Field label="Descripción (aparece al pasar el cursor en Plantilla)">
+                )}
+                {catModal.catalogKey !== 'categorias' && catModal.catalogKey !== 'grupos' && (
+                <Field label="Ayuda breve (se muestra al pasar el cursor en Plantilla)">
                   <Input
                     value={catModal.description ?? ''}
                     placeholder="Ej. Personal técnico de nivel medio"
                     onChange={(_, d) => setCatModal({ ...catModal, description: d.value })}
                   />
                 </Field>
+                )}
                 <Field label="Orden">
                   <Input
                     type="number"

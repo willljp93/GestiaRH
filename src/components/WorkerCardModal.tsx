@@ -175,12 +175,8 @@ export function WorkerCardModal({
     (c) => c.catalogKey === 'grupos' && c.code.toUpperCase() === worker.grupo.toUpperCase()
   );
   const grupoNum = romanToInt(worker.grupo);
-  const categoriaDisplay = catItem
-    ? `${worker.categoria} — ${catItem.altName || catItem.label}`
-    : worker.categoria || '—';
-  const grupoDisplay = worker.grupo
-    ? `${worker.grupo}${grupoNum ? ` (${grupoNum})` : ''}${grupoItem?.description ? ` · ${grupoItem.description}` : ''}`
-    : '—';
+  const categoriaDisplay = catItem?.altName?.trim() || catItem?.label?.trim() || worker.categoria || '—';
+  const grupoDisplay = grupoNum ? `Grupo ${grupoNum}` : grupoItem?.label?.trim() || worker.grupo || '—';
 
   const salaryLines = schema
     .filter((c) => c.fieldType === 'money' && c.key !== 'total_calculado')
@@ -229,7 +225,7 @@ export function WorkerCardModal({
     ctx.fillText(institutionName, 52, 68);
     ctx.font = '14px "Segoe UI", system-ui, sans-serif';
     ctx.fillStyle = 'rgba(255,255,255,0.88)';
-    ctx.fillText(`Carnet de plantilla${monthLabel ? ` · ${monthLabel}` : ''}`, 52, 96);
+    ctx.fillText(monthLabel ? `Mes ${monthLabel}` : 'Tarjeta del trabajador', 52, 96);
 
     const cardTag = worker.idTarjeta != null ? `Tarjeta #${worker.idTarjeta}` : 'Sin tarjeta';
     ctx.font = 'bold 15px "Segoe UI", system-ui, sans-serif';
@@ -276,7 +272,7 @@ export function WorkerCardModal({
       ['Carné de identidad', worker.ci || '—'],
       ['Área', worker.estamento || '—'],
       ['Categoría', categoriaDisplay],
-      ['Grupo salarial', worker.grupo ? `${worker.grupo}${grupoNum ? ` (${grupoNum})` : ''}` : '—'],
+      ['Escala salarial', grupoDisplay],
       ['Plaza', worker.plaza || '—'],
       ['Vínculo laboral', worker.vinculo || '—'],
     ];
@@ -336,13 +332,13 @@ export function WorkerCardModal({
       .replace(/[^a-z0-9]+/g, '_')
       .replace(/^_|_$/g, '')
       .slice(0, 32);
-    const fileName = `carnet_${worker.idTarjeta ?? 'sin_id'}_${safeName || 'trabajador'}.png`;
+    const fileName = `tarjeta_${worker.idTarjeta ?? 'sin_id'}_${safeName || 'trabajador'}.png`;
 
     setExporting(true);
     canvas.toBlob(async (blob) => {
       try {
         if (!blob) {
-          throw new Error('No se pudo generar la imagen PNG del carnet.');
+          throw new Error('No se pudo generar la imagen PNG de la tarjeta.');
         }
         if (IS_TAURI_RUNTIME) {
           const buffer = await blob.arrayBuffer();
@@ -350,7 +346,7 @@ export function WorkerCardModal({
           if (saved) {
             pushBanner({
               intent: 'success',
-              title: 'Carnet exportado',
+              title: 'Tarjeta exportada',
               body: `La imagen "${fileName}" se guardó correctamente.`,
             });
           }
@@ -365,7 +361,7 @@ export function WorkerCardModal({
             link.remove();
             pushBanner({
               intent: 'success',
-              title: 'Carnet descargado',
+              title: 'Tarjeta descargada',
               body: `Se inició la descarga de "${fileName}".`,
             });
           } finally {
@@ -375,7 +371,7 @@ export function WorkerCardModal({
       } catch (err) {
         pushBanner({
           intent: 'error',
-          title: 'No se pudo exportar el carnet',
+          title: 'No se pudo exportar la tarjeta',
           body: err instanceof Error ? err.message : 'Intente elegir otra carpeta de destino.',
         });
       } finally {
@@ -393,13 +389,13 @@ export function WorkerCardModal({
               <Button
                 appearance="subtle"
                 size="small"
-                aria-label="Cerrar carnet"
+                aria-label="Cerrar tarjeta"
                 icon={<DismissRegular />}
                 onClick={onClose}
               />
             }
           >
-            Carnet del trabajador
+            Tarjeta del trabajador
           </DialogTitle>
           <DialogContent style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
             <div className={styles.card}>
@@ -409,7 +405,7 @@ export function WorkerCardModal({
                     {institutionName}
                   </Text>
                   <Text size={100} style={{ color: 'rgba(255,255,255,0.85)' }}>
-                    Identificación de plantilla{monthLabel ? ` · ${monthLabel}` : ''}
+                    {monthLabel ? `Mes ${monthLabel}` : 'Tarjeta del trabajador'}
                   </Text>
                 </div>
                 <Badge appearance="filled" color="informative">
@@ -419,8 +415,12 @@ export function WorkerCardModal({
 
               <div className={styles.cardBody}>
                 <div className={styles.heroRow}>
-                  <div className={styles.avatarCircle}>
-                    {getInitials(worker.plazaOcupada ? worker.nombre : 'VA')}
+                  <div className={styles.avatarCircle} style={{ overflow: 'hidden' }}>
+                    {worker.photoData ? (
+                      <img src={worker.photoData} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                    ) : (
+                      getInitials(worker.plazaOcupada ? worker.nombre : 'VA')
+                    )}
                   </div>
                   <div style={{ minWidth: 0, flex: 1 }}>
                     <Text size={500} weight="semibold" style={{ display: 'block' }}>
@@ -478,7 +478,7 @@ export function WorkerCardModal({
                   </div>
                   <div className={styles.infoItem}>
                     <Text size={100} style={{ color: tokens.colorNeutralForeground3 }}>
-                      Grupo salarial
+                      Escala salarial
                     </Text>
                     <Text size={300} weight="medium">
                       {grupoDisplay}

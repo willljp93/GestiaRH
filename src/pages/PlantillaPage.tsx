@@ -113,7 +113,7 @@ const useStyles = makeStyles({
 const GROUP_BY_OPTIONS = [
   { value: 'estamento', label: 'Agrupar: Área' },
   { value: 'categoria', label: 'Agrupar: Categoría' },
-  { value: 'grupo', label: 'Agrupar: Grupo' },
+  { value: 'grupo', label: 'Agrupar: Escala salarial' },
   { value: 'cargo', label: 'Agrupar: Cargo' },
   { value: 'plaza', label: 'Agrupar: Plaza' },
   { value: 'vinculo', label: 'Agrupar: Vínculo' },
@@ -143,7 +143,7 @@ const HEADER_TOOLTIPS: Record<string, string> = {
 
 const ALT_NAME_COLUMNS = [
   { key: 'categoria', label: 'Categoría', catalogKey: 'categorias' as const },
-  { key: 'grupo', label: 'Grupo', catalogKey: 'grupos' as const },
+  { key: 'grupo', label: 'Escala salarial', catalogKey: 'grupos' as const },
   { key: 'estamento', label: 'Área', catalogKey: 'estamentos' as const },
   { key: 'vinculo', label: 'Vínculo', catalogKey: 'vinculos' as const },
 ];
@@ -504,7 +504,10 @@ export function PlantillaPage() {
             );
             return (
               <div style={{ display: 'flex', flexDirection: 'column', overflow: 'hidden', lineHeight: 1.2, width: '100%' }}>
-                <span style={{ display: 'flex', alignItems: 'center', gap: '5px', overflow: 'hidden' }}>
+                <span style={{ display: 'flex', alignItems: 'center', gap: '6px', overflow: 'hidden' }}>
+                  {w.photoData && (
+                    <img src={w.photoData} alt="" style={{ width: '26px', height: '26px', borderRadius: '50%', objectFit: 'cover', flexShrink: 0 }} />
+                  )}
                   <span
                     style={{
                       fontWeight: w.plazaOcupada ? 500 : 400,
@@ -607,13 +610,13 @@ export function PlantillaPage() {
           },
         });
       } else if (col.key === 'grupo') {
-        const useAlt = Boolean((prefs.showAltNamesByColumn as Record<string, boolean>).grupo);
+        const useAlt = (prefs.showAltNamesByColumn as Record<string, boolean>).grupo ?? true;
         baseCols.push({
           id: 'grupo',
           accessorKey: 'grupo',
-          header: col.label || 'Grupo',
+          header: 'Escala salarial',
           meta: {
-            label: col.label || 'Grupo',
+            label: 'Escala salarial',
             defaultWidth: useAlt ? Math.max(col.width || 80, 130) : col.width || 68,
             align: useAlt ? 'left' : 'center',
             tooltip: HEADER_TOOLTIPS.grupo,
@@ -1024,7 +1027,7 @@ export function PlantillaPage() {
             <Dropdown
               size="small"
               aria-label="Filtrar por grupo"
-              value={filterGrupo ? `Grupo: ${filterGrupo}` : 'Grupo'}
+              value={filterGrupo ? `Escala: ${filterGrupo}` : 'Escala salarial'}
               selectedOptions={[filterGrupo || '__all']}
               onOptionSelect={(_, d) => {
                 setFilterGrupo(d.optionValue === '__all' ? '' : String(d.optionValue ?? ''));
@@ -1444,7 +1447,7 @@ export function PlantillaPage() {
         open={Boolean(viewingWorker)}
         worker={viewingWorker}
         institutionName={systemUi?.institutionName || 'Hospital Provincial de Salud'}
-        monthLabel={activeMonth?.label}
+        monthLabel={activeMonth ? `${getMonthShortName(activeMonth.period)} · Año ${activeYear}` : undefined}
         catalogs={catalogs}
         schema={schema}
         onClose={() => setViewingWorker(null)}

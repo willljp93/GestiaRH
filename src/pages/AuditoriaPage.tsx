@@ -46,7 +46,7 @@ const KIND_LABELS: Record<string, string> = {
   total_mismatch: 'Total no cuadra (Z)',
   invalid_ci: 'CI inválido',
   missing_ci: 'Sin CI',
-  group_normalized: 'Grupo corregido',
+  group_normalized: 'Escala salarial corregida',
   invalid_money: 'Importe inválido',
   duplicate_ci: 'CI y plaza duplicados',
   duplicate_card_id: 'ID de tarjeta duplicado',
@@ -70,12 +70,37 @@ export function AuditoriaPage() {
   const auditAction = useAuditActionMutation();
 
   const filtered = useMemo(() => {
-    return items.filter((a) => {
+    const visible = items.filter((a) => {
       if (severityFilter !== 'all' && a.severity !== severityFilter) return false;
       if (statusFilter !== 'all' && a.status !== statusFilter) return false;
       return true;
     });
+    // Avisos antiguos repetidos (p. ej. 284 «Valor fuera de catálogo») se resumen en una fila.
+    const groups = new Map<string, AuditItem & { groupIds: string[]; groupCount: number }>();
+    const out: Array<AuditItem & { groupIds: string[]; groupCount: number }> = [];
+    for (const a of visible) {
+      if (a.kind !== 'unknown_catalog') {
+        out.push({ ...a, groupIds: [a.id], groupCount: 1 });
+        continue;
+      }
+      const key = `${a.kind}|${a.message}|${a.currentValue}|${a.status}|${a.severity}`;
+      const existing = groups.get(key);
+      if (existing) {
+        existing.groupIds.push(a.id);
+        existing.groupCount += 1;
+        existing.workerName = `${existing.groupCount} registros afectados`;
+        existing.ci = '';
+      } else {
+        const row = { ...a, groupIds: [a.id], groupCount: 1 };
+        groups.set(key, row);
+        out.push(row);
+      }
+    }
+    return out;
   }, [items, severityFilter, statusFilter]);
+
+  const expandSelectedIds = (ids: string[]) =>
+    filtered.filter((a) => ids.includes(a.id)).flatMap((a) => a.groupIds);
 
   const runBatch = async (ids: string[], status: 'applied' | 'ignored' | 'open') => {
     if (!ids.length) return;
@@ -106,7 +131,7 @@ export function AuditoriaPage() {
     }
   };
 
-  const columns = useMemo<DataColumnDef<AuditItem>[]>(
+  const columns = useMemo<DataColumnDef<AuditItem & { groupIds: string[]; groupCount: number }>[]>(
     () => [
       {
         id: 'severity',
@@ -142,16 +167,16 @@ export function AuditoriaPage() {
         id: 'message',
         accessorKey: 'message',
         header: 'Detalle de auditoría',
-        meta: { label: 'Detalle', defaultWidth: 320, isCargo: true } satisfies DataTableColumnMeta,
+        meta: { label: 'Detalle', defaultWidth: 420, isCargo: true } satisfies DataTableColumnMeta,
         cell: ({ getValue }) => {
           const text = String(getValue());
           return (
             <span
               title={text}
               style={{
-                overflow: 'hidden',
-                textOverflow: 'ellipsis',
-                whiteSpace: 'nowrap',
+                whiteSpace: 'normal',
+                overflowWrap: 'anywhere',
+                lineHeight: 1.35,
                 maxWidth: '100%',
               }}
             >
@@ -262,13 +287,13 @@ export function AuditoriaPage() {
         topActions={
           isAdmin && selectedIds.length > 0 ? (
             <>
-              <Button size="small" appearance="primary" icon={<CheckmarkRegular />} onClick={() => runBatch(selectedIds, 'applied')}>
+              <Button size="small" appearance="primary" icon={<CheckmarkRegular />} onClick={() => runBatch(expandSelectedIds(selectedIds), 'applied')}>
                 Aplicar ({selectedIds.length})
               </Button>
-              <Button size="small" appearance="outline" icon={<DismissRegular />} onClick={() => runBatch(selectedIds, 'ignored')}>
+              <Button size="small" appearance="outline" icon={<DismissRegular />} onClick={() => runBatch(expandSelectedIds(selectedIds), 'ignored')}>
                 Ignorar
               </Button>
-              <Button size="small" appearance="subtle" icon={<ArrowUndoRegular />} onClick={() => runBatch(selectedIds, 'open')}>
+              <Button size="small" appearance="subtle" icon={<ArrowUndoRegular />} onClick={() => runBatch(expandSelectedIds(selectedIds), 'open')}>
                 Deshacer
               </Button>
             </>

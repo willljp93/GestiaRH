@@ -164,7 +164,7 @@ const FILTER_KEY_OPTIONS = [
   { value: '', label: 'Sin filtro adicional' },
   { value: 'estamento', label: 'Área' },
   { value: 'categoria', label: 'Categoría' },
-  { value: 'grupo', label: 'Grupo' },
+  { value: 'grupo', label: 'Escala salarial' },
   { value: 'vinculo', label: 'Vínculo laboral' },
   { value: 'plazaOcupada', label: 'Estado de plaza' },
   { value: 'esCuadro', label: 'Es Cuadro' },
@@ -257,7 +257,7 @@ export function DashboardPage({ effectiveMode }: { effectiveMode: 'light' | 'dar
   const activeFilterSummary = useMemo(() => {
     const parts: string[] = [];
     if (filterEstamento) parts.push(`Área: ${filterEstamento}`);
-    if (filterGrupo) parts.push(`Grupo: ${filterGrupo}`);
+    if (filterGrupo) parts.push(`Escala salarial: ${filterGrupo}`);
     if (filterCargo.trim()) parts.push(`Cargo: ${filterCargo.trim()}`);
     if (filterPlaza.trim()) parts.push(`Plaza: ${filterPlaza.trim()}`);
     if (filterSearch.trim()) parts.push(`Búsqueda: "${filterSearch.trim()}"`);
@@ -583,7 +583,7 @@ export function DashboardPage({ effectiveMode }: { effectiveMode: 'light' | 'dar
     }
     if (draftFilterKey === 'grupo') {
       return (
-        <Field label="Grupo" style={{ minWidth: 0 }}>
+        <Field label="Escala salarial" style={{ minWidth: 0 }}>
           <Dropdown
             size="small"
             placeholder="Elegir grupo…"
@@ -708,7 +708,7 @@ export function DashboardPage({ effectiveMode }: { effectiveMode: 'light' | 'dar
           </Dropdown>
           <Dropdown
             size="small"
-            placeholder="Grupo: Todos"
+            placeholder="Escala salarial: todas"
             value={filterGrupo || 'Todos los grupos'}
             selectedOptions={[filterGrupo || '__all']}
             onOptionSelect={(_, d) =>

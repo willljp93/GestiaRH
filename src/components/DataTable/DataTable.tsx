@@ -14,6 +14,12 @@ import { useVirtualizer } from '@tanstack/react-virtual';
 import {
   Button,
   Checkbox,
+  Dialog,
+  DialogActions,
+  DialogBody,
+  DialogContent,
+  DialogSurface,
+  DialogTitle,
   Divider,
   Dropdown,
   Input,
@@ -44,7 +50,7 @@ import {
   TextAlignLeftRegular,
   TextAlignRightRegular,
 } from '@fluentui/react-icons';
-import { useAppStore, type CargoDisplayMode, type ColumnAlign } from '../../store/useAppStore';
+import { DEFAULT_TABLE_STYLE, useAppStore, type CargoDisplayMode, type ColumnAlign } from '../../store/useAppStore';
 
 export type DataColumnDef<T extends { id: string }> = LegacyColumnDef<T, unknown>;
 
@@ -396,6 +402,8 @@ export function DataTable<T extends { id: string }>({
   const styles = useStyles();
   const scrollRef = useRef<HTMLDivElement>(null);
   const storeZebraRows = useAppStore((s) => s.zebraRows);
+  const tableStyle = useAppStore((s) => s.tableStyle) ?? DEFAULT_TABLE_STYLE;
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const zebraRows = zebraRowsProp ?? storeZebraRows;
 
   const [internalSorting, setInternalSorting] = useState<SortingState>([]);
@@ -550,23 +558,33 @@ export function DataTable<T extends { id: string }>({
   const autoFitColumn = (e: React.MouseEvent, colId: string) => {
     e.preventDefault();
     e.stopPropagation();
-    if (!onResizeColumn || !scrollRef.current) return;
-    const escaped = CSS.escape ? CSS.escape(colId) : colId.replace(/["\\]/g, '\\$&');
-    const nodes = scrollRef.current.querySelectorAll<HTMLElement>(`[data-col-id="${escaped}"]`);
-    if (nodes.length === 0) return;
-    let totalLen = 0;
-    let count = 0;
-    nodes.forEach((node) => {
-      const text = node.textContent?.trim() ?? '';
-      if (text.length > 0) {
-        totalLen += text.length;
-        count++;
-      }
-    });
-    const avgLen = count > 0 ? totalLen / count : 10;
-    const computed = Math.round(avgLen * 7.5 + 28);
-    const clamped = Math.min(380, Math.max(72, computed));
-    onResizeColumn(colId, clamped);
+    if (!onResizeColumn) return;
+    const col = columns.find((c) => (c.id ?? ('accessorKey' in c ? String(c.accessorKey) : '')) === colId);
+    const meta = col?.meta as DataTableColumnMeta | undefined;
+    const accessorKey = col && 'accessorKey' in col ? String(col.accessorKey) : colId;
+    const texts: string[] = [];
+    for (const row of filteredRows) {
+      const raw = (row as Record<string, unknown>)[accessorKey];
+      if (raw !== null && raw !== undefined && String(raw).trim()) texts.push(String(raw).trim());
+    }
+    if (texts.length === 0 && scrollRef.current) {
+      const escaped = CSS.escape ? CSS.escape(colId) : colId;
+      scrollRef.current.querySelectorAll<HTMLElement>(`[data-col-id="${escaped}"]`).forEach((n) => {
+        const t = n.textContent?.trim();
+        if (t) texts.push(t);
+      });
+    }
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d');
+    const font = '12.5px "Segoe UI Variable", "Segoe UI", system-ui, sans-serif';
+    const measure = (t: string) => {
+      if (ctx) { ctx.font = font; return ctx.measureText(t).width; }
+      return t.length * 7.5;
+    };
+    const avg = texts.length ? texts.reduce((sum, t) => sum + measure(t), 0) / texts.length : 90;
+    const headerW = measure(meta?.label ?? colId) + 24;
+    const computed = Math.round(Math.max(avg + 28, Math.min(headerW, 220)));
+    onResizeColumn(colId, Math.min(420, Math.max(72, computed)));
   };
 
   const getColWidth = (colId: string, defaultWidth = 130) => columnWidths[colId] ?? defaultWidth;
@@ -647,14 +665,16 @@ export function DataTable<T extends { id: string }>({
         <div className={styles.rightControls}>
           {topActions}
           {showSettingsGear && (
-            <Popover withArrow positioning="below-end">
-              <PopoverTrigger disableButtonEnhancement>
-                <Tooltip content="Configurar vista de tabla, vacantes, indicadores y columnas" relationship="label">
-                  <Button size="small" appearance="subtle" icon={<SettingsRegular />} aria-label="Configuración de tabla" />
-                </Tooltip>
-              </PopoverTrigger>
-              <PopoverSurface>
-                <div className={styles.popoverContent}>
+            <>
+              <Tooltip content="Configurar vista de tabla, vacantes, indicadores y columnas" relationship="label">
+                <Button size="small" appearance="subtle" icon={<SettingsRegular />} aria-label="Configuración de tabla" onClick={() => setSettingsOpen(true)} />
+              </Tooltip>
+              <Dialog open={settingsOpen} onOpenChange={(_, d) => setSettingsOpen(d.open)}>
+                <DialogSurface style={{ maxWidth: '860px', width: '94vw' }}>
+                  <DialogBody>
+                    <DialogTitle>Configurar vista de tabla</DialogTitle>
+                    <DialogContent style={{ maxHeight: '76vh', overflowY: 'auto' }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
                   {settingsPopoverExtra}
                   {cargoMode && onCargoModeChange && (
                     <>
@@ -677,6 +697,10 @@ export function DataTable<T extends { id: string }>({
                       <Text weight="semibold" size={300}>
                         Columnas y alineación
                       </Text>
+                      <div style={{ display: 'grid', gridTemplateColumns: '64px 1fr 132px', gap: '8px', fontSize: '12px', fontWeight: 600, color: tokens.colorNeutralForeground3, padding: '0 4px' }}>
+                        <span>Mostrar</span><span>Columna</span><span>Alineación</span>
+                      </div>
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '2px 24px' }}>
                       {columns.map((col) => {
                         const colId = col.id ?? ('accessorKey' in col ? String(col.accessorKey) : '');
                         const meta = col.meta as DataTableColumnMeta | undefined;
@@ -684,12 +708,13 @@ export function DataTable<T extends { id: string }>({
                         const visible = !hiddenSet.has(colId);
                         const align = columnAligns[colId] ?? meta?.align ?? 'left';
                         return (
-                          <div key={colId} className={styles.colPrefRow}>
+                          <div key={colId} style={{ display: 'grid', gridTemplateColumns: '64px 1fr 132px', alignItems: 'center', gap: '8px', padding: '2px 4px' }}>
                             <Checkbox
                               checked={visible}
-                              label={label}
+                              aria-label={`Mostrar columna ${label}`}
                               onChange={() => onToggleColumn(colId)}
                             />
+                            <span style={{ fontSize: '13px' }}>{label}</span>
                             {onChangeColumnAlign && (
                               <div className={styles.alignBtns}>
                                 <Button
@@ -718,11 +743,18 @@ export function DataTable<T extends { id: string }>({
                           </div>
                         );
                       })}
+                      </div>
                     </>
                   )}
                 </div>
-              </PopoverSurface>
-            </Popover>
+                    </DialogContent>
+                    <DialogActions>
+                      <Button appearance="primary" onClick={() => setSettingsOpen(false)}>Listo</Button>
+                    </DialogActions>
+                  </DialogBody>
+                </DialogSurface>
+              </Dialog>
+            </>
           )}
         </div>
       </div>
@@ -761,7 +793,7 @@ export function DataTable<T extends { id: string }>({
         <div ref={scrollRef} className={styles.scrollArea}>
           <div
             className={styles.headerRow}
-            style={{ minWidth: '100%', width: `${totalContentWidth}px` }}
+            style={{ minWidth: '100%', width: `${totalContentWidth}px`, backgroundColor: tableStyle.headerBackground || undefined, fontSize: `${tableStyle.headerFontSize}px`, fontWeight: tableStyle.headerBold ? 700 : 400, fontStyle: tableStyle.headerItalic ? 'italic' : 'normal' }}
           >
             {enableSelection && (
               <div
@@ -772,7 +804,7 @@ export function DataTable<T extends { id: string }>({
                   position: pinnedLeftCount > 0 ? 'sticky' : 'relative',
                   left: pinnedLeftCount > 0 ? 0 : undefined,
                   zIndex: pinnedLeftCount > 0 ? 7 : undefined,
-                  backgroundColor: tokens.colorNeutralBackground3,
+                  backgroundColor: tableStyle.headerBackground || tokens.colorNeutralBackground3,
                 }}
               >
                 <Tooltip content={selectAllLabel} relationship="label">
@@ -806,7 +838,7 @@ export function DataTable<T extends { id: string }>({
                       position: isPinned ? 'sticky' : 'relative',
                       left: isPinned ? pinLeft : undefined,
                       zIndex: isPinned ? 7 : undefined,
-                      backgroundColor: isPinned ? tokens.colorNeutralBackground3 : undefined,
+                      backgroundColor: tableStyle.headerBackground || (isPinned ? tokens.colorNeutralBackground3 : undefined), fontSize: `${tableStyle.headerFontSize}px`, fontWeight: tableStyle.headerBold ? 700 : 400, fontStyle: tableStyle.headerItalic ? 'italic' : 'normal',
                       boxShadow: isLastPinned ? '2px 0 6px -2px rgba(0,0,0,0.18)' : undefined,
                     }}
                   >
@@ -846,7 +878,7 @@ export function DataTable<T extends { id: string }>({
                   position: 'sticky',
                   right: 0,
                   marginLeft: 'auto',
-                  backgroundColor: tokens.colorNeutralBackground3,
+                  backgroundColor: tableStyle.headerBackground || tokens.colorNeutralBackground3, fontSize: `${tableStyle.headerFontSize}px`, fontWeight: tableStyle.headerBold ? 700 : 400, fontStyle: tableStyle.headerItalic ? 'italic' : 'normal',
                   borderLeftWidth: '1px',
                   borderLeftStyle: 'solid',
                   borderLeftColor: tokens.colorNeutralStroke2,
@@ -1032,13 +1064,13 @@ export function DataTable<T extends { id: string }>({
                         style={{ width: actionsColWidth, backgroundColor: actionsBg, zIndex: 4 }}
                       >
                         {onViewRow && (
-                          <Tooltip content="Ver carnet" relationship="label">
+                          <Tooltip content="Ver tarjeta" relationship="label">
                             <Button
                               size="small"
                               appearance="subtle"
                               icon={<EyeRegular fontSize={15} />}
                               onClick={() => onViewRow(entry.data)}
-                              aria-label="Ver carnet"
+                              aria-label="Ver tarjeta"
                             />
                           </Tooltip>
                         )}
@@ -1085,16 +1117,18 @@ export function DataTable<T extends { id: string }>({
         </div>
 
         {/* Pie con conteo de filtrados y total */}
-        <div className={styles.footer}>
+        <div className={styles.footer} style={{ backgroundColor: tableStyle.footerBackground || undefined, fontSize: `${tableStyle.footerFontSize}px`, fontWeight: tableStyle.footerBold ? 700 : 400, fontStyle: tableStyle.footerItalic ? 'italic' : 'normal' }}>
           <span style={{ color: tokens.colorNeutralForeground2, display: 'inline-flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-            <span>
-              Mostrando <strong className="tabular-nums">{filteredRows.length}</strong> de{' '}
-              <span className="tabular-nums">{rows.length}</span> registros
-              {selectedIds.length > 0 && ` · ${selectedIds.length} seleccionados`}
-            </span>
+            {tableStyle.showFooterCount && (
+              <span>
+                Mostrando <strong className="tabular-nums">{filteredRows.length}</strong> de{' '}
+                <span className="tabular-nums">{rows.length}</span> registros
+                {selectedIds.length > 0 && ` · ${selectedIds.length} seleccionados`}
+              </span>
+            )}
             {footerLeftExtra}
           </span>
-          {footerTotalValue && (
+          {tableStyle.showFooterTotal && footerTotalValue && (
             <span>
               <span style={{ color: tokens.colorNeutralForeground3, marginRight: '8px' }}>
                 {footerTotalLabel}:

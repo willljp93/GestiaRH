@@ -62,7 +62,34 @@ export interface TablePreferences {
   indicatorDisplay: Record<IndicatorKey, IndicatorDisplayMode>;
 }
 
+export interface TableStylePrefs {
+  headerBackground: string;
+  headerFontSize: number;
+  headerBold: boolean;
+  headerItalic: boolean;
+  footerBackground: string;
+  footerFontSize: number;
+  footerBold: boolean;
+  footerItalic: boolean;
+  showFooterCount: boolean;
+  showFooterTotal: boolean;
+}
+
+export const DEFAULT_TABLE_STYLE: TableStylePrefs = {
+  headerBackground: '',
+  headerFontSize: 12,
+  headerBold: true,
+  headerItalic: false,
+  footerBackground: '',
+  footerFontSize: 13,
+  footerBold: false,
+  footerItalic: false,
+  showFooterCount: true,
+  showFooterTotal: true,
+};
+
 export interface UserVisualPrefs {
+  tableStyle: TableStylePrefs;
   themeMode: ThemeMode;
   accentPreset: AccentPreset;
   reduceTransparency: boolean;
@@ -109,6 +136,8 @@ interface AppStoreState {
   setNotificationTimeoutMs: (ms: number) => void;
   dashboardColorPreset: DashboardColorPreset;
   setDashboardColorPreset: (preset: DashboardColorPreset) => void;
+  tableStyle: TableStylePrefs;
+  setTableStyle: (patch: Partial<TableStylePrefs>) => void;
 
   activeRoute: NavRoute;
   setActiveRoute: (route: NavRoute) => void;
@@ -151,7 +180,7 @@ export const DEFAULT_TABLE_PREFS: TablePreferences = {
   showVacantes: true,
   groupCuadrosAsArea: false,
   pinnedColumns: 2,
-  showAltNamesByColumn: { categoria: true } as Record<string, boolean>,
+  showAltNamesByColumn: { categoria: true, grupo: true } as Record<string, boolean>,
   indicatorDisplay: { ...DEFAULT_INDICATOR_DISPLAY },
 };
 
@@ -162,6 +191,7 @@ const DEFAULT_USER_VISUAL_PREFS: UserVisualPrefs = {
   zebraRows: true,
   notificationTimeoutMs: 5000,
   dashboardColorPreset: 'accent',
+  tableStyle: { ...DEFAULT_TABLE_STYLE },
   sidebarCollapsed: false,
   tablePrefs: {
     plantilla: { ...DEFAULT_TABLE_PREFS },
@@ -180,6 +210,7 @@ function snapshotVisualPrefs(s: AppStoreState): UserVisualPrefs {
     zebraRows: s.zebraRows,
     notificationTimeoutMs: s.notificationTimeoutMs,
     dashboardColorPreset: s.dashboardColorPreset,
+    tableStyle: s.tableStyle ?? { ...DEFAULT_TABLE_STYLE },
     sidebarCollapsed: s.sidebarCollapsed,
     tablePrefs: s.tablePrefs,
   };
@@ -238,6 +269,7 @@ export const useAppStore = create<AppStoreState>()(
                   ...DEFAULT_USER_VISUAL_PREFS,
                   tablePrefs: { plantilla: { ...DEFAULT_TABLE_PREFS } },
                 };
+          if (!loaded.tableStyle) loaded.tableStyle = { ...DEFAULT_TABLE_STYLE };
           return {
             sessionUser: user,
             sessionToken: user ? s.sessionToken : null,
@@ -262,6 +294,7 @@ export const useAppStore = create<AppStoreState>()(
                   ...DEFAULT_USER_VISUAL_PREFS,
                   tablePrefs: { plantilla: { ...DEFAULT_TABLE_PREFS } },
                 };
+          if (!loaded.tableStyle) loaded.tableStyle = { ...DEFAULT_TABLE_STYLE };
           const changedUser = prevKey !== nextKey;
           return {
             sessionUser: nextUser,
@@ -295,6 +328,13 @@ export const useAppStore = create<AppStoreState>()(
       dashboardColorPreset: 'accent',
       setDashboardColorPreset: (dashboardColorPreset) =>
         set((s) => applyVisualPatch(s, { dashboardColorPreset })),
+      tableStyle: { ...DEFAULT_TABLE_STYLE },
+      setTableStyle: (patch) =>
+        set((s) =>
+          applyVisualPatch(s, {
+            tableStyle: { ...DEFAULT_TABLE_STYLE, ...(s.tableStyle ?? {}), ...patch },
+          })
+        ),
 
       activeRoute: 'dashboard',
       setActiveRoute: (activeRoute) => set({ activeRoute }),
@@ -398,7 +438,7 @@ export const useAppStore = create<AppStoreState>()(
     }),
     {
       name: 'rh_salud_ui_prefs_v2',
-      version: 5,
+      version: 6,
       migrate: (persistedState: unknown, fromVersion: number) => {
         const st = (persistedState ?? {}) as Partial<AppStoreState>;
         if (fromVersion < 3 && st.tablePrefs?.plantilla) {
@@ -418,6 +458,9 @@ export const useAppStore = create<AppStoreState>()(
         if (fromVersion < 5) {
           delete st.notifications;
         }
+        if (fromVersion < 6 && !st.tableStyle) {
+          st.tableStyle = { ...DEFAULT_TABLE_STYLE };
+        }
         return st as AppStoreState;
       },
       partialize: (state) => ({
@@ -427,6 +470,7 @@ export const useAppStore = create<AppStoreState>()(
         zebraRows: state.zebraRows,
         notificationTimeoutMs: state.notificationTimeoutMs,
         dashboardColorPreset: state.dashboardColorPreset,
+        tableStyle: state.tableStyle,
         sidebarCollapsed: state.sidebarCollapsed,
         tablePrefs: state.tablePrefs,
         visualPrefsByUser: state.visualPrefsByUser,

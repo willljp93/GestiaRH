@@ -34,13 +34,13 @@ const useStyles = makeStyles({
   },
   twoColCompact: {
     display: 'grid',
-    gridTemplateColumns: 'repeat(auto-fit, minmax(330px, 1fr))',
+    gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))',
     gap: '8px 16px',
     marginBottom: '10px',
   },
   hRow: {
     display: 'grid',
-    gridTemplateColumns: '122px minmax(0, 1fr)',
+    gridTemplateColumns: '118px minmax(0, 1fr)',
     alignItems: 'center',
     gap: '8px',
   },
@@ -60,9 +60,11 @@ const useStyles = makeStyles({
   },
   switchesBar: {
     display: 'flex',
-    gap: '14px',
-    flexWrap: 'wrap',
-    padding: '8px 10px',
+    gap: '8px 12px',
+    flexWrap: 'nowrap',
+    overflowX: 'auto',
+    padding: '6px 8px',
+    fontSize: '12px',
     borderRadius: '6px',
     backgroundColor: tokens.colorNeutralBackground2,
     border: `1px solid ${tokens.colorNeutralStroke2}`,
@@ -70,7 +72,7 @@ const useStyles = makeStyles({
   },
   gridMoney: {
     display: 'grid',
-    gridTemplateColumns: 'repeat(auto-fit, minmax(235px, 1fr))',
+    gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))',
     gap: '8px 14px',
     marginBottom: '10px',
   },
@@ -94,9 +96,9 @@ const workerSchema = z
       .string()
       .trim()
       .refine((v) => v.length === 0 || isValidCi11(v), 'Si indica CI debe contener exactamente 11 dígitos.'),
-    plaza: z.string().trim().min(1, 'Indique la plaza (ej. Plantilla o Pluriempleo).'),
+    plaza: z.string().trim().min(1, 'Seleccione la plaza.'),
     categoria: z.string().min(1, 'Seleccione categoría.'),
-    grupo: z.string().min(1, 'Seleccione grupo.'),
+    grupo: z.string().min(1, 'Seleccione la escala salarial.'),
     estamento: z.string().min(1, 'Seleccione Área.'),
     vinculo: z.enum(['Plantilla', 'Pluriempleo', 'Contrato Determinado', 'Misión']),
     cargo: z.string().min(2, 'Seleccione o escriba cargo.'),
@@ -105,6 +107,10 @@ const workerSchema = z
     esCuadro: z.boolean(),
     certificadoMedico: z.boolean(),
     licenciaMaternidad: z.boolean(),
+    direccion: z.string().trim(),
+    movil1: z.string().trim(),
+    movil2: z.string().trim(),
+    telefonoFijo: z.string().trim(),
   })
   .superRefine((vals, ctx) => {
     if (vals.plazaOcupada && vals.nombre.trim().length < 3) {
@@ -175,6 +181,7 @@ export function WorkerModal({
   const [dynamicErrors, setDynamicErrors] = useState<Record<string, string>>({});
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [photoData, setPhotoData] = useState<string | null>(null);
 
   const moneyColumns = useMemo(
     () =>
@@ -216,12 +223,14 @@ export function WorkerModal({
       esCuadro: false,
       certificadoMedico: false,
       licenciaMaternidad: false,
+      direccion: '', movil1: '', movil2: '', telefonoFijo: '',
     },
   });
 
   useEffect(() => {
     if (!open) return;
     setFormError(null);
+    setPhotoData(initialWorker?.photoData ?? null);
     setMoneyErrors({});
     setDynamicErrors({});
     if (initialWorker) {
@@ -242,6 +251,10 @@ export function WorkerModal({
         esCuadro: initialWorker.esCuadro,
         certificadoMedico: initialWorker.certificadoMedico,
         licenciaMaternidad: initialWorker.licenciaMaternidad,
+        direccion: initialWorker.direccion ?? '',
+        movil1: initialWorker.movil1 ?? '',
+        movil2: initialWorker.movil2 ?? '',
+        telefonoFijo: initialWorker.telefonoFijo ?? '',
       });
       const initialMoney: Record<string, string> = {};
       for (const col of moneyColumns) {
@@ -275,6 +288,7 @@ export function WorkerModal({
         esCuadro: false,
         certificadoMedico: false,
         licenciaMaternidad: false,
+        direccion: '', movil1: '', movil2: '', telefonoFijo: '',
       });
       setMoneyInputs({});
       const defaults: Record<string, string | boolean> = {};
@@ -302,6 +316,12 @@ export function WorkerModal({
 
   const selectedGrupo = watch('grupo');
   const plazaOcupada = watch('plazaOcupada');
+  const idTarjetaText = watch('idTarjetaText');
+  const idTarjetaNum = /^\d+$/.test(idTarjetaText.trim()) ? Number(idTarjetaText.trim()) : null;
+  const idTarjetaOwner =
+    plazaOcupada && idTarjetaNum !== null
+      ? existingWorkers.find((w) => w.idTarjeta === idTarjetaNum && w.id !== initialWorker?.id)
+      : undefined;
   useEffect(() => {
     if (!open || !selectedGrupo) return;
     const scale = scales.find((s) => s.grupo === selectedGrupo);
@@ -316,7 +336,14 @@ export function WorkerModal({
   const areaOpts = catalogs.filter(
     (c) => c.catalogKey === 'estamentos' && c.active && c.label.toLowerCase() !== 'cuadros'
   );
-  const categoriaOpts = catalogs.filter((c) => c.catalogKey === 'categorias' && c.active);
+  const categoriaOpts = Array.from(
+    new Map(
+      catalogs
+        .filter((c) => c.catalogKey === 'categorias' && c.active)
+        .map((c) => [c.code.trim().toUpperCase(), c] as const)
+    ).values()
+  );
+  const plazaOpts = catalogs.filter((c) => c.catalogKey === 'plazas' && c.active);
   const cargoOpts = catalogs.filter((c) => c.catalogKey === 'cargos' && c.active);
 
   const onSubmit = async (vals: WorkerFormValues) => {
@@ -419,10 +446,15 @@ export function WorkerModal({
         vinculo: vals.vinculo,
         cargo: vals.cargo,
         plazaOcupada: vals.plazaOcupada,
-        enMision: vals.enMision || vals.vinculo === 'Misión',
-        esCuadro: vals.esCuadro,
-        certificadoMedico: vals.certificadoMedico,
-        licenciaMaternidad: vals.licenciaMaternidad,
+        enMision: vals.plazaOcupada && (vals.enMision || vals.vinculo === 'Misión'),
+        esCuadro: vals.plazaOcupada && vals.esCuadro,
+        certificadoMedico: vals.plazaOcupada && vals.certificadoMedico,
+        licenciaMaternidad: vals.plazaOcupada && vals.licenciaMaternidad,
+        photoData: vals.plazaOcupada ? photoData : null,
+        direccion: vals.plazaOcupada ? vals.direccion : '',
+        movil1: vals.plazaOcupada ? vals.movil1 : '',
+        movil2: vals.plazaOcupada ? vals.movil2 : '',
+        telefonoFijo: vals.plazaOcupada ? vals.telefonoFijo : '',
         excelTotalCents: initialWorker?.excelTotalCents ?? null,
         fields: nextFields,
         calculatedTotalCents: liveTotalCents,
@@ -438,7 +470,7 @@ export function WorkerModal({
 
   return (
     <Dialog open={open} onOpenChange={(_, d) => !d.open && onClose()}>
-      <DialogSurface style={{ maxWidth: '880px', width: '94vw' }}>
+      <DialogSurface style={{ maxWidth: '920px', width: '94vw' }}>
         <form onSubmit={handleSubmit(onSubmit)}>
           <DialogBody>
             <DialogTitle>{initialWorker ? 'Editar plaza / trabajador' : 'Nueva plaza / trabajador'}</DialogTitle>
@@ -461,6 +493,11 @@ export function WorkerModal({
                         if (!d.checked) {
                           setValue('ci', '');
                           setValue('idTarjetaText', '');
+                          setValue('enMision', false);
+                          setValue('esCuadro', false);
+                          setValue('certificadoMedico', false);
+                          setValue('licenciaMaternidad', false);
+                          setPhotoData(null);
                           if (!watch('nombre').trim()) setValue('nombre', 'Vacante');
                         } else if (watch('nombre') === 'Vacante') {
                           setValue('nombre', '');
@@ -477,7 +514,8 @@ export function WorkerModal({
                     <Switch
                       checked={field.value}
                       onChange={(_, d) => field.onChange(d.checked)}
-                      label="Cuadro (Dirigente)"
+                      disabled={!plazaOcupada}
+                      label="Cuadro (dirigente)"
                     />
                   )}
                 />
@@ -488,6 +526,7 @@ export function WorkerModal({
                     <Switch
                       checked={field.value}
                       onChange={(_, d) => field.onChange(d.checked)}
+                      disabled={!plazaOcupada}
                       label="En misión"
                     />
                   )}
@@ -499,7 +538,8 @@ export function WorkerModal({
                     <Switch
                       checked={field.value}
                       onChange={(_, d) => field.onChange(d.checked)}
-                      label="Cert. médico"
+                      disabled={!plazaOcupada}
+                      label="Certificado médico"
                     />
                   )}
                 />
@@ -510,7 +550,8 @@ export function WorkerModal({
                     <Switch
                       checked={field.value}
                       onChange={(_, d) => field.onChange(d.checked)}
-                      label="Lic. maternidad"
+                      disabled={!plazaOcupada}
+                      label="Licencia de maternidad"
                     />
                   )}
                 />
@@ -538,16 +579,27 @@ export function WorkerModal({
                   control={control}
                   render={({ field }) => (
                     <div className={styles.hRow}>
-                      <span className={styles.hLabel}>ID Tarjeta RRHH</span>
+                      <span className={styles.hLabel}>N.º de tarjeta</span>
                       <Input
                         size="small"
                         className="mono-num"
                         disabled={!plazaOcupada}
                         {...field}
-                        placeholder={plazaOcupada ? 'Auto consecutivo del año' : 'N/A en vacante'}
+                        placeholder={plazaOcupada ? 'Vacío = siguiente número' : 'No aplica en vacante'}
+                        style={{ maxWidth: '170px' }}
                       />
                       {errors.idTarjetaText && (
                         <span className={styles.fieldErr}>{errors.idTarjetaText.message}</span>
+                      )}
+                      {!errors.idTarjetaText && idTarjetaOwner && (
+                        <span className={styles.fieldErr} role="alert">
+                          Ese número ya lo usa {idTarjetaOwner.nombre}. Elija otro.
+                        </span>
+                      )}
+                      {!errors.idTarjetaText && !idTarjetaOwner && idTarjetaNum !== null && plazaOcupada && (
+                        <span style={{ gridColumn: '2 / 3', fontSize: '11px', color: tokens.colorPaletteGreenForeground1 }}>
+                          Número libre en los registros cargados.
+                        </span>
                       )}
                     </div>
                   )}
@@ -558,14 +610,15 @@ export function WorkerModal({
                   control={control}
                   render={({ field }) => (
                     <div className={styles.hRow}>
-                      <span className={styles.hLabel}>Carnet (CI 11)</span>
+                      <span className={styles.hLabel}>Carné (11 dígitos)</span>
                       <Input
                         size="small"
                         maxLength={11}
                         className="mono-num"
                         disabled={!plazaOcupada}
                         {...field}
-                        placeholder={plazaOcupada ? 'Vacío = Sin CI (aviso)' : 'Vacante sin CI'}
+                        placeholder={plazaOcupada ? 'Puede quedar vacío' : 'Vacante sin carné'}
+                        style={{ maxWidth: '180px' }}
                       />
                       {errors.ci && <span className={styles.fieldErr}>{errors.ci.message}</span>}
                     </div>
@@ -680,11 +733,12 @@ export function WorkerModal({
                         size="small"
                         value={field.value}
                         onOptionSelect={(_, d) => d.optionValue && field.onChange(d.optionValue)}
-                        placeholder="C / T / S / O / A"
+                        placeholder="Seleccione la categoría"
+                        style={{ maxWidth: '240px' }}
                       >
                         {categoriaOpts.map((c) => (
-                          <Option key={c.id} value={c.code}>
-                            {c.label}
+                          <Option key={c.id} value={c.code} text={c.altName?.trim() || c.label}>
+                            {c.altName?.trim() || c.label}
                           </Option>
                         ))}
                       </Combobox>
@@ -700,7 +754,7 @@ export function WorkerModal({
                   control={control}
                   render={({ field }) => (
                     <div className={styles.hRow}>
-                      <span className={styles.hLabel}>Grupo Escala *</span>
+                      <span className={styles.hLabel}>Escala salarial *</span>
                       <Combobox
                         size="small"
                         value={field.value}
@@ -715,7 +769,8 @@ export function WorkerModal({
                             }));
                           }
                         }}
-                        placeholder="IV–XXV"
+                        placeholder="Seleccione"
+                        style={{ maxWidth: '210px' }}
                       >
                         {scales.map((s) => (
                           <Option key={s.grupo} value={s.grupo} text={s.grupo}>
@@ -733,8 +788,23 @@ export function WorkerModal({
                   control={control}
                   render={({ field }) => (
                     <div className={styles.hRow}>
-                      <span className={styles.hLabel}>Plaza / Slot *</span>
-                      <Input size="small" {...field} placeholder="Plantilla o Pluriempleo" />
+                      <span className={styles.hLabel}>Plaza *</span>
+                      <Combobox
+                        size="small"
+                        freeform
+                        disabled={!plazaOcupada}
+                        value={field.value}
+                        onOptionSelect={(_, d) => d.optionValue && field.onChange(d.optionValue)}
+                        onInput={(e) => field.onChange((e.target as HTMLInputElement).value)}
+                        placeholder="Seleccione la plaza"
+                        style={{ maxWidth: '240px' }}
+                      >
+                        {plazaOpts.map((o) => (
+                          <Option key={o.id} value={o.label}>{o.label}</Option>
+                        ))}
+                        {plazaOpts.length === 0 && <Option value="Plantilla">Plantilla</Option>}
+                        {plazaOpts.length === 0 && <Option value="Pluriempleo">Pluriempleo</Option>}
+                      </Combobox>
                       {errors.plaza && <span className={styles.fieldErr}>{errors.plaza.message}</span>}
                     </div>
                   )}
@@ -742,14 +812,79 @@ export function WorkerModal({
               </div>
 
               <Text size={200} weight="semibold" className={styles.sectionTitle}>
-                Conceptos salariales (CUP · formato cubano: 4.500 = cuatro mil quinientos)
+                Foto y datos de contacto
+              </Text>
+              <div className={styles.twoColCompact}>
+                <div className={styles.hRow}>
+                  <span className={styles.hLabel}>Foto</span>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                    {photoData ? (
+                      <img src={photoData} alt="" style={{ width: '40px', height: '40px', borderRadius: '50%', objectFit: 'cover' }} />
+                    ) : (
+                      <span style={{ width: '40px', height: '40px', borderRadius: '50%', backgroundColor: tokens.colorNeutralBackground3, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: '11px' }}>Sin foto</span>
+                    )}
+                    <label style={{ fontSize: '12px', cursor: plazaOcupada ? 'pointer' : 'not-allowed', color: tokens.colorBrandForeground1 }}>
+                      {photoData ? 'Cambiar foto' : 'Agregar foto'}
+                      <input
+                        type="file"
+                        accept="image/*"
+                        disabled={!plazaOcupada}
+                        style={{ display: 'none' }}
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          if (!file) return;
+                          const url = URL.createObjectURL(file);
+                          const img = new Image();
+                          img.onload = () => {
+                            const size = 160;
+                            const canvas = document.createElement('canvas');
+                            canvas.width = size; canvas.height = size;
+                            const ctx = canvas.getContext('2d');
+                            if (ctx) {
+                              const side = Math.min(img.width, img.height);
+                              ctx.drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, size, size);
+                              setPhotoData(canvas.toDataURL('image/jpeg', 0.82));
+                            }
+                            URL.revokeObjectURL(url);
+                          };
+                          img.src = url;
+                        }}
+                      />
+                    </label>
+                    {photoData && (
+                      <Button size="small" appearance="subtle" disabled={!plazaOcupada} onClick={() => setPhotoData(null)}>Quitar</Button>
+                    )}
+                  </div>
+                </div>
+                {([
+                  ['direccion', 'Dirección', 'Calle, número, reparto y municipio'],
+                  ['movil1', 'Celular 1', 'Primer número celular'],
+                  ['movil2', 'Celular 2', 'Segundo número celular (si tiene)'],
+                  ['telefonoFijo', 'Teléfono fijo', 'Número fijo (si tiene)'],
+                ] as const).map(([name, label, ph]) => (
+                  <Controller
+                    key={name}
+                    name={name}
+                    control={control}
+                    render={({ field }) => (
+                      <div className={styles.hRow}>
+                        <span className={styles.hLabel}>{label}</span>
+                        <Input size="small" {...field} disabled={!plazaOcupada} placeholder={ph} style={name === 'direccion' ? undefined : { maxWidth: '220px' }} />
+                      </div>
+                    )}
+                  />
+                ))}
+              </div>
+
+              <Text size={200} weight="semibold" className={styles.sectionTitle}>
+                Importes del salario (en pesos)
               </Text>
               <div className={styles.gridMoney}>
                 {moneyColumns.map((col) => (
                   <div key={col.key} className={styles.hRow}>
                     <span className={styles.hLabel} title={col.label}>
                       {col.label}
-                      {!col.visible ? ' (oc.)' : ''}
+                      {!col.visible ? ' (oculto)' : ''}
                     </span>
                     <Input
                       size="small"

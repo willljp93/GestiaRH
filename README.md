@@ -59,3 +59,20 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace --locked
 npx --yes @tauri-apps/cli@2 build -- --locked
 ```
+
+
+## Uso diario
+
+- **Resumen**: totales del mes, avisos y gráficos configurables.
+- **Plantilla / Nómina**: tabla agrupable por área u otro campo, filtros, columnas configurables desde la tuerquita (ventana amplia Mostrar | Columna | Alineación), doble clic en el borde de una columna para autoajustar por el promedio de sus textos, y tarjeta del trabajador exportable como imagen.
+- **Auditoría**: diferencias contra la columna Z, carnés faltantes o repetidos, números de tarjeta repetidos y valores fuera de catálogo resumidos por valor con su conteo.
+- **Meses**: crear, copiar, cerrar y reabrir meses; los meses cerrados no se editan.
+- **Administración** (solo administrador): catálogos (áreas, categorías Código + Nombre alternativo, escala salarial Código + Nombre, vínculos, cargos y plazas), importes de la escala salarial, esquema fijo, usuarios, importar/exportar Excel y zona peligrosa con copia de seguridad previa y contraseña.
+- **Ajustes**: apariencia para cada usuario, estilo de encabezado y pie de las tablas, nombre del centro y estilo de inicio de sesión (clásico o estilo Windows, solo visual).
+
+## Datos y seguridad
+
+- Los datos reales viven solo en la PC donde se usa la aplicación; el repositorio y las vistas de prueba usan datos ficticios.
+- El dinero se guarda en centavos enteros y el carné como texto de 11 dígitos; una plaza vacante puede no tener persona ni carné.
+- Cuadro es un marcador de dirigente dentro de un área, no un área. El número de tarjeta es único dentro del año.
+- Importar Excel no cambia la estructura fija: mapea las columnas, reconoce separadores de área y de vínculo, y fusionar no duplica registros ni borra foto, dirección o teléfonos ya guardados.

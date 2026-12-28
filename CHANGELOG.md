@@ -1,5 +1,15 @@
 # Changelog
 
+## Sin publicar
+
+### Corrección directa tras revisión de capturas CI #72
+- Tarjeta del trabajador: nombre correcto en toda la interfaz, mes y año de la plantilla, categoría con nombre completo una sola vez, escala salarial como «Grupo N» una sola vez y foto circular cuando existe.
+- Catálogos: Categorías solo Código + Nombre alternativo; Escala salarial solo Código + Nombre (Grupo 4, Grupo 5…); textos con salto de línea sin cortarse.
+- Auditoría: avisos repetidos de valor fuera de catálogo resumidos en una fila con conteo, detalle completo visible y columnas redimensionables con autoajuste por promedio.
+- Configurar vista de tabla en ventana amplia con encabezados Mostrar | Columna | Alineación; estilo de encabezado y pie (color, tamaño, negrita, cursiva, conteo y total) en Ajustes, guardado por usuario.
+- Formulario de trabajador compacto con foto pequeña, dirección, dos celulares y teléfono fijo, aviso en vivo si el número de tarjeta ya está en uso, plaza seleccionable desde el catálogo Plazas y una sola categoría seleccionable.
+- Plaza vacante deshabilita y limpia misión, certificado médico, licencia de maternidad, foto y contactos.
+
 ## 0.5.0 — 2026-12-27
 
 ### Paquete completo de ajustes y correcciones (Fases 1 a 6)

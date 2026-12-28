@@ -178,7 +178,7 @@ const QUICK_OVERRIDE_KEYS = [
 const EXTRA_CORE_OVERRIDE_KEYS = [
   { key: 'id_tarjeta', label: 'ID Tarjeta' },
   { key: 'categoria', label: 'Categoría' },
-  { key: 'grupo', label: 'Grupo' },
+  { key: 'grupo', label: 'Escala salarial' },
   { key: 'plaza', label: 'Plaza' },
   { key: 'estamento', label: 'Área' },
   { key: 'es_cuadro', label: 'Es Cuadro' },
@@ -1139,7 +1139,7 @@ export function ExcelImportWizardModal({
                   <Card className={styles.optionCard}>
                     <Checkbox
                       checked={options.importCatalogs}
-                      label={<Text weight="semibold">Catálogos (Áreas, Cargos, Categorías, Grupos)</Text>}
+                      label={<Text weight="semibold">Catálogos (áreas, cargos, categorías y escala salarial)</Text>}
                       onChange={(_, d) => setOptions((o) => ({ ...o, importCatalogs: Boolean(d.checked) }))}
                     />
                     <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
@@ -1150,7 +1150,7 @@ export function ExcelImportWizardModal({
                   <Card className={styles.optionCard}>
                     <Checkbox
                       checked={options.importScales}
-                      label={<Text weight="semibold">Escalas salariales por Grupo</Text>}
+                      label={<Text weight="semibold">Importes por escala salarial</Text>}
                       onChange={(_, d) => setOptions((o) => ({ ...o, importScales: Boolean(d.checked) }))}
                     />
                     <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>

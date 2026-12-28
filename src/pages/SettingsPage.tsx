@@ -33,6 +33,7 @@ import {
 } from '../api/hooks';
 import type { SystemUiSettings } from '../api/types';
 import {
+  DEFAULT_TABLE_STYLE,
   useAppStore,
   type DashboardColorPreset,
 } from '../store/useAppStore';
@@ -133,6 +134,8 @@ export function SettingsPage({ onOpenPasswordDialog }: SettingsPageProps) {
     setNotificationTimeoutMs,
     dashboardColorPreset,
     setDashboardColorPreset,
+    tableStyle: tableStyleRaw,
+    setTableStyle,
     pushBanner,
   } = useAppStore();
 
@@ -154,6 +157,7 @@ export function SettingsPage({ onOpenPasswordDialog }: SettingsPageProps) {
   }, [sysSettings]);
 
   const accentHex = resolveAccentSwatch(accentPreset);
+  const tableStyle = tableStyleRaw ?? DEFAULT_TABLE_STYLE;
 
   return (
     <div className={styles.page}>
@@ -327,6 +331,36 @@ export function SettingsPage({ onOpenPasswordDialog }: SettingsPageProps) {
               onChange={(_, d) => setReduceTransparency(d.checked)}
             />
           </div>
+
+          <Divider />
+          <Text size={200} weight="semibold" style={{ color: tokens.colorNeutralForeground3 }}>
+            Encabezado y pie de las tablas
+          </Text>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '10px' }}>
+            <Field label="Color de fondo del encabezado">
+              <input type="color" aria-label="Elegir color" value={tableStyle.headerBackground || '#e8eef2'} onChange={(e) => setTableStyle({ headerBackground: e.target.value })} style={{ width: "64px", height: "32px", padding: 0, border: "none", background: "transparent", cursor: "pointer" }} />
+            </Field>
+            <Field label="Tamaño del texto del encabezado">
+              <Input size="small" type="number" min={11} max={18} value={String(tableStyle.headerFontSize)} onChange={(_, d) => setTableStyle({ headerFontSize: Math.min(18, Math.max(11, Number(d.value) || 12)) })} />
+            </Field>
+            <Field label="Color de fondo del pie">
+              <input type="color" aria-label="Elegir color" value={tableStyle.footerBackground || '#eef2f5'} onChange={(e) => setTableStyle({ footerBackground: e.target.value })} style={{ width: "64px", height: "32px", padding: 0, border: "none", background: "transparent", cursor: "pointer" }} />
+            </Field>
+            <Field label="Tamaño del texto del pie">
+              <Input size="small" type="number" min={11} max={18} value={String(tableStyle.footerFontSize)} onChange={(_, d) => setTableStyle({ footerFontSize: Math.min(18, Math.max(11, Number(d.value) || 13)) })} />
+            </Field>
+          </div>
+          <div style={{ display: 'flex', gap: '16px', flexWrap: 'wrap' }}>
+            <Switch checked={tableStyle.headerBold} label="Encabezado en negrita" onChange={(_, d) => setTableStyle({ headerBold: d.checked })} />
+            <Switch checked={tableStyle.headerItalic} label="Encabezado en cursiva" onChange={(_, d) => setTableStyle({ headerItalic: d.checked })} />
+            <Switch checked={tableStyle.footerBold} label="Pie en negrita" onChange={(_, d) => setTableStyle({ footerBold: d.checked })} />
+            <Switch checked={tableStyle.footerItalic} label="Pie en cursiva" onChange={(_, d) => setTableStyle({ footerItalic: d.checked })} />
+            <Switch checked={tableStyle.showFooterCount} label="Mostrar conteo de registros en el pie" onChange={(_, d) => setTableStyle({ showFooterCount: d.checked })} />
+            <Switch checked={tableStyle.showFooterTotal} label="Mostrar total en el pie" onChange={(_, d) => setTableStyle({ showFooterTotal: d.checked })} />
+          </div>
+          <Button size="small" appearance="subtle" style={{ width: 'fit-content' }} onClick={() => setTableStyle({ ...DEFAULT_TABLE_STYLE })}>
+            Restablecer estilo de tablas
+          </Button>
 
           <Divider />
 
