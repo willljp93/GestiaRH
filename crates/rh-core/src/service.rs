@@ -197,13 +197,27 @@ pub fn copy_month(
         licencia_maternidad: i64,
         fields_json: String,
         calculated_total_cents: i64,
+        direccion: String,
+        movil_1: String,
+        movil_2: String,
+        telefono_fijo: String,
+        photo_data: Option<String>,
     }
 
     let mut stmt = tx.prepare(
-        "SELECT row_order, id_tarjeta, estamento, nombre, categoria, grupo, ci, plaza, cargo,
-                vinculo, plaza_ocupada, en_mision, es_cuadro, certificado_medico,
-                licencia_maternidad, fields_json, calculated_total_cents
-         FROM workers WHERE month_id = ?1 ORDER BY row_order ASC",
+        "SELECT w.row_order, w.id_tarjeta, w.estamento, w.nombre, w.categoria, w.grupo, w.ci,
+                w.plaza, w.cargo, w.vinculo, w.plaza_ocupada, w.en_mision, w.es_cuadro,
+                w.certificado_medico, w.licencia_maternidad, w.fields_json,
+                w.calculated_total_cents,
+                COALESCE(NULLIF(w.direccion, ''), wp.direccion, ''),
+                COALESCE(NULLIF(w.movil_1, ''), wp.movil_1, ''),
+                COALESCE(NULLIF(w.movil_2, ''), wp.movil_2, ''),
+                COALESCE(NULLIF(w.telefono_fijo, ''), wp.telefono_fijo, ''),
+                COALESCE(NULLIF(w.photo_data, ''), wp.photo_data)
+         FROM workers w
+         LEFT JOIN worker_profiles wp ON trim(w.ci) <> '' AND wp.ci = w.ci
+         WHERE w.month_id = ?1
+         ORDER BY w.row_order ASC",
     )?;
     let rows = stmt
         .query_map(params![source_month_id], |r| {
@@ -225,6 +239,11 @@ pub fn copy_month(
                 licencia_maternidad: r.get(14)?,
                 fields_json: r.get(15)?,
                 calculated_total_cents: r.get(16)?,
+                direccion: r.get(17)?,
+                movil_1: r.get(18)?,
+                movil_2: r.get(19)?,
+                telefono_fijo: r.get(20)?,
+                photo_data: r.get(21)?,
             })
         })?
         .collect::<Result<Vec<_>, _>>()?;
@@ -235,11 +254,11 @@ pub fn copy_month(
     let same_year = src_year == dst_year;
 
     let mut used_dst_ids: HashSet<i64> = HashSet::new();
-    let mut dst_by_slot: HashMap<(String, String), i64> = HashMap::new();
+    let mut dst_by_slot: HashMap<(String, String, String), i64> = HashMap::new();
     if !same_year {
         let dst_like = format!("{dst_year}-%");
         let mut id_stmt = tx.prepare(
-            "SELECT w.ci, w.plaza, w.id_tarjeta
+            "SELECT w.ci, w.plaza, w.estamento, w.id_tarjeta
              FROM workers w
              INNER JOIN months m ON m.month_id = w.month_id
              WHERE m.period LIKE ?1 AND w.id_tarjeta IS NOT NULL",
@@ -248,13 +267,19 @@ pub fn copy_month(
             Ok((
                 r.get::<_, String>(0)?,
                 r.get::<_, String>(1)?,
-                r.get::<_, i64>(2)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, i64>(3)?,
             ))
         })? {
-            let (ci, plaza, cid) = row?;
+            let (ci, plaza, estamento, cid) = row?;
             used_dst_ids.insert(cid);
             if !ci.trim().is_empty() {
-                dst_by_slot.insert((ci.trim().to_string(), plaza.trim().to_string()), cid);
+                let key = (
+                    ci.trim().to_string(),
+                    plaza.trim().to_string(),
+                    estamento.trim().to_string(),
+                );
+                dst_by_slot.insert(key, cid);
             }
         }
         drop(id_stmt);
@@ -273,8 +298,10 @@ pub fn copy_month(
         } else {
             let ci_trim = w.ci.trim().to_string();
             let plaza_trim = w.plaza.trim().to_string();
+            let est_trim = w.estamento.trim().to_string();
             if !ci_trim.is_empty() {
-                if let Some(&existing) = dst_by_slot.get(&(ci_trim.clone(), plaza_trim.clone())) {
+                let slot_key = (ci_trim.clone(), plaza_trim.clone(), est_trim.clone());
+                if let Some(&existing) = dst_by_slot.get(&slot_key) {
                     Some(existing)
                 } else {
                     while used_dst_ids.contains(&next_dst_id) {
@@ -283,7 +310,7 @@ pub fn copy_month(
                     let cid = next_dst_id;
                     next_dst_id += 1;
                     used_dst_ids.insert(cid);
-                    dst_by_slot.insert((ci_trim, plaza_trim), cid);
+                    dst_by_slot.insert((ci_trim, plaza_trim, est_trim), cid);
                     Some(cid)
                 }
             } else {
@@ -302,10 +329,11 @@ pub fn copy_month(
                 id, month_id, row_order, id_tarjeta, estamento, nombre, categoria, grupo, ci,
                 plaza, cargo, vinculo, plaza_ocupada, en_mision, es_cuadro,
                 certificado_medico, licencia_maternidad, excel_total_cents, fields_json,
-                calculated_total_cents, updated_at
+                calculated_total_cents, updated_at,
+                direccion, movil_1, movil_2, telefono_fijo, photo_data
             ) VALUES (
                 ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17,
-                NULL, ?18, ?19, ?20
+                NULL, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25
             )",
             params![
                 Uuid::new_v4().to_string(),
@@ -327,7 +355,12 @@ pub fn copy_month(
                 w.licencia_maternidad,
                 w.fields_json,
                 w.calculated_total_cents,
-                now
+                now,
+                w.direccion,
+                w.movil_1,
+                w.movil_2,
+                w.telefono_fijo,
+                w.photo_data
             ],
         )?;
     }
@@ -1852,9 +1885,16 @@ pub fn save_worker(
                  FROM workers w
                  INNER JOIN months m ON m.month_id = w.month_id
                  WHERE m.period LIKE ?1 AND w.id_tarjeta = ?2 AND w.month_id != ?3
-                   AND (w.ci != ?4 OR w.plaza != ?5 OR ?4 = '')
+                   AND (w.ci != ?4 OR w.plaza != ?5 OR w.estamento != ?6 OR ?4 = '')
                  LIMIT 1",
-                params![year_like, cid, worker.month_id, worker.ci, worker.plaza],
+                params![
+                    year_like,
+                    cid,
+                    worker.month_id,
+                    worker.ci,
+                    worker.plaza,
+                    worker.estamento
+                ],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .ok();
@@ -1870,10 +1910,27 @@ pub fn save_worker(
                 "SELECT w.id_tarjeta
                  FROM workers w
                  INNER JOIN months m ON m.month_id = w.month_id
-                 WHERE m.period LIKE ?1 AND w.ci = ?2 AND w.plaza = ?3
+                 WHERE m.period LIKE ?1
+                   AND w.month_id != ?2
+                   AND w.ci = ?3
+                   AND w.plaza = ?4
+                   AND w.estamento = ?5
                    AND w.id_tarjeta IS NOT NULL
+                   AND NOT EXISTS (
+                       SELECT 1 FROM workers w2
+                       WHERE w2.month_id = ?2
+                         AND w2.id_tarjeta = w.id_tarjeta
+                         AND w2.id != ?6
+                   )
                  ORDER BY m.period DESC LIMIT 1",
-                params![year_like, worker.ci, worker.plaza],
+                params![
+                    year_like,
+                    worker.month_id,
+                    worker.ci,
+                    worker.plaza,
+                    worker.estamento,
+                    worker.id
+                ],
                 |r| r.get(0),
             )
             .ok()
@@ -1954,6 +2011,38 @@ pub fn save_worker(
         }
     }
 
+    if is_new
+        && !worker.ci.is_empty()
+        && (worker.plaza_ocupada || worker.vinculo == "Pluriempleo")
+    {
+        type StoredProfile = (Option<String>, String, String, String, String);
+        let existing_prof: Option<StoredProfile> = conn
+            .query_row(
+                "SELECT photo_data, direccion, movil_1, movil_2, telefono_fijo
+                 FROM worker_profiles WHERE ci = ?1",
+                params![worker.ci],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            )
+            .ok();
+        if let Some((p_photo, p_dir, p_m1, p_m2, p_tf)) = existing_prof {
+            if worker.photo_data.is_none() {
+                worker.photo_data = p_photo.filter(|s| !s.trim().is_empty());
+            }
+            if worker.direccion.is_empty() {
+                worker.direccion = p_dir;
+            }
+            if worker.movil_1.is_empty() {
+                worker.movil_1 = p_m1;
+            }
+            if worker.movil_2.is_empty() {
+                worker.movil_2 = p_m2;
+            }
+            if worker.telefono_fijo.is_empty() {
+                worker.telefono_fijo = p_tf;
+            }
+        }
+    }
+
     let fields_json = serde_json::to_string(&worker.fields)?;
     let tx = conn.transaction()?;
     tx.execute(
@@ -2024,7 +2113,22 @@ pub fn save_worker(
     )?;
 
     if !worker.ci.is_empty() && (worker.plaza_ocupada || worker.vinculo == "Pluriempleo") {
-        tx.execute(
+        let upsert_sql = if is_new {
+            "INSERT INTO worker_profiles (
+                ci, photo_data, direccion, movil_1, movil_2, telefono_fijo, updated_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+             ON CONFLICT(ci) DO UPDATE SET
+                photo_data = COALESCE(NULLIF(excluded.photo_data, ''), worker_profiles.photo_data),
+                direccion = CASE WHEN trim(excluded.direccion) <> ''
+                    THEN excluded.direccion ELSE worker_profiles.direccion END,
+                movil_1 = CASE WHEN trim(excluded.movil_1) <> ''
+                    THEN excluded.movil_1 ELSE worker_profiles.movil_1 END,
+                movil_2 = CASE WHEN trim(excluded.movil_2) <> ''
+                    THEN excluded.movil_2 ELSE worker_profiles.movil_2 END,
+                telefono_fijo = CASE WHEN trim(excluded.telefono_fijo) <> ''
+                    THEN excluded.telefono_fijo ELSE worker_profiles.telefono_fijo END,
+                updated_at = excluded.updated_at"
+        } else {
             "INSERT INTO worker_profiles (
                 ci, photo_data, direccion, movil_1, movil_2, telefono_fijo, updated_at
              ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
@@ -2034,7 +2138,10 @@ pub fn save_worker(
                 movil_1 = excluded.movil_1,
                 movil_2 = excluded.movil_2,
                 telefono_fijo = excluded.telefono_fijo,
-                updated_at = excluded.updated_at",
+                updated_at = excluded.updated_at"
+        };
+        tx.execute(
+            upsert_sql,
             params![
                 worker.ci,
                 worker.photo_data,
@@ -2052,7 +2159,7 @@ pub fn save_worker(
 }
 
 /// Reajusta consecutivamente `1..N` los IDs de tarjeta de todos los meses abiertos del año
-/// indicado, conservando el mismo ID para la misma pareja `(CI, plaza)` entre meses del año.
+/// indicado, conservando el mismo ID para la misma pareja `(CI, plaza, área)` entre meses del año.
 pub fn resequence_card_ids_for_year(
     conn: &mut Connection,
     actor: &UserAccount,
@@ -2067,9 +2174,9 @@ pub fn resequence_card_ids_for_year(
     let tx = conn.transaction()?;
 
     let mut locked_ids: HashSet<i64> = HashSet::new();
-    let mut assigned: HashMap<(String, String), i64> = HashMap::new();
+    let mut assigned: HashMap<(String, String, String), i64> = HashMap::new();
     let mut c_stmt = tx.prepare(
-        "SELECT w.ci, w.plaza, w.id_tarjeta
+        "SELECT w.ci, w.plaza, w.estamento, w.id_tarjeta
          FROM workers w
          INNER JOIN months m ON m.month_id = w.month_id
          WHERE m.period LIKE ?1 AND m.closed != 0 AND w.id_tarjeta IS NOT NULL",
@@ -2078,19 +2185,25 @@ pub fn resequence_card_ids_for_year(
         Ok((
             r.get::<_, String>(0)?,
             r.get::<_, String>(1)?,
-            r.get::<_, i64>(2)?,
+            r.get::<_, String>(2)?,
+            r.get::<_, i64>(3)?,
         ))
     })? {
-        let (ci, plaza, cid) = row?;
+        let (ci, plaza, estamento, cid) = row?;
         locked_ids.insert(cid);
         if !ci.trim().is_empty() {
-            assigned.insert((ci.trim().to_string(), plaza.trim().to_string()), cid);
+            let key = (
+                ci.trim().to_string(),
+                plaza.trim().to_string(),
+                estamento.trim().to_string(),
+            );
+            assigned.insert(key, cid);
         }
     }
     drop(c_stmt);
 
     let mut stmt = tx.prepare(
-        "SELECT w.id, w.ci, w.plaza, w.plaza_ocupada
+        "SELECT w.id, w.ci, w.plaza, w.estamento, w.plaza_ocupada
          FROM workers w
          INNER JOIN months m ON m.month_id = w.month_id
          WHERE m.period LIKE ?1 AND m.closed = 0
@@ -2102,7 +2215,8 @@ pub fn resequence_card_ids_for_year(
                 r.get::<_, String>(0)?,
                 r.get::<_, String>(1)?,
                 r.get::<_, String>(2)?,
-                r.get::<_, i64>(3)? != 0,
+                r.get::<_, String>(3)?,
+                r.get::<_, i64>(4)? != 0,
             ))
         })?
         .collect::<Result<Vec<_>, _>>()?;
@@ -2113,7 +2227,7 @@ pub fn resequence_card_ids_for_year(
     let mut updated = 0_usize;
     let now = Utc::now().to_rfc3339();
 
-    for (wid, ci, plaza, occupied) in rows {
+    for (wid, ci, plaza, estamento, occupied) in rows {
         if !occupied {
             tx.execute(
                 "UPDATE workers SET id_tarjeta = NULL, updated_at = ?1 WHERE id = ?2",
@@ -2122,7 +2236,11 @@ pub fn resequence_card_ids_for_year(
             continue;
         }
         let cid = if !ci.trim().is_empty() {
-            let key = (ci.trim().to_string(), plaza.trim().to_string());
+            let key = (
+                ci.trim().to_string(),
+                plaza.trim().to_string(),
+                estamento.trim().to_string(),
+            );
             if let Some(&existing) = assigned.get(&key) {
                 existing
             } else {

@@ -970,6 +970,28 @@ pub fn run_migrations(conn: &Connection) -> RhResult<()> {
         tx.commit()?;
     }
 
+    if has_table(conn, "workers")? {
+        let has_legacy_idx: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM sqlite_master
+             WHERE type = 'index' AND name = 'idx_workers_month_ci_plaza'",
+            [],
+            |r| r.get(0),
+        )?;
+        let has_area_idx: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM sqlite_master
+             WHERE type = 'index' AND name = 'idx_workers_month_ci_plaza_area'",
+            [],
+            |r| r.get(0),
+        )?;
+        if has_legacy_idx > 0 || has_area_idx == 0 {
+            conn.execute_batch(
+                "DROP INDEX IF EXISTS idx_workers_month_ci_plaza;
+                 CREATE UNIQUE INDEX IF NOT EXISTS idx_workers_month_ci_plaza_area
+                 ON workers(month_id, ci, plaza, estamento) WHERE trim(ci) <> '';",
+            )?;
+        }
+    }
+
     Ok(())
 }
 

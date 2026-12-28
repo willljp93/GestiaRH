@@ -3051,3 +3051,65 @@ fn test_catalog_usage_reports_counts_and_blocks_delete_in_use() {
     assert_eq!(usage_free.approved_count, 0);
     assert!(delete_catalog_item(&conn, &admin, &free_item.id).is_ok());
 }
+
+#[test]
+fn test_v11_legacy_index_repair_resequence_and_copy_month_contacts() {
+    use crate::service::load_month_workers;
+
+    let mut conn = Connection::open_in_memory().unwrap();
+    run_migrations(&conn).unwrap();
+
+    // Simular una base ya marcada en v11 que conservó el índice antiguo sin área
+    conn.execute_batch(
+        "DROP INDEX IF EXISTS idx_workers_month_ci_plaza_area;
+         CREATE UNIQUE INDEX idx_workers_month_ci_plaza
+         ON workers(month_id, ci, plaza) WHERE trim(ci) <> '';",
+    )
+    .unwrap();
+    run_migrations(&conn).unwrap();
+
+    let admin = bootstrap_admin(&mut conn, "adm_v11", "Admin V11", "ClaveSegura2025")
+        .unwrap()
+        .session
+        .user;
+    let m1 = create_empty_month(&conn, &admin, "2026-01", "Enero 2026").unwrap();
+
+    let mut w1 = sample_worker(
+        "v11-1",
+        &m1.month_id,
+        "87040412345",
+        "Plantilla",
+        "Plantilla",
+    );
+    w1.estamento = "Médicos".into();
+    w1.direccion = "Calle Real #22".into();
+    w1.movil_1 = "51234567".into();
+    w1.photo_data = Some("data:image/png;base64,AAAA".into());
+    save_worker(&mut conn, &admin, w1).unwrap();
+
+    let mut w2 = sample_worker(
+        "v11-2",
+        &m1.month_id,
+        "87040412345",
+        "Plantilla",
+        "Pluriempleo",
+    );
+    w2.estamento = "Estomatólogos".into();
+    let saved_w2 = save_worker(&mut conn, &admin, w2).unwrap();
+    assert_eq!(saved_w2.direccion, "Calle Real #22");
+    assert_eq!(saved_w2.movil_1, "51234567");
+    assert_eq!(
+        saved_w2.photo_data.as_deref(),
+        Some("data:image/png;base64,AAAA")
+    );
+
+    let reseq = resequence_card_ids_for_year(&mut conn, &admin, 2026).unwrap();
+    assert_eq!(reseq, 2);
+
+    let m2 = copy_month(&mut conn, &admin, &m1.month_id, "2026-02", "Febrero 2026").unwrap();
+    let copied = load_month_workers(&conn, &m2.month_id).unwrap();
+    assert_eq!(copied.len(), 2);
+    assert_eq!(copied[0].direccion, "Calle Real #22");
+    assert_eq!(copied[1].direccion, "Calle Real #22");
+    assert_ne!(copied[0].id_tarjeta, copied[1].id_tarjeta);
+}

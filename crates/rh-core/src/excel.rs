@@ -1834,7 +1834,7 @@ fn parse_sheet_rows_by_headers(
     let mut in_cuadro_section = false;
     let mut total_excel = MoneyCents::ZERO;
     let mut total_calc = MoneyCents::ZERO;
-    let mut seen_slots: HashSet<(String, String)> = HashSet::new();
+    let mut seen_slots: HashSet<(String, String, String)> = HashSet::new();
     let now = Utc::now().to_rfc3339();
 
     for (idx, row) in rows.iter().enumerate().skip(start_row) {
@@ -2126,7 +2126,9 @@ fn parse_sheet_rows_by_headers(
                 "Plantilla".to_string()
             }
         });
-        if !ci_string.trim().is_empty() && !seen_slots.insert((ci_string.clone(), plaza.clone())) {
+        if !ci_string.trim().is_empty()
+            && !seen_slots.insert((ci_string.clone(), plaza.clone(), estamento.clone()))
+        {
             let prefix = if vinculo == "Pluriempleo" {
                 "Pluriempleo"
             } else {
@@ -2139,7 +2141,7 @@ fn parse_sheet_rows_by_headers(
             let mut seq = 2_usize;
             loop {
                 let cand = format!("{prefix} #{seq}");
-                if seen_slots.insert((ci_string.clone(), cand.clone())) {
+                if seen_slots.insert((ci_string.clone(), cand.clone(), estamento.clone())) {
                     plaza = cand;
                     break;
                 }
@@ -2220,7 +2222,7 @@ fn parse_sheet_rows_positional(
     let mut in_cuadro_section = false;
     let mut total_excel = MoneyCents::ZERO;
     let mut total_calc = MoneyCents::ZERO;
-    let mut seen_slots: HashSet<(String, String)> = HashSet::new();
+    let mut seen_slots: HashSet<(String, String, String)> = HashSet::new();
     let now = Utc::now().to_rfc3339();
     let start_row = detect_positional_start_row(rows);
 
@@ -2600,12 +2602,14 @@ fn parse_sheet_rows_positional(
                 }
             });
 
-        if !ci_string.trim().is_empty() && !seen_slots.insert((ci_string.clone(), plaza.clone())) {
+        if !ci_string.trim().is_empty()
+            && !seen_slots.insert((ci_string.clone(), plaza.clone(), estamento.clone()))
+        {
             if vinculo == "Pluriempleo" {
                 let mut seq = 2_usize;
                 loop {
                     let cand = format!("Pluriempleo #{seq}");
-                    if seen_slots.insert((ci_string.clone(), cand.clone())) {
+                    if seen_slots.insert((ci_string.clone(), cand.clone(), estamento.clone())) {
                         plaza = cand;
                         break;
                     }
@@ -2619,7 +2623,7 @@ fn parse_sheet_rows_positional(
                 let mut seq = 2_usize;
                 loop {
                     let cand = format!("Duplicado #{seq}");
-                    if seen_slots.insert((ci_string.clone(), cand.clone())) {
+                    if seen_slots.insert((ci_string.clone(), cand.clone(), estamento.clone())) {
                         plaza = cand;
                         break;
                     }
@@ -2900,10 +2904,10 @@ fn assign_missing_card_ids_for_import(
     let year_str = period.get(0..4).unwrap_or("2025");
     let year_like = format!("{year_str}-%");
 
-    let mut existing_by_slot: HashMap<(String, String), i64> = HashMap::new();
+    let mut existing_by_slot: HashMap<(String, String, String), i64> = HashMap::new();
     let mut used_ids: HashSet<i64> = HashSet::new();
     let mut stmt = conn.prepare(
-        "SELECT w.ci, w.plaza, w.id_tarjeta
+        "SELECT w.ci, w.plaza, w.estamento, w.id_tarjeta
          FROM workers w
          INNER JOIN months m ON m.month_id = w.month_id
          WHERE m.period LIKE ?1 AND w.id_tarjeta IS NOT NULL",
@@ -2912,13 +2916,19 @@ fn assign_missing_card_ids_for_import(
         Ok((
             r.get::<_, String>(0)?,
             r.get::<_, String>(1)?,
-            r.get::<_, i64>(2)?,
+            r.get::<_, String>(2)?,
+            r.get::<_, i64>(3)?,
         ))
     })? {
-        let (ci, plaza, cid) = row?;
+        let (ci, plaza, estamento, cid) = row?;
         used_ids.insert(cid);
         if !ci.trim().is_empty() {
-            existing_by_slot.insert((ci, plaza), cid);
+            let key = (
+                ci.trim().to_string(),
+                plaza.trim().to_string(),
+                estamento.trim().to_string(),
+            );
+            existing_by_slot.insert(key, cid);
         }
     }
     drop(stmt);
@@ -2935,7 +2945,12 @@ fn assign_missing_card_ids_for_import(
             continue;
         }
         if !w.ci.trim().is_empty() {
-            if let Some(&cid) = existing_by_slot.get(&(w.ci.clone(), w.plaza.clone())) {
+            let key = (
+                w.ci.trim().to_string(),
+                w.plaza.trim().to_string(),
+                w.estamento.trim().to_string(),
+            );
+            if let Some(&cid) = existing_by_slot.get(&key) {
                 w.id_tarjeta = Some(cid);
                 continue;
             }
@@ -2946,7 +2961,12 @@ fn assign_missing_card_ids_for_import(
         w.id_tarjeta = Some(next_id);
         used_ids.insert(next_id);
         if !w.ci.trim().is_empty() {
-            existing_by_slot.insert((w.ci.clone(), w.plaza.clone()), next_id);
+            let key = (
+                w.ci.trim().to_string(),
+                w.plaza.trim().to_string(),
+                w.estamento.trim().to_string(),
+            );
+            existing_by_slot.insert(key, next_id);
         }
         next_id += 1;
     }
@@ -3120,12 +3140,14 @@ pub fn import_workbook_with_options_cancelable(
 
         if options.import_month {
             assign_missing_card_ids_for_import(&tx, &map.target_period, &mut parsed.workers)?;
-            let mut seen_slots: HashSet<(&str, &str)> = HashSet::new();
+            let mut seen_slots: HashSet<(&str, &str, &str)> = HashSet::new();
             for w in &parsed.workers {
                 let ci = w.ci.trim();
-                if !ci.is_empty() && !seen_slots.insert((ci, w.plaza.trim())) {
+                let key = (ci, w.plaza.trim(), w.estamento.trim());
+                if !ci.is_empty() && !seen_slots.insert(key) {
                     parsed.row_errors.push(format!(
-                        "Hoja '{}': CI y plaza duplicados ({} · {}) en el archivo; revise antes de cerrar el mes.",
+                        "Hoja '{}': CI y plaza duplicados ({} · {}) en el archivo; \
+                         revise antes de cerrar el mes.",
                         map.sheet_name, ci, w.plaza
                     ));
                 }
@@ -3290,12 +3312,23 @@ pub fn import_workbook_with_options_cancelable(
                         let existing_match: Option<(String, String, Option<i64>)> = match tx
                             .query_row(
                                 "SELECT id, estamento, id_tarjeta FROM workers
-                                 WHERE month_id = ?1 AND ci = ?2 AND plaza = ?3",
-                                params![existing_mid, w.ci, w.plaza],
+                                 WHERE month_id = ?1 AND ci = ?2 AND plaza = ?3 AND estamento = ?4",
+                                params![existing_mid, w.ci, w.plaza, w.estamento],
                                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
                             ) {
                             Ok(val) => Some(val),
-                            Err(rusqlite::Error::QueryReturnedNoRows) => None,
+                            Err(rusqlite::Error::QueryReturnedNoRows) => match tx.query_row(
+                                "SELECT id, estamento, id_tarjeta FROM workers
+                                 WHERE month_id = ?1 AND ci = ?2 AND plaza = ?3
+                                   AND (estamento = 'Sin clasificar' OR ?4 = 'Sin clasificar')
+                                 LIMIT 1",
+                                params![existing_mid, w.ci, w.plaza, w.estamento],
+                                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                            ) {
+                                Ok(val) => Some(val),
+                                Err(rusqlite::Error::QueryReturnedNoRows) => None,
+                                Err(e) => return Err(RhError::Database(e)),
+                            },
                             Err(e) => return Err(RhError::Database(e)),
                         };
                         if let Some((eid, prev_est, prev_cid)) = existing_match {
