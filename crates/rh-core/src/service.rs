@@ -2223,6 +2223,15 @@ pub fn resequence_card_ids_for_year(
         .collect::<Result<Vec<_>, _>>()?;
     drop(stmt);
 
+    tx.execute(
+        "UPDATE workers
+         SET id_tarjeta = NULL
+         WHERE month_id IN (
+             SELECT month_id FROM months WHERE period LIKE ?1 AND closed = 0
+         )",
+        params![year_like],
+    )?;
+
     let mut used_in_run: HashSet<i64> = locked_ids.clone();
     let mut seq = 1_i64;
     let mut updated = 0_usize;

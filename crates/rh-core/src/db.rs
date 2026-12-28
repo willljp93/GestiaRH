@@ -977,18 +977,77 @@ pub fn run_migrations(conn: &Connection) -> RhResult<()> {
             [],
             |r| r.get(0),
         )?;
-        let has_area_idx: i64 = conn.query_row(
-            "SELECT COUNT(*) FROM sqlite_master
-             WHERE type = 'index' AND name = 'idx_workers_month_ci_plaza_area'",
-            [],
-            |r| r.get(0),
-        )?;
-        if has_legacy_idx > 0 || has_area_idx == 0 {
-            conn.execute_batch(
+        let area_idx_sql: Option<String> = conn
+            .query_row(
+                "SELECT COALESCE(sql, '') FROM sqlite_master
+                 WHERE type = 'index' AND name = 'idx_workers_month_ci_plaza_area'",
+                [],
+                |r| r.get(0),
+            )
+            .ok();
+        let needs_area_idx = match area_idx_sql.as_deref() {
+            Some(sql) => !sql.to_ascii_lowercase().contains("estamento"),
+            None => true,
+        };
+        if has_legacy_idx > 0 || needs_area_idx {
+            let tx = conn.unchecked_transaction()?;
+            if needs_area_idx {
+                let mut dup_stmt = tx.prepare(
+                    "SELECT id, month_id, ci, plaza, estamento, vinculo, row_order
+                     FROM workers
+                     WHERE trim(ci) <> ''
+                     ORDER BY month_id, row_order, id",
+                )?;
+                let rows = dup_stmt
+                    .query_map([], |r| {
+                        Ok((
+                            r.get::<_, String>(0)?,
+                            r.get::<_, String>(1)?,
+                            r.get::<_, String>(2)?,
+                            r.get::<_, String>(3)?,
+                            r.get::<_, String>(4)?,
+                            r.get::<_, String>(5)?,
+                            r.get::<_, i64>(6)?,
+                        ))
+                    })?
+                    .collect::<Result<Vec<_>, _>>()?;
+                drop(dup_stmt);
+
+                let mut seen = HashSet::new();
+                for (id, m, c, plaza, e, vinculo, row_order) in rows {
+                    let mut candidate = plaza.trim().to_string();
+                    if candidate.is_empty() {
+                        candidate = "Plantilla".to_string();
+                    }
+                    if !seen.insert((m.clone(), c.clone(), candidate.clone(), e.clone())) {
+                        let base = if vinculo == "Pluriempleo" {
+                            "Pluriempleo"
+                        } else {
+                            "Plaza"
+                        };
+                        let mut suffix = row_order.max(2);
+                        loop {
+                            let next = format!("{base} #{suffix}");
+                            if seen.insert((m.clone(), c.clone(), next.clone(), e.clone())) {
+                                candidate = next;
+                                break;
+                            }
+                            suffix += 1;
+                        }
+                        tx.execute(
+                            "UPDATE workers SET plaza = ?1 WHERE id = ?2",
+                            params![candidate, id],
+                        )?;
+                    }
+                }
+            }
+            tx.execute_batch(
                 "DROP INDEX IF EXISTS idx_workers_month_ci_plaza;
+                 DROP INDEX IF EXISTS idx_workers_month_ci_plaza_area;
                  CREATE UNIQUE INDEX IF NOT EXISTS idx_workers_month_ci_plaza_area
                  ON workers(month_id, ci, plaza, estamento) WHERE trim(ci) <> '';",
             )?;
+            tx.commit()?;
         }
     }
 
