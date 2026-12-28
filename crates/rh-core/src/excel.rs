@@ -3287,17 +3287,17 @@ pub fn import_workbook_with_options_cancelable(
                 let mut used_ids: HashSet<String> = HashSet::new();
                 for w in &parsed.workers {
                     if !w.ci.trim().is_empty() {
-                        let existing_match: Option<(String, String, Option<i64>)> =
-                            match tx.query_row(
+                        let existing_match: Option<(String, String, Option<i64>)> = match tx
+                            .query_row(
                                 "SELECT id, estamento, id_tarjeta FROM workers
                                  WHERE month_id = ?1 AND ci = ?2 AND plaza = ?3",
                                 params![existing_mid, w.ci, w.plaza],
                                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
                             ) {
-                                Ok(val) => Some(val),
-                                Err(rusqlite::Error::QueryReturnedNoRows) => None,
-                                Err(e) => return Err(RhError::Database(e)),
-                            };
+                            Ok(val) => Some(val),
+                            Err(rusqlite::Error::QueryReturnedNoRows) => None,
+                            Err(e) => return Err(RhError::Database(e)),
+                        };
                         if let Some((eid, prev_est, prev_cid)) = existing_match {
                             id_remap.insert(w.id.clone(), eid.clone());
                             let mut updated_w = w.clone();

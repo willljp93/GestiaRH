@@ -438,11 +438,7 @@ pub fn build_report_pdf(
             pdf_escape_winansi(&footer)
         ));
 
-        objects.push(format!(
-            "<< /Length {} >>\nstream\n{}endstream",
-            s.len(),
-            s
-        ));
+        objects.push(format!("<< /Length {} >>\nstream\n{}endstream", s.len(), s));
     }
 
     let mut pdf = String::from("%PDF-1.4\n");

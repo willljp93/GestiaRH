@@ -2559,7 +2559,10 @@ fn test_pdf_winansi_preserves_spanish_accents_and_table_headers() {
 
     let sample = "Cumpleaños · Estomatólogos · años";
     let encoded = pdf_escape_winansi(sample);
-    assert!(!encoded.contains('?'), "No debe perder caracteres: {encoded}");
+    assert!(
+        !encoded.contains('?'),
+        "No debe perder caracteres: {encoded}"
+    );
     assert_eq!(pdf_decode_winansi_literal(&encoded), sample);
 
     let mut lines = vec![
@@ -2748,7 +2751,13 @@ fn test_merge_import_repairs_unclassified_area_without_duplicating() {
     let m = create_empty_month(&conn, &admin, "2026-02", "Febrero 2026").unwrap();
 
     // Registro previo con área 'Sin clasificar' e id_tarjeta = 77
-    let mut existing = sample_worker("w-old", &m.month_id, "84020212345", "Plantilla", "Plantilla");
+    let mut existing = sample_worker(
+        "w-old",
+        &m.month_id,
+        "84020212345",
+        "Plantilla",
+        "Plantilla",
+    );
     existing.estamento = "Sin clasificar".into();
     existing.nombre = "Carlos Ejemplo".into();
     existing.id_tarjeta = Some(77);
@@ -2787,8 +2796,9 @@ fn test_merge_import_repairs_unclassified_area_without_duplicating() {
         ..ImportExecutionOptions::default()
     };
 
-    let _ = import_workbook_with_options(&mut conn, &db_path, &admin, &xlsx_path, mappings, options)
-        .unwrap();
+    let _ =
+        import_workbook_with_options(&mut conn, &db_path, &admin, &xlsx_path, mappings, options)
+            .unwrap();
     let page = list_workers_paginated(
         &conn,
         WorkerQuery {

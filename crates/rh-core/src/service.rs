@@ -2358,10 +2358,7 @@ fn parse_salary_group_number(raw: &str) -> Option<u32> {
     if clean.is_empty() || clean.eq_ignore_ascii_case("SIN CLASIFICAR") {
         return None;
     }
-    let rest = clean
-        .strip_prefix("GRUPO")
-        .map(str::trim)
-        .unwrap_or(&clean);
+    let rest = clean.strip_prefix("GRUPO").map(str::trim).unwrap_or(&clean);
     if let Ok(n) = rest.parse::<u32>() {
         return (n > 0).then_some(n);
     }
@@ -3012,7 +3009,9 @@ pub fn save_vacacion(
         estado,
         "Solicitado" | "Aprobado" | "Disfrutado" | "Pospuesto"
     ) {
-        return Err(RhError::Validation("Estado de vacaciones no válido.".into()));
+        return Err(RhError::Validation(
+            "Estado de vacaciones no válido.".into(),
+        ));
     }
     let id = if item.id.trim().is_empty() {
         format!("vac-{}", Uuid::new_v4())
