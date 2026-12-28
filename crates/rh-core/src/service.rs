@@ -2011,9 +2011,7 @@ pub fn save_worker(
         }
     }
 
-    if is_new
-        && !worker.ci.is_empty()
-        && (worker.plaza_ocupada || worker.vinculo == "Pluriempleo")
+    if is_new && !worker.ci.is_empty() && (worker.plaza_ocupada || worker.vinculo == "Pluriempleo")
     {
         type StoredProfile = (Option<String>, String, String, String, String);
         let existing_prof: Option<StoredProfile> = conn
