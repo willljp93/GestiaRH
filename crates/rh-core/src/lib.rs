@@ -9,6 +9,7 @@ pub mod error;
 pub mod excel;
 pub mod models;
 pub mod money;
+pub mod pdf;
 pub mod service;
 
 #[cfg(test)]

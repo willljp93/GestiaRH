@@ -443,7 +443,7 @@ export const useAppStore = create<AppStoreState>()(
     }),
     {
       name: 'rh_salud_ui_prefs_v2',
-      version: 7,
+      version: 8,
       migrate: (persistedState: unknown, fromVersion: number) => {
         const st = (persistedState ?? {}) as Partial<AppStoreState>;
         if (fromVersion < 3 && st.tablePrefs?.plantilla) {
@@ -466,8 +466,8 @@ export const useAppStore = create<AppStoreState>()(
         if (fromVersion < 6 && !st.tableStyle) {
           st.tableStyle = { ...DEFAULT_TABLE_STYLE };
         }
-        if (fromVersion < 7 && st.tablePrefs?.plantilla) {
-          // GestiaRH: nombre completo por defecto y tachuela por columna.
+        if (fromVersion < 8 && st.tablePrefs?.plantilla) {
+          // GestiaRH: forzar nombre completo en Categorías y Escala salarial aun con preferencias previas.
           st.tablePrefs.plantilla.showAltNamesByColumn = {
             ...(st.tablePrefs.plantilla.showAltNamesByColumn ?? {}),
             categoria: true,

@@ -795,7 +795,21 @@ export function DataTable<T extends { id: string }>({
         className={styles.tableShell}
         style={maxHeight ? { height: maxHeight, maxHeight, flex: '0 0 auto', minHeight: '180px' } : undefined}
       >
-        <div ref={scrollRef} className={styles.scrollArea}>
+        <div
+          ref={scrollRef}
+          className={styles.scrollArea}
+          onWheel={(e) => {
+            const el = scrollRef.current;
+            if (!el || el.scrollWidth <= el.clientWidth) return;
+            if (Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
+            const rect = el.getBoundingClientRect();
+            const overHorizontalBar = e.clientY >= rect.bottom - 18 || e.shiftKey;
+            if (!overHorizontalBar) return;
+            const prev = el.scrollLeft;
+            el.scrollLeft += e.deltaY;
+            if (el.scrollLeft !== prev) e.preventDefault();
+          }}
+        >
           <div
             className={styles.headerRow}
             style={{ minWidth: '100%', width: `${totalContentWidth}px`, backgroundColor: tableStyle.headerBackground || tokens.colorBrandBackground, fontSize: `${tableStyle.headerFontSize}px`, fontWeight: tableStyle.headerBold ? 700 : 400, fontStyle: tableStyle.headerItalic ? 'italic' : 'normal' }}
@@ -1122,7 +1136,20 @@ export function DataTable<T extends { id: string }>({
         </div>
 
         {/* Pie con conteo de filtrados y total */}
-        <div className={styles.footer} style={{ backgroundColor: tableStyle.footerBackground || undefined, fontSize: `${tableStyle.footerFontSize}px`, fontWeight: tableStyle.footerBold ? 700 : 400, fontStyle: tableStyle.footerItalic ? 'italic' : 'normal' }}>
+        <div
+          className={styles.footer}
+          onWheel={(e) => {
+            const el = scrollRef.current;
+            if (!el || el.scrollWidth <= el.clientWidth) return;
+            const delta = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
+            if (delta === 0) return;
+            const prev = el.scrollLeft;
+            el.scrollLeft += delta;
+            if (el.scrollLeft !== prev) e.preventDefault();
+          }}
+          title="Deslice la rueda del mouse aquí para mover la tabla horizontalmente"
+          style={{ backgroundColor: tableStyle.footerBackground || undefined, fontSize: `${tableStyle.footerFontSize}px`, fontWeight: tableStyle.footerBold ? 700 : 400, fontStyle: tableStyle.footerItalic ? 'italic' : 'normal' }}
+        >
           <span style={{ color: tokens.colorNeutralForeground2, display: 'inline-flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
             {tableStyle.showFooterCount && (
               <span>

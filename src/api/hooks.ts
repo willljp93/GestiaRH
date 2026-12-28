@@ -7,9 +7,12 @@ import type {
   CatalogItem,
   DashboardFilter,
   DashboardWidget,
+  ReportTemplate,
   SalaryScale,
   SchemaColumn,
   SystemUiSettings,
+  VacationRecord,
+  WorkerExtraProfile,
   WorkerQuery,
   WorkerRecord,
 } from './types';
@@ -35,6 +38,9 @@ export const qk = {
   compare: (baseId: string, targetId: string) => ['compare', baseId, targetId] as const,
   backups: ['backups'] as const,
   notifications: (userId: string) => ['notifications', userId] as const,
+  vacaciones: ['vacaciones'] as const,
+  workerExtraProfiles: ['worker-extra-profiles'] as const,
+  reportTemplates: ['report-templates'] as const,
 };
 
 export function useMonthsQuery() {
@@ -319,6 +325,77 @@ export function useClearNotificationsMutation(userId: string | undefined) {
     mutationFn: () => dataAdapter.clearNotifications(),
     onSuccess: (data) => {
       if (userId) qc.setQueryData(qk.notifications(userId), data);
+    },
+  });
+}
+
+export function useVacacionesQuery() {
+  return useQuery({
+    queryKey: qk.vacaciones,
+    queryFn: () => dataAdapter.listVacaciones(),
+  });
+}
+
+export function useSaveVacacionMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (item: VacationRecord) => dataAdapter.saveVacacion(item),
+    onSuccess: (data) => {
+      qc.setQueryData(qk.vacaciones, data);
+    },
+  });
+}
+
+export function useDeleteVacacionMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => dataAdapter.deleteVacacion(id),
+    onSuccess: (data) => {
+      qc.setQueryData(qk.vacaciones, data);
+    },
+  });
+}
+
+export function useWorkerExtraProfilesQuery() {
+  return useQuery({
+    queryKey: qk.workerExtraProfiles,
+    queryFn: () => dataAdapter.listWorkerExtraProfiles(),
+  });
+}
+
+export function useSaveWorkerExtraProfileMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (profile: WorkerExtraProfile) => dataAdapter.saveWorkerExtraProfile(profile),
+    onSuccess: (data) => {
+      qc.setQueryData(qk.workerExtraProfiles, data);
+    },
+  });
+}
+
+export function useReportTemplatesQuery() {
+  return useQuery({
+    queryKey: qk.reportTemplates,
+    queryFn: () => dataAdapter.listReportTemplates(),
+  });
+}
+
+export function useSaveReportTemplateMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (item: ReportTemplate) => dataAdapter.saveReportTemplate(item),
+    onSuccess: (data) => {
+      qc.setQueryData(qk.reportTemplates, data);
+    },
+  });
+}
+
+export function useDeleteReportTemplateMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => dataAdapter.deleteReportTemplate(id),
+    onSuccess: (data) => {
+      qc.setQueryData(qk.reportTemplates, data);
     },
   });
 }

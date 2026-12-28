@@ -715,3 +715,44 @@ pub struct WindowStateConfig {
     pub y: Option<i32>,
     pub maximized: bool,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VacationRecord {
+    pub id: String,
+    pub ci: String,
+    pub nombre: String,
+    pub area: String,
+    pub fecha_inicio: String,
+    pub dias: i64,
+    pub estado: String,
+    #[serde(default)]
+    pub motivo: String,
+    #[serde(default)]
+    pub created_at: String,
+    #[serde(default)]
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkerExtraProfile {
+    pub ci: String,
+    #[serde(default)]
+    pub fecha_nacimiento: String,
+    #[serde(default)]
+    pub fecha_ingreso: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReportTemplate {
+    pub id: String,
+    pub title: String,
+    #[serde(default)]
+    pub config_json: String,
+    #[serde(default)]
+    pub created_at: String,
+    #[serde(default)]
+    pub updated_at: String,
+}

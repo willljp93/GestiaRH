@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { SortingState } from '@tanstack/react-table';
+import { useQueryClient } from '@tanstack/react-query';
 import {
   Badge,
   Button,
@@ -11,9 +12,10 @@ import {
   DialogTitle,
   Divider,
   Dropdown,
-  Input,
+  Field,
   makeStyles,
   MessageBar,
+  MessageBarActions,
   MessageBarBody,
   Option,
   Radio,
@@ -48,6 +50,7 @@ import {
   useSchemaQuery,
   useSystemUiSettingsQuery,
   useWorkersPageQuery,
+  useWorkersQuery,
 } from '../api/hooks';
 import type {
   CatalogItem,
@@ -123,8 +126,8 @@ const GROUP_BY_OPTIONS = [
 const HEADER_TOOLTIPS: Record<string, string> = {
   id_tarjeta: 'Número de tarjeta asignado al trabajador en el año',
   ci: 'Carné de identidad (11 dígitos)',
-  categoria: 'Categoría ocupacional (pase el cursor por cada fila para ver el nombre completo)',
-  grupo: 'Grupo salarial en números romanos (pase el cursor por cada fila para ver el número normal)',
+  categoria: 'Categoría ocupacional (pase el cursor por cada fila para ver el código)',
+  grupo: 'Escala salarial (pase el cursor por cada fila para ver el número romano)',
   estamento: 'Área o departamento al que pertenece la plaza',
   vinculo: 'Tipo de relación laboral (Plantilla, Pluriempleo, Contrato o Misión)',
   sal_escala: 'Salario escala básico mensual en pesos cubanos (CUP)',
@@ -142,8 +145,6 @@ const HEADER_TOOLTIPS: Record<string, string> = {
 };
 
 const ALT_NAME_COLUMNS = [
-  { key: 'categoria', label: 'Categoría', catalogKey: 'categorias' as const },
-  { key: 'grupo', label: 'Escala salarial', catalogKey: 'grupos' as const },
   { key: 'estamento', label: 'Área', catalogKey: 'estamentos' as const },
   { key: 'vinculo', label: 'Vínculo', catalogKey: 'vinculos' as const },
 ];
@@ -222,6 +223,7 @@ const PAGE_SIZE = 200;
 
 export function PlantillaPage() {
   const styles = useStyles();
+  const qc = useQueryClient();
   const {
     sessionUser,
     activeMonthId,
@@ -291,10 +293,12 @@ export function PlantillaPage() {
   const [filterCategoria, setFilterCategoria] = useState('');
   const [filterArea, setFilterArea] = useState('');
   const [filterVinculo, setFilterVinculo] = useState('');
-  const [filterCargo, setFilterCargo] = useState('');
   const [filterVacante, setFilterVacante] = useState<'all' | 'vacante' | 'cubierta'>('all');
   const [filterSoloCuadros, setFilterSoloCuadros] = useState(false);
   const [filterAuditOnly, setFilterAuditOnly] = useState(false);
+  const [reclassifyOpen, setReclassifyOpen] = useState(false);
+  const [reclassifyArea, setReclassifyArea] = useState('');
+  const [reclassifyBusy, setReclassifyBusy] = useState(false);
 
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
 
@@ -319,7 +323,6 @@ export function PlantillaPage() {
     filterCategoria,
     filterArea,
     filterVinculo,
-    filterCargo,
     filterVacante,
     filterSoloCuadros,
     filterAuditOnly,
@@ -358,7 +361,6 @@ export function PlantillaPage() {
       estamentos: filterArea ? [filterArea] : undefined,
       categorias: filterCategoria ? [filterCategoria] : undefined,
       grupos: filterGrupo ? [filterGrupo] : undefined,
-      cargos: filterCargo.trim() ? [filterCargo.trim()] : undefined,
       vinculos: vinculos.length > 0 ? vinculos : undefined,
       plazaOcupada,
       includeVacantes: prefs.showVacantes || filterVacante === 'vacante',
@@ -376,7 +378,6 @@ export function PlantillaPage() {
     filterArea,
     filterCategoria,
     filterGrupo,
-    filterCargo,
     filterVinculo,
     filterVacante,
     filterSoloCuadros,
@@ -389,6 +390,14 @@ export function PlantillaPage() {
   ]);
 
   const { data: pageResult, error: workersError } = useWorkersPageQuery(queryParams);
+  const { data: allMonthWorkers = [] } = useWorkersQuery(currentMonthId);
+  const unclassifiedWorkers = useMemo(
+    () =>
+      allMonthWorkers.filter(
+        (w) => !w.estamento.trim() || w.estamento.trim().toLowerCase() === 'sin clasificar'
+      ),
+    [allMonthWorkers]
+  );
   const workers = pageResult?.items ?? [];
   const totalCount = pageResult?.totalCount ?? 0;
   const filteredCount = pageResult?.filteredCount ?? 0;
@@ -581,58 +590,52 @@ export function PlantillaPage() {
           },
         });
       } else if (col.key === 'categoria') {
-        const useAlt = prefs.showAltNamesByColumn.categoria ?? true;
         baseCols.push({
           id: 'categoria',
           accessorKey: 'categoria',
           header: 'Cat.',
           meta: {
             label: col.label || 'Categoría',
-            defaultWidth: useAlt ? Math.max(col.width || 90, 128) : col.width || 66,
-            align: useAlt ? 'left' : 'center',
+            defaultWidth: Math.max(col.width || 90, 128),
+            align: 'left',
             tooltip: HEADER_TOOLTIPS.categoria,
           } satisfies DataTableColumnMeta,
           cell: ({ row }) => {
             const code = row.original.categoria || '';
             const item = catalogLookup.get(`categorias:${code.trim().toUpperCase()}`);
-            const fullName = item?.altName || item?.label || code;
+            const fullName = item?.altName?.trim() || item?.label?.trim() || code;
             const tooltip = item
               ? `${code} — ${fullName}${item.description ? ` (${item.description})` : ''}`
               : code || 'Sin categoría';
-            const display = useAlt ? fullName : code || '—';
             return (
               <Tooltip content={tooltip} relationship="description">
                 <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  {display}
+                  {fullName || '—'}
                 </span>
               </Tooltip>
             );
           },
         });
       } else if (col.key === 'grupo') {
-        const useAlt = (prefs.showAltNamesByColumn as Record<string, boolean>).grupo ?? true;
         baseCols.push({
           id: 'grupo',
           accessorKey: 'grupo',
           header: 'Escala salarial',
           meta: {
             label: 'Escala salarial',
-            defaultWidth: useAlt ? Math.max(col.width || 80, 130) : col.width || 68,
-            align: useAlt ? 'left' : 'center',
+            defaultWidth: Math.max(col.width || 80, 126),
+            align: 'left',
             tooltip: HEADER_TOOLTIPS.grupo,
           } satisfies DataTableColumnMeta,
           cell: ({ row }) => {
             const code = row.original.grupo || '';
             const item = catalogLookup.get(`grupos:${code.trim().toUpperCase()}`);
             const num = romanToInt(code);
+            const display = num ? `Grupo ${num}` : item?.altName?.trim() || code || '—';
             const tooltipParts: string[] = [];
-            if (code) tooltipParts.push(num ? `${code} (${num})` : code);
+            if (code) tooltipParts.push(num ? `Romano: ${code} (${num})` : code);
             if (item?.description) tooltipParts.push(item.description);
-            else if (item?.altName) tooltipParts.push(item.altName);
-            const tooltip = tooltipParts.join(' — ') || 'Sin grupo asignado';
-            const display = useAlt
-              ? item?.altName || (num ? `Grupo ${num}` : code)
-              : code || '—';
+            const tooltip = tooltipParts.join(' — ') || 'Sin escala asignada';
             return (
               <Tooltip content={tooltip} relationship="description">
                 <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
@@ -805,7 +808,6 @@ export function PlantillaPage() {
     setFilterCategoria('');
     setFilterArea('');
     setFilterVinculo('');
-    setFilterCargo('');
     setFilterVacante('all');
     setFilterSoloCuadros(false);
     setFilterAuditOnly(false);
@@ -860,7 +862,6 @@ export function PlantillaPage() {
     (filterCategoria ? 1 : 0) +
     (filterArea ? 1 : 0) +
     (filterVinculo ? 1 : 0) +
-    (filterCargo.trim() ? 1 : 0) +
     (filterVacante !== 'all' ? 1 : 0) +
     (filterSoloCuadros ? 1 : 0) +
     (filterAuditOnly ? 1 : 0) +
@@ -871,12 +872,11 @@ export function PlantillaPage() {
       <div className={styles.header}>
         <div>
           <Text size={600} weight="semibold" style={{ display: 'block' }}>
-            Plantilla y Nómina
+            Plantilla
           </Text>
           <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
             {activeMonth?.label ?? 'Sin meses'} ·{' '}
-            {activeMonth ? (activeMonth.closed ? 'Mes cerrado (solo lectura)' : 'Mes abierto') : 'Sin periodo activo'} ·
-            Importes exactos en CUP
+            {activeMonth ? (activeMonth.closed ? 'Mes cerrado (solo lectura)' : 'Mes abierto') : 'Sin periodo activo'}
           </Text>
         </div>
 
@@ -958,6 +958,32 @@ export function PlantillaPage() {
               ? workersError.message
               : 'No se pudieron cargar los trabajadores del mes.'}
           </MessageBarBody>
+        </MessageBar>
+      )}
+
+      {unclassifiedWorkers.length > 0 && (
+        <MessageBar intent="warning">
+          <MessageBarBody>
+            Quedan <strong>{unclassifiedWorkers.length}</strong>{' '}
+            {unclassifiedWorkers.length === 1 ? 'plaza sin área asignada («Sin clasificar»)' : 'plazas sin área asignada («Sin clasificar»)'}.
+            {canMutate
+              ? ' Puede moverlas en grupo a un área real o volver a importar su libro en modo Fusionar.'
+              : ' Pida al administrador que las reubique en un área real.'}
+          </MessageBarBody>
+          {canMutate && (
+            <MessageBarActions>
+              <Button
+                size="small"
+                appearance="primary"
+                onClick={() => {
+                  setReclassifyArea(areaCatalogOpts[0] ?? '');
+                  setReclassifyOpen(true);
+                }}
+              >
+                Reclasificar en grupo
+              </Button>
+            </MessageBarActions>
+          )}
         </MessageBar>
       )}
 
@@ -1105,18 +1131,6 @@ export function PlantillaPage() {
               ))}
             </Dropdown>
 
-            <Input
-              size="small"
-              aria-label="Filtrar por cargo"
-              placeholder="Cargo…"
-              value={filterCargo}
-              onChange={(_, d) => {
-                setFilterCargo(d.value);
-                setPage(1);
-              }}
-              style={{ width: '112px' }}
-            />
-
             <Dropdown
               size="small"
               aria-label="Filtrar por estado de plaza"
@@ -1205,7 +1219,7 @@ export function PlantillaPage() {
             </div>
             <Divider />
             <Text weight="semibold" size={200} style={{ color: tokens.colorNeutralForeground3 }}>
-              Mostrar nombre completo en vez del código en vez del código
+              Mostrar nombre completo en vez del código
             </Text>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(240px,1fr))', gap: '2px 16px' }}>
             {ALT_NAME_COLUMNS.map((ac) => (
@@ -1497,6 +1511,72 @@ export function PlantillaPage() {
                 }}
               >
                 Eliminar definitivamente
+              </Button>
+            </DialogActions>
+          </DialogBody>
+        </DialogSurface>
+      </Dialog>
+      <Dialog open={reclassifyOpen} onOpenChange={(_, d) => !d.open && !reclassifyBusy && setReclassifyOpen(false)}>
+        <DialogSurface style={{ maxWidth: '460px' }}>
+          <DialogBody>
+            <DialogTitle>Reclasificar plazas sin área</DialogTitle>
+            <DialogContent style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+              <Text size={200} style={{ color: tokens.colorNeutralForeground2 }}>
+                Se moverán <strong>{unclassifiedWorkers.length}</strong> plazas actualmente en «Sin clasificar» al área que elija. No se perderá ningún otro dato.
+              </Text>
+              <Field label="Área de destino">
+                <Dropdown
+                  value={reclassifyArea || 'Seleccione un área…'}
+                  selectedOptions={reclassifyArea ? [reclassifyArea] : []}
+                  onOptionSelect={(_, d) => d.optionValue && setReclassifyArea(d.optionValue)}
+                >
+                  {areaCatalogOpts.map((a) => (
+                    <Option key={a} value={a}>
+                      {a}
+                    </Option>
+                  ))}
+                </Dropdown>
+              </Field>
+            </DialogContent>
+            <DialogActions>
+              <Button appearance="secondary" disabled={reclassifyBusy} onClick={() => setReclassifyOpen(false)}>
+                Cancelar
+              </Button>
+              <Button
+                appearance="primary"
+                disabled={reclassifyBusy || !reclassifyArea.trim()}
+                onClick={async () => {
+                  if (!reclassifyArea.trim() || !currentMonthId) return;
+                  setReclassifyBusy(true);
+                  try {
+                    const ids = unclassifiedWorkers.map((w) => w.id);
+                    const moved = await dataAdapter.bulkReclassifyWorkers(
+                      currentMonthId,
+                      ids,
+                      reclassifyArea.trim(),
+                      undefined
+                    );
+                    await qc.invalidateQueries({ queryKey: ['workers'] });
+                    await qc.invalidateQueries({ queryKey: ['audit'] });
+                    await qc.invalidateQueries({ queryKey: ['dashboard'] });
+                    setReclassifyOpen(false);
+                    pushBanner({
+                      intent: 'success',
+                      title: 'Plazas reclasificadas',
+                      body: `Se asignó el área «${reclassifyArea.trim()}» a ${moved} plazas.`,
+                    });
+                  } catch (err) {
+                    pushBanner({
+                      intent: 'error',
+                      title: 'No se pudo reclasificar',
+                      body: err instanceof Error ? err.message : 'Intente nuevamente.',
+                    });
+                  } finally {
+                    setReclassifyBusy(false);
+                  }
+                }}
+              >
+                {reclassifyBusy ? 'Moviendo…' : 'Mover plazas'}
               </Button>
             </DialogActions>
           </DialogBody>

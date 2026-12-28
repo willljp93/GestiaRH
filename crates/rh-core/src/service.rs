@@ -1,4 +1,4 @@
-use chrono::{NaiveDate, Utc};
+use chrono::{Datelike, NaiveDate, Utc, Weekday};
 use rusqlite::{params, Connection};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
@@ -12,8 +12,9 @@ use crate::models::{
     ApprovedPosition, ApprovedPositionSummaryRow, ApprovedPositionsOverview, BackupInfo,
     CatalogItem, ComparisonEstamentoRow, ComparisonMovement, ComparisonReport, DashboardChartData,
     DashboardChartPoint, DashboardFilter, DashboardKpiValue, DashboardSummaryResponse,
-    DashboardWidget, FieldType, GroupSummary, MonthRecord, SalaryScale, SchemaColumn, UserAccount,
-    WindowStateConfig, WorkerPageResult, WorkerQuery, WorkerRecord,
+    DashboardWidget, FieldType, GroupSummary, MonthRecord, ReportTemplate, Role, SalaryScale,
+    SchemaColumn, UserAccount, VacationRecord, WindowStateConfig, WorkerExtraProfile,
+    WorkerPageResult, WorkerQuery, WorkerRecord,
 };
 use crate::money::MoneyCents;
 
@@ -2352,6 +2353,39 @@ fn worker_matches_widget_filter(w: &WorkerRecord, fk: &str, fv: &str) -> bool {
     }
 }
 
+fn parse_salary_group_number(raw: &str) -> Option<u32> {
+    let clean = raw.trim().to_uppercase();
+    if clean.is_empty() || clean.eq_ignore_ascii_case("SIN CLASIFICAR") {
+        return None;
+    }
+    let rest = clean
+        .strip_prefix("GRUPO")
+        .map(str::trim)
+        .unwrap_or(&clean);
+    if let Ok(n) = rest.parse::<u32>() {
+        return (n > 0).then_some(n);
+    }
+    let mut total: u32 = 0;
+    let mut prev: u32 = 0;
+    for ch in rest.chars().rev() {
+        let val = match ch {
+            'I' => 1,
+            'V' => 5,
+            'X' => 10,
+            'L' => 50,
+            'C' => 100,
+            _ => return None,
+        };
+        if val < prev {
+            total = total.saturating_sub(val);
+        } else {
+            total += val;
+            prev = val;
+        }
+    }
+    (total > 0).then_some(total)
+}
+
 pub fn compute_dashboard_summary(
     conn: &Connection,
     month_id: &str,
@@ -2432,6 +2466,19 @@ pub fn compute_dashboard_summary(
                     }
                     _ => row.estamento.as_str(),
                 };
+                if group_key == "grupo" {
+                    let trimmed = key.trim();
+                    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("Sin clasificar") {
+                        continue;
+                    }
+                    let label = if let Some(n) = parse_salary_group_number(trimmed) {
+                        format!("Grupo {n}")
+                    } else {
+                        trimmed.to_string()
+                    };
+                    buckets.entry(label).or_default().push(*row);
+                    continue;
+                }
                 let clean = if key.trim().is_empty() {
                     "Sin clasificar".to_string()
                 } else {
@@ -2440,7 +2487,7 @@ pub fn compute_dashboard_summary(
                 buckets.entry(clean).or_default().push(*row);
             }
             let is_money = w.metric == "sum" || w.metric == "avg";
-            let points = buckets
+            let mut points: Vec<DashboardChartPoint> = buckets
                 .into_iter()
                 .map(|(label, slice)| {
                     let raw = eval_metric_for_slice(w, &slice);
@@ -2456,6 +2503,13 @@ pub fn compute_dashboard_summary(
                     }
                 })
                 .collect();
+            if group_key == "grupo" {
+                points.sort_by(|a, b| {
+                    let na = parse_salary_group_number(&a.label).unwrap_or(u32::MAX);
+                    let nb = parse_salary_group_number(&b.label).unwrap_or(u32::MAX);
+                    na.cmp(&nb).then_with(|| a.label.cmp(&b.label))
+                });
+            }
             charts.push(DashboardChartData {
                 widget_id: w.id.clone(),
                 points,
@@ -2887,4 +2941,258 @@ pub fn save_window_state(conn: &Connection, state: &WindowStateConfig) -> RhResu
         params![json],
     )?;
     Ok(())
+}
+
+fn validate_optional_iso_date(raw: &str, label: &str) -> RhResult<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(String::new());
+    }
+    NaiveDate::parse_from_str(trimmed, "%Y-%m-%d").map_err(|_| {
+        RhError::Validation(format!(
+            "Fecha inválida en {label}: '{trimmed}'. Use el formato AAAA-MM-DD."
+        ))
+    })?;
+    Ok(trimmed.to_string())
+}
+
+pub fn list_vacaciones(conn: &Connection) -> RhResult<Vec<VacationRecord>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, ci, nombre, area, fecha_inicio, dias, estado, motivo, created_at, updated_at
+         FROM vacaciones
+         ORDER BY fecha_inicio ASC, nombre ASC",
+    )?;
+    let rows = stmt
+        .query_map([], |r| {
+            Ok(VacationRecord {
+                id: r.get(0)?,
+                ci: r.get(1)?,
+                nombre: r.get(2)?,
+                area: r.get(3)?,
+                fecha_inicio: r.get(4)?,
+                dias: r.get(5)?,
+                estado: r.get(6)?,
+                motivo: r.get(7)?,
+                created_at: r.get(8)?,
+                updated_at: r.get(9)?,
+            })
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(rows)
+}
+
+pub fn save_vacacion(
+    conn: &Connection,
+    actor: &UserAccount,
+    item: VacationRecord,
+) -> RhResult<Vec<VacationRecord>> {
+    require_admin(actor)?;
+    let ci = item.ci.trim();
+    if ci.is_empty() {
+        return Err(RhError::Validation(
+            "El carné o identificador del trabajador es obligatorio.".into(),
+        ));
+    }
+    let fecha_inicio = item.fecha_inicio.trim();
+    let start_date = NaiveDate::parse_from_str(fecha_inicio, "%Y-%m-%d").map_err(|_| {
+        RhError::Validation("La fecha de inicio de vacaciones no es válida.".into())
+    })?;
+    if start_date.weekday() == Weekday::Sun {
+        return Err(RhError::Validation(
+            "Las vacaciones deben comenzar en día laborable (no domingo).".into(),
+        ));
+    }
+    if !matches!(item.dias, 7 | 10 | 15 | 20 | 30) {
+        return Err(RhError::Validation(
+            "La duración debe ser de 30, 20, 15, 10 o 7 días naturales.".into(),
+        ));
+    }
+    let estado = item.estado.trim();
+    if !matches!(
+        estado,
+        "Solicitado" | "Aprobado" | "Disfrutado" | "Pospuesto"
+    ) {
+        return Err(RhError::Validation("Estado de vacaciones no válido.".into()));
+    }
+    let id = if item.id.trim().is_empty() {
+        format!("vac-{}", Uuid::new_v4())
+    } else {
+        item.id.trim().to_string()
+    };
+    let now = Utc::now().to_rfc3339();
+    let created = if item.created_at.trim().is_empty() {
+        now.clone()
+    } else {
+        item.created_at.trim().to_string()
+    };
+    conn.execute(
+        "INSERT INTO vacaciones (
+            id, ci, nombre, area, fecha_inicio, dias, estado, motivo, created_at, updated_at
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+         ON CONFLICT(id) DO UPDATE SET
+            ci = excluded.ci,
+            nombre = excluded.nombre,
+            area = excluded.area,
+            fecha_inicio = excluded.fecha_inicio,
+            dias = excluded.dias,
+            estado = excluded.estado,
+            motivo = excluded.motivo,
+            updated_at = excluded.updated_at",
+        params![
+            id,
+            ci,
+            item.nombre.trim(),
+            item.area.trim(),
+            fecha_inicio,
+            item.dias,
+            estado,
+            item.motivo.trim(),
+            created,
+            now
+        ],
+    )?;
+    list_vacaciones(conn)
+}
+
+pub fn delete_vacacion(
+    conn: &Connection,
+    actor: &UserAccount,
+    id: &str,
+) -> RhResult<Vec<VacationRecord>> {
+    require_admin(actor)?;
+    conn.execute("DELETE FROM vacaciones WHERE id = ?1", params![id.trim()])?;
+    list_vacaciones(conn)
+}
+
+pub fn list_worker_extra_profiles(conn: &Connection) -> RhResult<Vec<WorkerExtraProfile>> {
+    let mut stmt = conn.prepare(
+        "SELECT ci, fecha_nacimiento, fecha_ingreso
+         FROM worker_profiles
+         WHERE trim(fecha_nacimiento) <> '' OR trim(fecha_ingreso) <> ''
+         ORDER BY ci ASC",
+    )?;
+    let rows = stmt
+        .query_map([], |r| {
+            Ok(WorkerExtraProfile {
+                ci: r.get(0)?,
+                fecha_nacimiento: r.get(1)?,
+                fecha_ingreso: r.get(2)?,
+            })
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(rows)
+}
+
+pub fn save_worker_extra_profile(
+    conn: &Connection,
+    actor: &UserAccount,
+    profile: WorkerExtraProfile,
+) -> RhResult<Vec<WorkerExtraProfile>> {
+    require_admin(actor)?;
+    let ci = profile.ci.trim();
+    if ci.is_empty() {
+        return Err(RhError::Validation(
+            "Falta el identificador del trabajador para guardar sus fechas.".into(),
+        ));
+    }
+    let fnac = validate_optional_iso_date(&profile.fecha_nacimiento, "fecha de nacimiento")?;
+    let fing = validate_optional_iso_date(&profile.fecha_ingreso, "fecha de ingreso")?;
+    let now = Utc::now().to_rfc3339();
+    conn.execute(
+        "INSERT INTO worker_profiles (
+            ci, fecha_nacimiento, fecha_ingreso, updated_at
+         ) VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT(ci) DO UPDATE SET
+            fecha_nacimiento = CASE WHEN excluded.fecha_nacimiento <> ''
+                THEN excluded.fecha_nacimiento ELSE worker_profiles.fecha_nacimiento END,
+            fecha_ingreso = CASE WHEN excluded.fecha_ingreso <> ''
+                THEN excluded.fecha_ingreso ELSE worker_profiles.fecha_ingreso END,
+            updated_at = excluded.updated_at",
+        params![ci, fnac, fing, now],
+    )?;
+    list_worker_extra_profiles(conn)
+}
+
+pub fn list_report_templates(conn: &Connection) -> RhResult<Vec<ReportTemplate>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, title, config_json, created_at, updated_at
+         FROM report_templates
+         ORDER BY title ASC, updated_at DESC",
+    )?;
+    let rows = stmt
+        .query_map([], |r| {
+            Ok(ReportTemplate {
+                id: r.get(0)?,
+                title: r.get(1)?,
+                config_json: r.get(2)?,
+                created_at: r.get(3)?,
+                updated_at: r.get(4)?,
+            })
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(rows)
+}
+
+pub fn save_report_template(
+    conn: &Connection,
+    actor: &UserAccount,
+    item: ReportTemplate,
+) -> RhResult<Vec<ReportTemplate>> {
+    if actor.role != Role::Admin && !actor.can_export {
+        return Err(RhError::PermissionDenied(
+            "No tiene permiso para guardar plantillas de informes.".into(),
+        ));
+    }
+    let title = item.title.trim();
+    if title.is_empty() {
+        return Err(RhError::Validation(
+            "Escriba un nombre para la plantilla de informe.".into(),
+        ));
+    }
+    let cfg = if item.config_json.trim().is_empty() {
+        "{}".to_string()
+    } else {
+        let _: serde_json::Value = serde_json::from_str(&item.config_json).map_err(|_| {
+            RhError::Validation("La configuración de la plantilla no es válida.".into())
+        })?;
+        item.config_json.trim().to_string()
+    };
+    let id = if item.id.trim().is_empty() {
+        format!("tpl-{}", Uuid::new_v4())
+    } else {
+        item.id.trim().to_string()
+    };
+    let now = Utc::now().to_rfc3339();
+    let created = if item.created_at.trim().is_empty() {
+        now.clone()
+    } else {
+        item.created_at.trim().to_string()
+    };
+    conn.execute(
+        "INSERT INTO report_templates (id, title, config_json, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5)
+         ON CONFLICT(id) DO UPDATE SET
+            title = excluded.title,
+            config_json = excluded.config_json,
+            updated_at = excluded.updated_at",
+        params![id, title, cfg, created, now],
+    )?;
+    list_report_templates(conn)
+}
+
+pub fn delete_report_template(
+    conn: &Connection,
+    actor: &UserAccount,
+    id: &str,
+) -> RhResult<Vec<ReportTemplate>> {
+    if actor.role != Role::Admin && !actor.can_export {
+        return Err(RhError::PermissionDenied(
+            "No tiene permiso para eliminar plantillas de informes.".into(),
+        ));
+    }
+    conn.execute(
+        "DELETE FROM report_templates WHERE id = ?1",
+        params![id.trim()],
+    )?;
+    list_report_templates(conn)
 }

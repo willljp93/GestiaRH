@@ -559,3 +559,30 @@ export type IndicatorKey =
   | 'auditoria';
 
 export type IndicatorDisplayMode = 'tag' | 'column' | 'hidden';
+
+export interface VacationRecord {
+  id: string;
+  ci: string;
+  nombre: string;
+  area: string;
+  fechaInicio: string;
+  dias: number;
+  estado: 'Solicitado' | 'Aprobado' | 'Disfrutado' | 'Pospuesto';
+  motivo: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface WorkerExtraProfile {
+  ci: string;
+  fechaNacimiento: string;
+  fechaIngreso: string;
+}
+
+export interface ReportTemplate {
+  id: string;
+  title: string;
+  configJson: string;
+  createdAt?: string;
+  updatedAt?: string;
+}

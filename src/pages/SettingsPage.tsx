@@ -171,66 +171,141 @@ export function SettingsPage({ onOpenPasswordDialog }: SettingsPageProps) {
           </Text>
         </div>
 
-      <div className={styles.gridTwo}>
-        {/* Mi Perfil y Cuenta (todos los roles) */}
-        <Card className={styles.card}>
+      <div className={styles.stack} style={{ gap: '12px' }}>
+        {/* 1. Configuración institucional, inicio de sesión y tarjetas */}
+        <Card className={styles.card} style={{ padding: '16px', gap: '12px' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <PersonRegular fontSize={20} style={{ color: tokens.colorBrandForeground1 }} />
+            <ShieldCheckmarkRegular fontSize={20} style={{ color: tokens.colorBrandForeground1 }} />
             <Text size={400} weight="semibold">
-              Mi perfil y cuenta
+              Configuración institucional, inicio de sesión y tarjetas
             </Text>
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: '14px', flexWrap: 'wrap' }}>
-            <Avatar
-              size={64}
-              name={sessionUser?.displayName || sessionUser?.username || 'Usuario'}
-              image={sessionUser?.avatarData ? { src: sessionUser.avatarData } : undefined}
-            />
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', flex: 1 }}>
-              <Text size={400} weight="semibold">
-                {sessionUser?.displayName}
-              </Text>
-              <Text size={200} className="mono-num" style={{ color: tokens.colorNeutralForeground3 }}>
-                @{sessionUser?.username}
-              </Text>
-              <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-                <Badge appearance="tint" color={isAdmin ? 'brand' : 'subtle'}>
-                  {isAdmin ? 'Administrador' : 'Solo lectura'}
-                </Badge>
-                {!isAdmin && (
-                  <Badge appearance="outline" color={sessionUser?.canExport ? 'success' : 'subtle'}>
-                    {sessionUser?.canExport ? 'Exportación permitida' : 'Sin exportación'}
-                  </Badge>
-                )}
+          {isAdmin ? (
+            <>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '12px', alignItems: 'end' }}>
+                <Field label="Nombre visible de la institución">
+                  <Input
+                    value={sysDraft.institutionName}
+                    onChange={(_, d) => setSysDraft((s) => ({ ...s, institutionName: d.value }))}
+                  />
+                </Field>
+                <Field label="Estilo de pantalla de inicio de sesión">
+                  <Dropdown
+                    value={
+                      sysDraft.loginPickerEnabled
+                        ? 'Login estilo Windows (tarjetas de perfiles)'
+                        : 'Login clásico (usuario y contraseña)'
+                    }
+                    selectedOptions={[sysDraft.loginPickerEnabled ? 'windows' : 'classic']}
+                    onOptionSelect={(_, d) =>
+                      d.optionValue &&
+                      setSysDraft((s) => ({
+                        ...s,
+                        loginPickerEnabled: d.optionValue === 'windows',
+                      }))
+                    }
+                  >
+                    <Option value="classic">Login clásico (usuario y contraseña)</Option>
+                    <Option value="windows">Login estilo Windows (tarjetas de perfiles)</Option>
+                  </Dropdown>
+                </Field>
+                <Switch
+                  checked={sysDraft.showAvatarsInLogin}
+                  disabled={!sysDraft.loginPickerEnabled}
+                  label="Mostrar fotos circulares al iniciar sesión"
+                  onChange={(_, d) =>
+                    setSysDraft((s) => ({ ...s, showAvatarsInLogin: d.checked }))
+                  }
+                />
               </div>
-            </div>
-          </div>
 
-          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-            <Button
-              size="small"
-              appearance="primary"
-              icon={<CameraRegular />}
-              onClick={() => setAvatarOpen(true)}
-            >
-              Cambiar foto circular…
-            </Button>
-            {IS_TAURI_RUNTIME && (
-              <Button
-                size="small"
-                appearance="outline"
-                icon={<KeyRegular />}
-                onClick={onOpenPasswordDialog}
-              >
-                Cambiar mi contraseña
-              </Button>
-            )}
-          </div>
+              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
+                <Button
+                  appearance="primary"
+                  size="small"
+                  icon={<CheckmarkRegular />}
+                  disabled={saveSystemSettings.isPending}
+                  onClick={async () => {
+                    try {
+                      await saveSystemSettings.mutateAsync(sysDraft);
+                      pushBanner({
+                        intent: 'success',
+                        title: 'Configuración institucional guardada',
+                        body: 'Los ajustes de acceso e institución se aplicaron correctamente.',
+                      });
+                    } catch (err) {
+                      pushBanner({
+                        intent: 'error',
+                        title: 'Error guardando ajustes',
+                        body: err instanceof Error ? err.message : 'No se pudieron guardar los ajustes.',
+                      });
+                    }
+                  }}
+                >
+                  Guardar configuración de acceso
+                </Button>
+
+                <Divider vertical style={{ height: '24px' }} />
+
+                <Input
+                  size="small"
+                  type="number"
+                  className="mono-num"
+                  value={reseqYear}
+                  onChange={(_, d) => setReseqYear(d.value)}
+                  style={{ width: '88px' }}
+                  aria-label="Año a reajustar"
+                />
+                <Button
+                  size="small"
+                  appearance="outline"
+                  icon={<ArrowClockwiseRegular />}
+                  disabled={reseqBusy}
+                  onClick={async () => {
+                    const y = Number.parseInt(reseqYear, 10);
+                    if (!Number.isFinite(y) || y < 2000 || y > 2100) {
+                      pushBanner({
+                        intent: 'error',
+                        title: 'Año inválido',
+                        body: 'Indique un año entre 2000 y 2100.',
+                      });
+                      return;
+                    }
+                    setReseqBusy(true);
+                    try {
+                      const updated = await dataAdapter.resequenceCardIds(y);
+                      qc.invalidateQueries({ queryKey: ['workers'] });
+                      qc.invalidateQueries({ queryKey: ['audit'] });
+                      pushBanner({
+                        intent: 'success',
+                        title: `Tarjetas reajustadas (${y})`,
+                        body: `Se renumeraron ${updated} plazas ocupadas de meses abiertos en orden consecutivo.`,
+                      });
+                    } catch (err) {
+                      pushBanner({
+                        intent: 'error',
+                        title: 'No se pudieron reajustar tarjetas',
+                        body: err instanceof Error ? err.message : 'Error reajustando números de tarjeta.',
+                      });
+                    } finally {
+                      setReseqBusy(false);
+                    }
+                  }}
+                >
+                  Reajustar consecutivos del año
+                </Button>
+              </div>
+            </>
+          ) : (
+            <Text size={200} style={{ color: tokens.colorNeutralForeground2 }}>
+              Institución activa: <strong>{sysDraft.institutionName}</strong>. Solo el administrador puede cambiar el nombre del centro, el estilo de acceso o la numeración de tarjetas.
+            </Text>
+          )}
         </Card>
 
-        {/* Apariencia y Comportamiento Local (todos los roles) */}
-        <Card className={styles.card}>
+        {/* 2. Apariencia y notificaciones */}
+        <Card className={styles.card} style={{ padding: '16px', gap: '12px' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
             <ColorRegular fontSize={20} style={{ color: tokens.colorBrandForeground1 }} />
             <Text size={400} weight="semibold">
@@ -238,7 +313,7 @@ export function SettingsPage({ onOpenPasswordDialog }: SettingsPageProps) {
             </Text>
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '12px' }}>
             <Field label="Tema visual">
               <Dropdown
                 size="small"
@@ -271,9 +346,29 @@ export function SettingsPage({ onOpenPasswordDialog }: SettingsPageProps) {
                 ))}
               </Dropdown>
             </Field>
+
+            <Field label="Paleta de colores del Resumen">
+              <Dropdown
+                size="small"
+                value={
+                  DASHBOARD_PALETTE_OPTIONS.find((o) => o.value === dashboardColorPreset)?.label ??
+                  'Seguir color de acento'
+                }
+                selectedOptions={[dashboardColorPreset]}
+                onOptionSelect={(_, d) =>
+                  d.optionValue && setDashboardColorPreset(d.optionValue as DashboardColorPreset)
+                }
+              >
+                {DASHBOARD_PALETTE_OPTIONS.map((o) => (
+                  <Option key={o.value} value={o.value}>
+                    {o.label}
+                  </Option>
+                ))}
+              </Dropdown>
+            </Field>
           </div>
 
-          <Field label="Color de acento global">
+          <Field label="Color principal">
             <div className={styles.swatches}>
               {(Object.keys(ACCENT_LABELS) as AccentPreset[]).map((preset) => (
                 <Button
@@ -299,26 +394,6 @@ export function SettingsPage({ onOpenPasswordDialog }: SettingsPageProps) {
             </div>
           </Field>
 
-          <Field label="Paleta de colores del Resumen">
-            <Dropdown
-              size="small"
-              value={
-                DASHBOARD_PALETTE_OPTIONS.find((o) => o.value === dashboardColorPreset)?.label ??
-                'Seguir color de acento'
-              }
-              selectedOptions={[dashboardColorPreset]}
-              onOptionSelect={(_, d) =>
-                d.optionValue && setDashboardColorPreset(d.optionValue as DashboardColorPreset)
-              }
-            >
-              {DASHBOARD_PALETTE_OPTIONS.map((o) => (
-                <Option key={o.value} value={o.value}>
-                  {o.label}
-                </Option>
-              ))}
-            </Dropdown>
-          </Field>
-
           <div style={{ display: 'flex', gap: '16px', flexWrap: 'wrap' }}>
             <Switch
               checked={zebraRows}
@@ -336,34 +411,33 @@ export function SettingsPage({ onOpenPasswordDialog }: SettingsPageProps) {
           <Text size={200} weight="semibold" style={{ color: tokens.colorNeutralForeground3 }}>
             Encabezado y pie de las tablas
           </Text>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '10px' }}>
-            <Field label="Color de fondo del encabezado">
-              <input type="color" aria-label="Elegir color" value={tableStyle.headerBackground || '#e8eef2'} onChange={(e) => setTableStyle({ headerBackground: e.target.value })} style={{ width: "64px", height: "32px", padding: 0, border: "none", background: "transparent", cursor: "pointer" }} />
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: '12px' }}>
+            <Field label="Fondo del encabezado">
+              <input type="color" aria-label="Elegir color de fondo del encabezado" value={tableStyle.headerBackground || '#e8eef2'} onChange={(e) => setTableStyle({ headerBackground: e.target.value })} style={{ width: '64px', height: '32px', padding: 0, border: 'none', background: 'transparent', cursor: 'pointer' }} />
             </Field>
-            <Field label="Tamaño del texto del encabezado">
+            <Field label="Texto del encabezado (px)">
               <Input size="small" type="number" min={11} max={18} value={String(tableStyle.headerFontSize)} onChange={(_, d) => setTableStyle({ headerFontSize: Math.min(18, Math.max(11, Number(d.value) || 12)) })} />
             </Field>
-            <Field label="Color de fondo del pie">
-              <input type="color" aria-label="Elegir color" value={tableStyle.footerBackground || '#eef2f5'} onChange={(e) => setTableStyle({ footerBackground: e.target.value })} style={{ width: "64px", height: "32px", padding: 0, border: "none", background: "transparent", cursor: "pointer" }} />
+            <Field label="Fondo del pie">
+              <input type="color" aria-label="Elegir color de fondo del pie" value={tableStyle.footerBackground || '#eef2f5'} onChange={(e) => setTableStyle({ footerBackground: e.target.value })} style={{ width: '64px', height: '32px', padding: 0, border: 'none', background: 'transparent', cursor: 'pointer' }} />
             </Field>
-            <Field label="Tamaño del texto del pie">
+            <Field label="Texto del pie (px)">
               <Input size="small" type="number" min={11} max={18} value={String(tableStyle.footerFontSize)} onChange={(_, d) => setTableStyle({ footerFontSize: Math.min(18, Math.max(11, Number(d.value) || 13)) })} />
             </Field>
           </div>
-          <div style={{ display: 'flex', gap: '16px', flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', gap: '12px 20px', flexWrap: 'wrap' }}>
             <Switch checked={tableStyle.headerBold} label="Encabezado en negrita" onChange={(_, d) => setTableStyle({ headerBold: d.checked })} />
             <Switch checked={tableStyle.headerItalic} label="Encabezado en cursiva" onChange={(_, d) => setTableStyle({ headerItalic: d.checked })} />
             <Switch checked={tableStyle.footerBold} label="Pie en negrita" onChange={(_, d) => setTableStyle({ footerBold: d.checked })} />
             <Switch checked={tableStyle.footerItalic} label="Pie en cursiva" onChange={(_, d) => setTableStyle({ footerItalic: d.checked })} />
-            <Switch checked={tableStyle.showFooterCount} label="Mostrar conteo de registros en el pie" onChange={(_, d) => setTableStyle({ showFooterCount: d.checked })} />
-            <Switch checked={tableStyle.showFooterTotal} label="Mostrar total en el pie" onChange={(_, d) => setTableStyle({ showFooterTotal: d.checked })} />
+            <Switch checked={tableStyle.showFooterCount} label="Conteo en el pie" onChange={(_, d) => setTableStyle({ showFooterCount: d.checked })} />
+            <Switch checked={tableStyle.showFooterTotal} label="Total en el pie" onChange={(_, d) => setTableStyle({ showFooterTotal: d.checked })} />
           </div>
           <Button size="small" appearance="subtle" style={{ width: 'fit-content' }} onClick={() => setTableStyle({ ...DEFAULT_TABLE_STYLE })}>
             Restablecer estilo de tablas
           </Button>
 
           <Divider />
-
           <Text size={200} weight="semibold" style={{ color: tokens.colorNeutralForeground3 }}>
             Vista previa en vivo
           </Text>
@@ -403,133 +477,66 @@ export function SettingsPage({ onOpenPasswordDialog }: SettingsPageProps) {
             ))}
           </div>
         </Card>
-      </div>
 
-      {/* Configuración institucional, inicio de sesión y consecutivos */}
-      {isAdmin && (
-        <Card className={styles.card}>
+        {/* 3. Mi perfil y cuenta */}
+        <Card className={styles.card} style={{ padding: '16px', gap: '12px' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <ShieldCheckmarkRegular fontSize={20} style={{ color: tokens.colorBrandForeground1 }} />
+            <PersonRegular fontSize={20} style={{ color: tokens.colorBrandForeground1 }} />
             <Text size={400} weight="semibold">
-              Configuración institucional, inicio de sesión y tarjetas
+              Mi perfil y cuenta
             </Text>
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '12px', alignItems: 'end' }}>
-            <Field label="Nombre visible de la institución">
-              <Input
-                value={sysDraft.institutionName}
-                onChange={(_, d) => setSysDraft((s) => ({ ...s, institutionName: d.value }))}
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '16px', flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+              <Avatar
+                size={56}
+                name={sessionUser?.displayName || sessionUser?.username || 'Usuario'}
+                image={sessionUser?.avatarData ? { src: sessionUser.avatarData } : undefined}
               />
-            </Field>
-            <Field label="Estilo de pantalla de inicio de sesión">
-              <Dropdown
-                value={
-                  sysDraft.loginPickerEnabled
-                    ? 'Login estilo Windows (tarjetas de perfiles)'
-                    : 'Login clásico (usuario y contraseña)'
-                }
-                selectedOptions={[sysDraft.loginPickerEnabled ? 'windows' : 'classic']}
-                onOptionSelect={(_, d) =>
-                  d.optionValue &&
-                  setSysDraft((s) => ({
-                    ...s,
-                    loginPickerEnabled: d.optionValue === 'windows',
-                  }))
-                }
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                <Text size={400} weight="semibold">
+                  {sessionUser?.displayName}
+                </Text>
+                <Text size={200} className="mono-num" style={{ color: tokens.colorNeutralForeground3 }}>
+                  @{sessionUser?.username}
+                </Text>
+                <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                  <Badge appearance="tint" color={isAdmin ? 'brand' : 'subtle'}>
+                    {isAdmin ? 'Administrador' : 'Solo lectura'}
+                  </Badge>
+                  {!isAdmin && (
+                    <Badge appearance="outline" color={sessionUser?.canExport ? 'success' : 'subtle'}>
+                      {sessionUser?.canExport ? 'Exportación permitida' : 'Sin exportación'}
+                    </Badge>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+              <Button
+                size="small"
+                appearance="primary"
+                icon={<CameraRegular />}
+                onClick={() => setAvatarOpen(true)}
               >
-                <Option value="classic">Login clásico (usuario y contraseña)</Option>
-                <Option value="windows">Login estilo Windows (tarjetas de perfiles)</Option>
-              </Dropdown>
-            </Field>
-            <Switch
-              checked={sysDraft.showAvatarsInLogin}
-              disabled={!sysDraft.loginPickerEnabled}
-              label="Mostrar fotos circulares en el login estilo Windows"
-              onChange={(_, d) =>
-                setSysDraft((s) => ({ ...s, showAvatarsInLogin: d.checked }))
-              }
-            />
-          </div>
-
-          <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', alignItems: 'center' }}>
-            <Button
-              appearance="primary"
-              size="small"
-              icon={<CheckmarkRegular />}
-              disabled={saveSystemSettings.isPending}
-              onClick={async () => {
-                try {
-                  await saveSystemSettings.mutateAsync(sysDraft);
-                  pushBanner({
-                    intent: 'success',
-                    title: 'Configuración institucional guardada',
-                    body: 'Los ajustes de acceso e institución se aplicaron correctamente.',
-                  });
-                } catch (err) {
-                  pushBanner({
-                    intent: 'error',
-                    title: 'Error guardando ajustes',
-                    body: err instanceof Error ? err.message : 'No se pudieron guardar los ajustes.',
-                  });
-                }
-              }}
-            >
-              Guardar configuración de acceso
-            </Button>
-
-            <Divider vertical style={{ height: '24px' }} />
-
-            <Input
-              size="small"
-              type="number"
-              className="mono-num"
-              value={reseqYear}
-              onChange={(_, d) => setReseqYear(d.value)}
-              style={{ width: '90px' }}
-              aria-label="Año a reajustar"
-            />
-            <Button
-              size="small"
-              appearance="outline"
-              icon={<ArrowClockwiseRegular />}
-              disabled={reseqBusy}
-              onClick={async () => {
-                const y = Number.parseInt(reseqYear, 10);
-                if (!Number.isFinite(y) || y < 2000 || y > 2100) {
-                  pushBanner({
-                    intent: 'error',
-                    title: 'Año inválido',
-                    body: 'Indique un año entre 2000 y 2100.',
-                  });
-                  return;
-                }
-                setReseqBusy(true);
-                try {
-                  const updated = await dataAdapter.resequenceCardIds(y);
-                  qc.invalidateQueries({ queryKey: ['workers'] });
-                  qc.invalidateQueries({ queryKey: ['audit'] });
-                  pushBanner({
-                    intent: 'success',
-                    title: `Tarjetas RRHH reajustadas (${y})`,
-                    body: `Se renumeraron ${updated} plazas ocupadas de meses abiertos en orden consecutivo.`,
-                  });
-                } catch (err) {
-                  pushBanner({
-                    intent: 'error',
-                    title: 'No se pudieron reajustar tarjetas',
-                    body: err instanceof Error ? err.message : 'Error reajustando IDs.',
-                  });
-                } finally {
-                  setReseqBusy(false);
-                }
-              }}
-            >
-              Reajustar consecutivos del año
-            </Button>
+                Cambiar foto circular…
+              </Button>
+              {IS_TAURI_RUNTIME && (
+                <Button
+                  size="small"
+                  appearance="outline"
+                  icon={<KeyRegular />}
+                  onClick={onOpenPasswordDialog}
+                >
+                  Cambiar mi contraseña
+                </Button>
+              )}
+            </div>
           </div>
         </Card>
-      )}
+      </div>
 
       <AvatarCropModal
         open={avatarOpen}
@@ -544,8 +551,8 @@ export function SettingsPage({ onOpenPasswordDialog }: SettingsPageProps) {
             intent: 'success',
             title: 'Foto de perfil actualizada',
             body: dataUrl
-              ? 'Su avatar circular se guardó correctamente.'
-              : 'Se restableció el avatar por iniciales.',
+              ? 'Su foto circular se guardó correctamente.'
+              : 'Se restableció el círculo con sus iniciales.',
           });
         }}
       />

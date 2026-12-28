@@ -1,8 +1,60 @@
-import { useMemo, useState } from 'react';
-import { Button, Card, Checkbox, Dropdown, Input, Option, Text, tokens } from '@fluentui/react-components';
-import { dataAdapter } from '../api/adapter';
-import { useAuditQuery, useMonthsQuery, useSystemUiSettingsQuery, useWorkersQuery } from '../api/hooks';
-import type { WorkerRecord } from '../api/types';
+import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import {
+  Badge,
+  Button,
+  Card,
+  Checkbox,
+  Dialog,
+  DialogActions,
+  DialogBody,
+  DialogContent,
+  DialogSurface,
+  DialogTitle,
+  Dropdown,
+  Input,
+  MessageBar,
+  MessageBarBody,
+  MessageBarTitle,
+  Option,
+  Text,
+  tokens,
+} from '@fluentui/react-components';
+import {
+  AlertRegular,
+  ArrowDownloadRegular,
+  BoardRegular,
+  CalendarMonthRegular,
+  ChevronDownRegular,
+  ChevronRightRegular,
+  DeleteRegular,
+  DismissRegular,
+  DocumentPdfRegular,
+  EyeRegular,
+  KeyRegular,
+  PeopleTeamRegular,
+  PrintRegular,
+  SaveRegular,
+  ShieldCheckmarkRegular,
+  WarningRegular,
+} from '@fluentui/react-icons';
+import { dataAdapter, IS_TAURI_RUNTIME } from '../api/adapter';
+import {
+  qk,
+  useAuditQuery,
+  useDeleteReportTemplateMutation,
+  useDeleteVacacionMutation,
+  useMonthsQuery,
+  useReportTemplatesQuery,
+  useSaveReportTemplateMutation,
+  useSaveVacacionMutation,
+  useSaveWorkerExtraProfileMutation,
+  useSystemUiSettingsQuery,
+  useVacacionesQuery,
+  useWorkerExtraProfilesQuery,
+  useWorkersQuery,
+} from '../api/hooks';
+import type { ReportTemplate, VacationRecord, WorkerRecord } from '../api/types';
 import { useAppStore } from '../store/useAppStore';
 import { formatCubanCents } from '../utils/format';
 
@@ -15,212 +67,1676 @@ function useActiveWorkers() {
   const { data: workers = [] } = useWorkersQuery(month?.monthId ?? '');
   const { data: systemUi } = useSystemUiSettingsQuery();
   const canExport = sessionUser?.role === 'admin' || Boolean(sessionUser?.canExport);
-  return { month, months, workers: workers.filter((w) => w.plazaOcupada), allWorkers: workers, institution: systemUi?.institutionName || 'GestiaRH', canExport, pushBanner, isAdmin: sessionUser?.role === 'admin' };
+  return {
+    month,
+    months,
+    workers: workers.filter((w) => w.plazaOcupada),
+    allWorkers: workers,
+    institution: systemUi?.institutionName || 'GestiaRH',
+    canExport,
+    pushBanner,
+    isAdmin: sessionUser?.role === 'admin',
+    userId: sessionUser?.id,
+  };
 }
 
 export function birthDateFromCi(ci: string, override?: string): Date | null {
-  if (override) { const d = new Date(`${override}T00:00:00`); return Number.isNaN(d.getTime()) ? null : d; }
+  if (override) {
+    const d = new Date(`${override}T00:00:00`);
+    return Number.isNaN(d.getTime()) ? null : d;
+  }
   if (!/^\d{11}$/.test(ci)) return null;
-  const yy = Number(ci.slice(0, 2)); const mm = Number(ci.slice(2, 4)); const dd = Number(ci.slice(4, 6));
-  const now = new Date(); let year = 2000 + yy; if (year > now.getFullYear()) year -= 100;
+  const yy = Number(ci.slice(0, 2));
+  const mm = Number(ci.slice(2, 4));
+  const dd = Number(ci.slice(4, 6));
+  const now = new Date();
+  let year = 2000 + yy;
+  if (year > now.getFullYear()) year -= 100;
   const d = new Date(year, mm - 1, dd);
   return d.getMonth() === mm - 1 && d.getDate() === dd ? d : null;
 }
 
-function loadJson<T>(key: string, fallback: T): T {
-  try { return JSON.parse(localStorage.getItem(key) ?? '') as T; } catch { return fallback; }
+function loadLegacyJson<T>(key: string, fallback: T): T {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return fallback;
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
 }
 
-async function downloadPdf(ctx: ReturnType<typeof useActiveWorkers>, title: string, lines: string[]) {
-  if (!ctx.canExport) { ctx.pushBanner({ intent: 'warning', title: 'Sin permiso para exportar', body: 'Pida al administrador que active la exportación en su cuenta.' }); return; }
-  const res = await dataAdapter.generateReportPdf(ctx.institution, title, `${ctx.month?.label ?? ''} · Emitido el ${new Date().toLocaleDateString('es-CU')}`, lines, `${title.replace(/\s+/g, '_')}.pdf`);
-  if (!res.cancelled) ctx.pushBanner({ intent: 'success', title: 'Informe PDF listo', body: 'Quedó guardado donde eligió, listo para imprimir.' });
+function formatGroupDisplay(grupo: string): string {
+  const clean = grupo.trim().toUpperCase();
+  if (!clean || clean.toLowerCase() === 'sin clasificar') return '—';
+  const stripped = clean.replace(/^GRUPO\s*/i, '');
+  if (/^\d+$/.test(stripped)) return `Grupo ${stripped}`;
+  const vals: Record<string, number> = { I: 1, V: 5, X: 10, L: 50, C: 100 };
+  let total = 0;
+  let prev = 0;
+  for (let i = stripped.length - 1; i >= 0; i -= 1) {
+    const v = vals[stripped[i]];
+    if (!v) return grupo;
+    if (v < prev) total -= v;
+    else {
+      total += v;
+      prev = v;
+    }
+  }
+  return total > 0 ? `Grupo ${total}` : grupo;
 }
 
-const pageStyle: React.CSSProperties = { display: 'flex', flexDirection: 'column', gap: 12, height: '100%', overflowY: 'auto', paddingRight: 4 };
-const gridStyle: React.CSSProperties = { display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(280px,1fr))', gap: 12 };
+async function downloadPdf(
+  ctx: ReturnType<typeof useActiveWorkers>,
+  title: string,
+  lines: string[]
+) {
+  if (!ctx.canExport) {
+    ctx.pushBanner({
+      intent: 'warning',
+      title: 'Sin permiso para exportar',
+      body: 'Pida al administrador que active la exportación en su cuenta.',
+    });
+    return;
+  }
+  const subtitle = `${ctx.month?.label ?? 'Periodo actual'} · Emitido el ${new Date().toLocaleDateString('es-CU')}`;
+  const res = await dataAdapter.generateReportPdf(
+    ctx.institution,
+    title,
+    subtitle,
+    lines,
+    `${title.replace(/\s+/g, '_')}.pdf`
+  );
+  if (!res.cancelled) {
+    ctx.pushBanner({
+      intent: 'success',
+      title: 'Informe PDF listo',
+      body: 'Quedó guardado donde eligió, listo para imprimir.',
+    });
+  }
+}
+
+const pageStyle: React.CSSProperties = {
+  display: 'flex',
+  flexDirection: 'column',
+  gap: 12,
+  height: '100%',
+  overflowY: 'auto',
+  paddingRight: 4,
+};
+
+const MONTH_NAMES_ES = [
+  'Enero',
+  'Febrero',
+  'Marzo',
+  'Abril',
+  'Mayo',
+  'Junio',
+  'Julio',
+  'Agosto',
+  'Septiembre',
+  'Octubre',
+  'Noviembre',
+  'Diciembre',
+];
+
+const WEEKDAYS_ES = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
+
+function daysUntilBirthday(birth: Date, today: Date): number {
+  const base = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+  const next = new Date(today.getFullYear(), birth.getMonth(), birth.getDate());
+  return Math.round((next.getTime() - base.getTime()) / 86400000);
+}
+
+function formatIsoDayKey(date: Date): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
 
 export function CumpleanosPage() {
   const ctx = useActiveWorkers();
-  const [overrides, setOverrides] = useState<Record<string, string>>(() => loadJson('gestiarh_cumpleanos', {}));
-  const today = new Date();
-  const items = ctx.workers.map((w) => ({ w, birth: birthDateFromCi(w.ci, overrides[w.ci]) })).filter((x) => x.birth) as Array<{ w: WorkerRecord; birth: Date }>;
-  const noDate = ctx.workers.filter((w) => !birthDateFromCi(w.ci, overrides[w.ci]));
-  const inDays = (d: Date, days: number) => { const t = new Date(today.getFullYear(), d.getMonth(), d.getDate()); const diff = Math.round((t.getTime() - new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime()) / 86400000); return diff >= 0 && diff < days; };
-  const groups: Array<[string, typeof items]> = [
-    ['Hoy', items.filter((x) => inDays(x.birth, 1))],
-    ['Esta semana', items.filter((x) => inDays(x.birth, 7))],
-    ['Este mes', items.filter((x) => x.birth.getMonth() === today.getMonth())],
-  ];
-  const lines = groups[2][1].sort((a, b) => a.birth.getDate() - b.birth.getDate()).map((x) => `${x.birth.getDate()} - ${x.w.nombre} (${x.w.estamento}) cumple ${today.getFullYear() - x.birth.getFullYear()} años`);
+  const qc = useQueryClient();
+  const { data: extraProfiles = [] } = useWorkerExtraProfilesQuery();
+  const saveExtraMut = useSaveWorkerExtraProfileMutation();
+  const migratedRef = useRef(false);
+  const notifiedRef = useRef(false);
+
+  const overrides = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const p of extraProfiles) {
+      if (p.fechaNacimiento) map[p.ci] = p.fechaNacimiento;
+    }
+    return map;
+  }, [extraProfiles]);
+
+  // Migración única de correcciones antiguas guardadas en el navegador
+  useEffect(() => {
+    if (!IS_TAURI_RUNTIME || !ctx.isAdmin || migratedRef.current) return;
+    migratedRef.current = true;
+    const legacy = loadLegacyJson<Record<string, string>>('gestiarh_cumpleanos', {});
+    const entries = Object.entries(legacy).filter(([k, v]) => k.trim() && /^\d{4}-\d{2}-\d{2}$/.test(v));
+    if (entries.length === 0) return;
+    void (async () => {
+      try {
+        for (const [ci, fechaNacimiento] of entries) {
+          await saveExtraMut.mutateAsync({ ci, fechaNacimiento, fechaIngreso: '' });
+        }
+        localStorage.removeItem('gestiarh_cumpleanos');
+        ctx.pushBanner({
+          intent: 'info',
+          title: 'Fechas guardadas en la base de datos',
+          body: `Se trasladaron ${entries.length} correcciones de cumpleaños.`,
+        });
+      } catch {
+        // Conserva copia local para reintentar
+      }
+    })();
+  }, [ctx.isAdmin, saveExtraMut, ctx.pushBanner]);
+
+  const today = useMemo(() => new Date(), []);
+  const year = today.getFullYear();
+  const monthIdx = today.getMonth();
+
+  const items = useMemo(() => {
+    return ctx.workers
+      .map((w) => {
+        const key = w.ci || w.id;
+        return { w, birth: birthDateFromCi(w.ci, overrides[key]) };
+      })
+      .filter((x): x is { w: WorkerRecord; birth: Date } => Boolean(x.birth));
+  }, [ctx.workers, overrides]);
+
+  const noDate = useMemo(() => {
+    return ctx.workers.filter((w) => !birthDateFromCi(w.ci, overrides[w.ci || w.id]));
+  }, [ctx.workers, overrides]);
+
+  const todayList = useMemo(
+    () =>
+      items
+        .filter((x) => daysUntilBirthday(x.birth, today) === 0)
+        .sort((a, b) => a.w.nombre.localeCompare(b.w.nombre)),
+    [items, today]
+  );
+  const soon3List = useMemo(
+    () =>
+      items
+        .filter((x) => {
+          const d = daysUntilBirthday(x.birth, today);
+          return d >= 1 && d <= 3;
+        })
+        .sort((a, b) => daysUntilBirthday(a.birth, today) - daysUntilBirthday(b.birth, today)),
+    [items, today]
+  );
+  const monthList = useMemo(
+    () =>
+      items
+        .filter((x) => x.birth.getMonth() === monthIdx)
+        .sort((a, b) => a.birth.getDate() - b.birth.getDate()),
+    [items, monthIdx]
+  );
+
+  // Avisos en la campanita el mismo día y 3 días antes (una vez por día y usuario)
+  useEffect(() => {
+    if (!ctx.userId || notifiedRef.current || items.length === 0) return;
+    const exact3 = items.filter((x) => daysUntilBirthday(x.birth, today) === 3);
+    if (todayList.length === 0 && exact3.length === 0) return;
+    const dedupeKey = `gestiarh_bday_notified_${ctx.userId}_${formatIsoDayKey(today)}`;
+    if (localStorage.getItem(dedupeKey)) {
+      notifiedRef.current = true;
+      return;
+    }
+    notifiedRef.current = true;
+    void (async () => {
+      try {
+        let updated = false;
+        if (todayList.length > 0) {
+          const names = todayList.map((x) => x.w.nombre).join(', ');
+          const data = await dataAdapter.pushNotification(
+            'info',
+            todayList.length === 1 ? 'Cumpleaños de hoy' : `${todayList.length} cumpleaños hoy`,
+            `Hoy cumplen años: ${names}.`
+          );
+          qc.setQueryData(qk.notifications(ctx.userId!), data);
+          updated = true;
+        }
+        if (exact3.length > 0) {
+          const names = exact3.map((x) => x.w.nombre).join(', ');
+          const data = await dataAdapter.pushNotification(
+            'info',
+            'Cumpleaños en 3 días',
+            `Próximamente cumplen años: ${names}.`
+          );
+          qc.setQueryData(qk.notifications(ctx.userId!), data);
+          updated = true;
+        }
+        if (updated) localStorage.setItem(dedupeKey, '1');
+      } catch {
+        // Silencioso si no hay sesión activa
+      }
+    })();
+  }, [ctx.userId, items, todayList, today, qc]);
+
+  const calendarCells = useMemo(() => {
+    const first = new Date(year, monthIdx, 1);
+    const startOffset = (first.getDay() + 6) % 7; // lunes = 0
+    const daysInMonth = new Date(year, monthIdx + 1, 0).getDate();
+    const cells: Array<{ day: number | null; list: typeof monthList }> = [];
+    for (let i = 0; i < startOffset; i += 1) cells.push({ day: null, list: [] });
+    for (let d = 1; d <= daysInMonth; d += 1) {
+      cells.push({
+        day: d,
+        list: monthList.filter((x) => x.birth.getDate() === d),
+      });
+    }
+    while (cells.length % 7 !== 0) cells.push({ day: null, list: [] });
+    return cells;
+  }, [year, monthIdx, monthList]);
+
+  const pdfLines = useMemo(() => {
+    return [
+      'TH| Día | Nombre | Área | Cumple',
+      ...monthList.map(
+        (x) =>
+          `${String(x.birth.getDate()).padStart(2, '0')} | ${x.w.nombre} | ${x.w.estamento} | ${year - x.birth.getFullYear()} años`
+      ),
+    ];
+  }, [monthList, year]);
+
+  const saveBirthDate = async (w: WorkerRecord, value: string) => {
+    if (!value) return;
+    try {
+      await saveExtraMut.mutateAsync({
+        ci: w.ci || w.id,
+        fechaNacimiento: value,
+        fechaIngreso: '',
+      });
+      ctx.pushBanner({
+        intent: 'success',
+        title: 'Fecha guardada',
+        body: `Se actualizó el cumpleaños de ${w.nombre}.`,
+      });
+    } catch (err) {
+      ctx.pushBanner({
+        intent: 'error',
+        title: 'No se pudo guardar',
+        body: err instanceof Error ? err.message : 'Verifique sus permisos e inténtelo otra vez.',
+      });
+    }
+  };
+
   return (
     <div style={pageStyle}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
-        <div><Text size={600} weight="semibold" style={{ display: 'block' }}>Cumpleaños</Text>
-        <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>La fecha sale del carné; puede corregirla a mano si hace falta.</Text></div>
-        <Button appearance="primary" disabled={!ctx.canExport} onClick={() => void downloadPdf(ctx, 'Cumpleaños del mes', lines)}>Descargar PDF del mes</Button>
+      <div
+        style={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'flex-start',
+          flexWrap: 'wrap',
+          gap: 12,
+        }}
+      >
+        <div>
+          <Text size={600} weight="semibold" style={{ display: 'block' }}>
+            Cumpleaños
+          </Text>
+          <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
+            {MONTH_NAMES_ES[monthIdx]} de {year}. La fecha sale del carné; los avisos llegan el mismo día y 3 días antes.
+          </Text>
+        </div>
+        <Button
+          appearance="primary"
+          icon={<DocumentPdfRegular />}
+          disabled={!ctx.canExport}
+          onClick={() => void downloadPdf(ctx, 'Cumpleaños del mes', pdfLines)}
+        >
+          Descargar PDF del mes
+        </Button>
       </div>
-      <div style={gridStyle}>
-        {groups.map(([label, list]) => (
-          <Card key={label} style={{ padding: 14 }}>
-            <Text size={400} weight="semibold">{label} ({list.length})</Text>
-            {list.length === 0 && <Text size={200} style={{ display: 'block', color: tokens.colorNeutralForeground3 }}>Sin cumpleaños en este periodo.</Text>}
-            {list.sort((a, b) => a.birth.getDate() - b.birth.getDate()).map(({ w, birth }) => (
-              <div key={w.id} style={{ display: 'flex', gap: 10, alignItems: 'center', padding: '6px 0' }}>
-                {w.photoData ? <img src={w.photoData} alt="" style={{ width: 36, height: 36, borderRadius: '50%', objectFit: 'cover' }} /> : <span style={{ width: 36, height: 36, borderRadius: '50%', background: tokens.colorBrandBackground2, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>{w.nombre.slice(0, 1)}</span>}
-                <span><strong>{w.nombre}</strong><br /><small>{birth.getDate()}/{birth.getMonth() + 1} · {w.estamento} · cumple {today.getFullYear() - birth.getFullYear()} años</small></span>
-              </div>
-            ))}
+
+      <div
+        style={{
+          display: 'grid',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))',
+          gap: 12,
+          alignItems: 'start',
+        }}
+      >
+        {[
+          { label: 'Hoy', list: todayList, highlight: true },
+          { label: 'Próximos 3 días', list: soon3List, highlight: false },
+          { label: `Total en ${MONTH_NAMES_ES[monthIdx]}`, list: monthList, highlight: false },
+        ].map(({ label, list, highlight }) => (
+          <Card
+            key={label}
+            style={{
+              padding: 12,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 8,
+              borderLeft: highlight && list.length > 0 ? `3px solid ${tokens.colorBrandStroke1}` : undefined,
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+              <Text size={300} weight="semibold">
+                {label}
+              </Text>
+              <Badge appearance={highlight && list.length > 0 ? 'filled' : 'tint'} color="brand">
+                {list.length}
+              </Badge>
+            </div>
+            {list.length === 0 ? (
+              <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
+                Sin cumpleaños en este periodo.
+              </Text>
+            ) : (
+              list.slice(0, 8).map(({ w, birth }) => (
+                <div
+                  key={w.id}
+                  style={{ display: 'flex', gap: 8, alignItems: 'center', padding: '4px 0' }}
+                >
+                  {w.photoData ? (
+                    <img
+                      src={w.photoData}
+                      alt=""
+                      style={{ width: 32, height: 32, borderRadius: '50%', objectFit: 'cover', flexShrink: 0 }}
+                    />
+                  ) : (
+                    <span
+                      style={{
+                        width: 32,
+                        height: 32,
+                        borderRadius: '50%',
+                        background: tokens.colorBrandBackground2,
+                        color: tokens.colorBrandForeground2,
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        fontSize: 12,
+                        fontWeight: 600,
+                        flexShrink: 0,
+                      }}
+                    >
+                      {w.nombre.slice(0, 1).toUpperCase()}
+                    </span>
+                  )}
+                  <div style={{ minWidth: 0 }}>
+                    <Text size={200} weight="semibold" style={{ display: 'block' }}>
+                      {w.nombre}
+                    </Text>
+                    <Text size={100} style={{ color: tokens.colorNeutralForeground3 }}>
+                      {birth.getDate()}/{birth.getMonth() + 1} · {w.estamento} · {year - birth.getFullYear()} años
+                    </Text>
+                  </div>
+                </div>
+              ))
+            )}
           </Card>
         ))}
       </div>
-      {noDate.length > 0 && <Card style={{ padding: 14 }}><Text size={400} weight="semibold">Sin fecha ({noDate.length})</Text>
-        {noDate.slice(0, 20).map((w) => <div key={w.id} style={{ display: 'flex', gap: 8, alignItems: 'center', padding: '4px 0' }}><span style={{ flex: 1 }}>{w.nombre}</span>
-          <Input size="small" type="date" aria-label={`Fecha de nacimiento de ${w.nombre}`} onChange={(_, d) => { const next = { ...overrides, [w.ci || w.id]: d.value }; setOverrides(next); localStorage.setItem('gestiarh_cumpleanos', JSON.stringify(next)); }} /></div>)}
-      </Card>}
+
+      <Card style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+          <Text size={400} weight="semibold">
+            Calendario de {MONTH_NAMES_ES[monthIdx]} {year}
+          </Text>
+          <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
+            {monthList.length} trabajador{monthList.length === 1 ? '' : 'es'} cumplen años este mes
+          </Text>
+        </div>
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(7, minmax(0, 1fr))',
+            gap: 4,
+          }}
+          role="grid"
+          aria-label={`Calendario de cumpleaños de ${MONTH_NAMES_ES[monthIdx]} ${year}`}
+        >
+          {WEEKDAYS_ES.map((wd) => (
+            <div
+              key={wd}
+              style={{
+                padding: '4px 8px',
+                fontSize: 11,
+                fontWeight: 600,
+                color: tokens.colorNeutralForeground3,
+                textAlign: 'center',
+              }}
+            >
+              {wd}
+            </div>
+          ))}
+          {calendarCells.map((cell, idx) => {
+            const isToday = cell.day === today.getDate();
+            return (
+              <div
+                key={idx}
+                style={{
+                  minHeight: 64,
+                  padding: 4,
+                  borderRadius: 4,
+                  border: `1px solid ${
+                    isToday ? tokens.colorBrandStroke1 : tokens.colorNeutralStroke2
+                  }`,
+                  background:
+                    cell.day === null
+                      ? 'transparent'
+                      : isToday
+                        ? tokens.colorBrandBackground2
+                        : tokens.colorNeutralBackground2,
+                  opacity: cell.day === null ? 0.3 : 1,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 4,
+                }}
+              >
+                {cell.day !== null && (
+                  <>
+                    <Text
+                      size={200}
+                      weight={isToday ? 'bold' : 'semibold'}
+                      style={{
+                        color: isToday ? tokens.colorBrandForeground2 : tokens.colorNeutralForeground2,
+                      }}
+                    >
+                      {cell.day}
+                    </Text>
+                    {cell.list.map(({ w, birth }) => (
+                      <div
+                        key={w.id}
+                        title={`${w.nombre} (${w.estamento}) — cumple ${year - birth.getFullYear()} años`}
+                        style={{
+                          fontSize: 11,
+                          lineHeight: 1.25,
+                          padding: '2px 4px',
+                          borderRadius: 4,
+                          background: tokens.colorNeutralBackground1,
+                          border: `1px solid ${tokens.colorNeutralStroke2}`,
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        {w.nombre.split(' ')[0]}
+                      </div>
+                    ))}
+                  </>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </Card>
+
+      {noDate.length > 0 && (
+        <Card style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <Text size={400} weight="semibold">
+            Trabajadores sin fecha de nacimiento ({noDate.length})
+          </Text>
+          {!ctx.isAdmin && (
+            <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
+              Solo el administrador puede corregir fechas de nacimiento.
+            </Text>
+          )}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+            {noDate.slice(0, 20).map((w) => (
+              <div
+                key={w.id}
+                style={{
+                  display: 'flex',
+                  gap: 8,
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  flexWrap: 'wrap',
+                  padding: '4px 0',
+                  borderBottom: `1px solid ${tokens.colorNeutralStroke2}`,
+                }}
+              >
+                <Text size={200}>{w.nombre}</Text>
+                <Input
+                  size="small"
+                  type="date"
+                  disabled={!ctx.isAdmin}
+                  aria-label={`Fecha de nacimiento de ${w.nombre}`}
+                  onChange={(_, d) => {
+                    if (d.value) void saveBirthDate(w, d.value);
+                  }}
+                />
+              </div>
+            ))}
+          </div>
+        </Card>
+      )}
     </div>
   );
 }
 
-const REPORTS: Array<{ id: string; title: string; desc: string }> = [
-  { id: 'plantilla', title: 'Plantilla del mes por área', desc: 'Trabajadores agrupados por área con su cargo.' },
-  { id: 'nomina', title: 'Nómina del mes', desc: 'Importes por trabajador, total y firmas.' },
-  { id: 'vacantes', title: 'Vacantes por área y cargo', desc: 'Plazas sin ocupar para gestionar cobertura.' },
-  { id: 'cuadros', title: 'Cuadros', desc: 'Personal dirigente marcado como Cuadro.' },
-  { id: 'vinculos', title: 'Misión, pluriempleo y contrato', desc: 'Vínculos especiales del mes.' },
-  { id: 'auditoria', title: 'Auditoría del mes', desc: 'Avisos y errores pendientes de revisar.' },
-  { id: 'tarjetas', title: 'Tarjetas de firma', desc: 'Listado por número de tarjeta.' },
-  { id: 'cumpleanos', title: 'Cumpleaños del mes', desc: 'Para el mural o felicitar a tiempo.' },
+interface ReportDef {
+  id: string;
+  title: string;
+  desc: string;
+  icon: ReactElement;
+}
+
+const REPORTS: ReportDef[] = [
+  {
+    id: 'plantilla',
+    title: 'Plantilla del mes por área',
+    desc: 'Trabajadores agrupados por área con su cargo y escala.',
+    icon: <PeopleTeamRegular fontSize={18} />,
+  },
+  {
+    id: 'nomina',
+    title: 'Nómina del mes',
+    desc: 'Importes por trabajador, total general y bloque de firmas.',
+    icon: <BoardRegular fontSize={18} />,
+  },
+  {
+    id: 'vacantes',
+    title: 'Vacantes por área y cargo',
+    desc: 'Plazas sin ocupar para gestionar cobertura.',
+    icon: <WarningRegular fontSize={18} />,
+  },
+  {
+    id: 'cuadros',
+    title: 'Cuadros',
+    desc: 'Personal dirigente marcado como Cuadro.',
+    icon: <ShieldCheckmarkRegular fontSize={18} />,
+  },
+  {
+    id: 'vinculos',
+    title: 'Misión, pluriempleo y contrato',
+    desc: 'Vínculos especiales registrados en el mes.',
+    icon: <ArrowTrendingLinesFallback />,
+  },
+  {
+    id: 'auditoria',
+    title: 'Auditoría del mes',
+    desc: 'Avisos y errores pendientes de revisar.',
+    icon: <AlertRegular fontSize={18} />,
+  },
+  {
+    id: 'tarjetas',
+    title: 'Tarjetas de firma',
+    desc: 'Listado ordenado por número de tarjeta con espacio de firma.',
+    icon: <KeyRegular fontSize={18} />,
+  },
+  {
+    id: 'cumpleanos',
+    title: 'Cumpleaños del mes',
+    desc: 'Tabla Día, Nombre, Área y edad para felicitar a tiempo.',
+    icon: <CalendarMonthRegular fontSize={18} />,
+  },
 ];
+
+function ArrowTrendingLinesFallback() {
+  return <PeopleTeamRegular fontSize={18} />;
+}
+
+function PdfPreviewSheet({
+  institution,
+  title,
+  subtitle,
+  lines,
+}: {
+  institution: string;
+  title: string;
+  subtitle: string;
+  lines: string[];
+}) {
+  const firstPageLines = lines.slice(0, 30);
+  const totalPages = Math.max(1, Math.ceil(lines.length / 30));
+
+  return (
+    <div
+      id="gestiarh-pdf-preview-sheet"
+      style={{
+        background: '#ffffff',
+        color: '#1b2733',
+        borderRadius: 4,
+        border: `1px solid ${tokens.colorNeutralStroke1}`,
+        overflow: 'hidden',
+        boxShadow: '0 4px 16px rgba(0, 0, 0, 0.14)',
+        maxWidth: 740,
+        margin: '0 auto',
+        width: '100%',
+      }}
+    >
+      {/* Banda institucional igual al PDF real */}
+      <div
+        style={{
+          background: '#0b4f6c',
+          color: '#ffffff',
+          padding: '16px 20px 12px',
+          borderBottom: '3px solid #138fab',
+        }}
+      >
+        <div style={{ fontSize: 11, fontWeight: 600, opacity: 0.92 }}>{institution}</div>
+        <div style={{ fontSize: 18, fontWeight: 700, marginTop: 4 }}>{title}</div>
+        <div style={{ fontSize: 11, opacity: 0.88, marginTop: 4 }}>{subtitle}</div>
+      </div>
+
+      <div style={{ padding: '12px 20px', display: 'flex', flexDirection: 'column', gap: 4 }}>
+        <div
+          style={{
+            background: '#eef5f8',
+            color: '#334857',
+            fontSize: 11,
+            padding: '4px 8px',
+            borderRadius: 4,
+            marginBottom: 8,
+          }}
+        >
+          Periodo / emisión: {subtitle}
+        </div>
+
+        {firstPageLines.length === 0 ? (
+          <div style={{ fontSize: 13, color: '#556677', padding: '16px 0' }}>
+            Sin datos para este informe en el mes seleccionado.
+          </div>
+        ) : (
+          firstPageLines.map((raw, idx) => {
+            const trimmed = raw.trim();
+            if (!trimmed) return <div key={idx} style={{ height: 8 }} />;
+            if (trimmed.startsWith('## ')) {
+              return (
+                <div
+                  key={idx}
+                  style={{
+                    fontSize: 12,
+                    fontWeight: 700,
+                    color: '#0b4f6c',
+                    borderBottom: '1px solid #b8ccd9',
+                    padding: '8px 0 4px',
+                    marginTop: 4,
+                  }}
+                >
+                  {trimmed.slice(3)}
+                </div>
+              );
+            }
+            if (trimmed.includes('Elaborado:') && trimmed.includes('Revisado:')) {
+              return (
+                <div
+                  key={idx}
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(3, 1fr)',
+                    gap: 20,
+                    marginTop: 24,
+                    paddingTop: 12,
+                  }}
+                >
+                  {['Elaborado por', 'Revisado por', 'Aprobado por'].map((lbl) => (
+                    <div key={lbl} style={{ borderTop: '1px solid #475c6b', paddingTop: 4, fontSize: 11, color: '#40525f' }}>
+                      {lbl}
+                    </div>
+                  ))}
+                </div>
+              );
+            }
+            if (trimmed.startsWith('TH| ')) {
+              const cols = trimmed.slice(4).split('|').map((c) => c.trim());
+              return (
+                <div
+                  key={idx}
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: `repeat(${cols.length}, minmax(0, 1fr))`,
+                    gap: 8,
+                    background: '#d6e6ed',
+                    color: '#0a2e40',
+                    fontSize: 11,
+                    fontWeight: 700,
+                    padding: '6px 8px',
+                    borderBottom: '1px solid #0b4f6c',
+                  }}
+                >
+                  {cols.map((c, ci) => (
+                    <span key={ci}>{c}</span>
+                  ))}
+                </div>
+              );
+            }
+            if (trimmed.includes('|')) {
+              const cols = trimmed.split('|').map((c) => c.trim());
+              return (
+                <div
+                  key={idx}
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: `repeat(${cols.length}, minmax(0, 1fr))`,
+                    gap: 8,
+                    background: idx % 2 === 1 ? '#f4f8fb' : '#ffffff',
+                    fontSize: 11,
+                    padding: '4px 8px',
+                    borderBottom: '1px solid #e0e8ed',
+                  }}
+                >
+                  {cols.map((c, ci) => (
+                    <span key={ci} style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      {c}
+                    </span>
+                  ))}
+                </div>
+              );
+            }
+            return (
+              <div key={idx} style={{ fontSize: 12, padding: '2px 0' }}>
+                {trimmed}
+              </div>
+            );
+          })
+        )}
+
+        <div
+          style={{
+            marginTop: 16,
+            paddingTop: 8,
+            borderTop: '1px solid #c7d6e0',
+            fontSize: 10,
+            color: '#617585',
+            display: 'flex',
+            justifyContent: 'space-between',
+          }}
+        >
+          <span>Página 1 de {totalPages} · GestiaRH</span>
+          {totalPages > 1 && <span>Mostrando primera página ({lines.length} filas en total)</span>}
+        </div>
+      </div>
+    </div>
+  );
+}
 
 export function InformesPage() {
   const ctx = useActiveWorkers();
   const { data: audit = [] } = useAuditQuery(ctx.month?.monthId);
-  const [selected, setSelected] = useState('nomina');
+  const { data: templates = [] } = useReportTemplatesQuery();
+  const { data: extraProfiles = [] } = useWorkerExtraProfilesQuery();
+  const saveTemplateMut = useSaveReportTemplateMutation();
+  const deleteTemplateMut = useDeleteReportTemplateMutation();
+  const migratedRef = useRef(false);
+
   const [area, setArea] = useState('');
+  const [customOpen, setCustomOpen] = useState(false);
   const [customTitle, setCustomTitle] = useState('Informe personalizado');
   const [cols, setCols] = useState({ nombre: true, cargo: true, area: true, escala: true, total: true });
-  const [templates, setTemplates] = useState<string[]>(() => loadJson('gestiarh_informes', []));
-  const areas = [...new Set(ctx.allWorkers.map((w) => w.estamento))].sort();
+  const [previewTarget, setPreviewTarget] = useState<{ title: string; lines: string[] } | null>(null);
+
+  const birthOverrides = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const p of extraProfiles) {
+      if (p.fechaNacimiento) map[p.ci] = p.fechaNacimiento;
+    }
+    return map;
+  }, [extraProfiles]);
+
+  // Migración única de plantillas antiguas de informes
+  useEffect(() => {
+    if (!IS_TAURI_RUNTIME || !ctx.canExport || migratedRef.current) return;
+    migratedRef.current = true;
+    const legacy = loadLegacyJson<string[]>('gestiarh_informes', []).filter((t) => t.trim());
+    if (legacy.length === 0) return;
+    void (async () => {
+      try {
+        for (const title of legacy) {
+          await saveTemplateMut.mutateAsync({
+            id: '',
+            title,
+            configJson: JSON.stringify(cols),
+          });
+        }
+        localStorage.removeItem('gestiarh_informes');
+      } catch {
+        // Conserva copia local para reintentar
+      }
+    })();
+  }, [ctx.canExport, saveTemplateMut, cols]);
+
+  const areas = useMemo(
+    () => [...new Set(ctx.allWorkers.map((w) => w.estamento))].sort(),
+    [ctx.allWorkers]
+  );
+
   const build = (id: string): string[] => {
     const ws = ctx.allWorkers.filter((w) => !area || w.estamento === area);
-    const line = (w: WorkerRecord) => `${w.nombre} | ${w.cargo} | ${w.estamento} | ${formatCubanCents(w.calculatedTotalCents, true)}`;
     switch (id) {
-      case 'vacantes': return ws.filter((w) => !w.plazaOcupada).map((w) => `${w.estamento} | ${w.cargo} | ${w.plaza}`);
-      case 'cuadros': return ws.filter((w) => w.esCuadro).map(line);
-      case 'vinculos': return ws.filter((w) => w.vinculo !== 'Plantilla' || w.enMision).map((w) => `${w.enMision ? 'En misión' : w.vinculo} | ${line(w)}`);
-      case 'auditoria': return audit.map((a) => `${a.severity === 'error' ? 'Error' : 'Aviso'} | ${a.workerName} | ${a.message}`);
-      case 'tarjetas': return ws.filter((w) => w.idTarjeta != null).sort((a, b) => (a.idTarjeta ?? 0) - (b.idTarjeta ?? 0)).map((w) => `#${w.idTarjeta} | ${w.nombre} | Firma: __________`);
-      case 'cumpleanos': { const t = new Date(); return ctx.workers.map((w) => ({ w, b: birthDateFromCi(w.ci) })).filter((x) => x.b && x.b.getMonth() === t.getMonth()).map((x) => `${x.b!.getDate()} - ${x.w.nombre} (${x.w.estamento})`); }
-      case 'personalizado': return ws.filter((w) => w.plazaOcupada).map((w) => [cols.nombre && w.nombre, cols.cargo && w.cargo, cols.area && w.estamento, cols.escala && `Escala ${w.grupo}`, cols.total && formatCubanCents(w.calculatedTotalCents, true)].filter(Boolean).join(' | '));
+      case 'vacantes':
+        return [
+          'TH| Área | Cargo | Plaza',
+          ...ws.filter((w) => !w.plazaOcupada).map((w) => `${w.estamento} | ${w.cargo} | ${w.plaza}`),
+        ];
+      case 'cuadros':
+        return [
+          'TH| Trabajador | Cargo | Área | Total',
+          ...ws
+            .filter((w) => w.esCuadro)
+            .map((w) => `${w.nombre} | ${w.cargo} | ${w.estamento} | ${formatCubanCents(w.calculatedTotalCents, true)}`),
+        ];
+      case 'vinculos':
+        return [
+          'TH| Vínculo | Trabajador | Cargo | Área',
+          ...ws
+            .filter((w) => w.vinculo !== 'Plantilla' || w.enMision)
+            .map((w) => `${w.enMision ? 'En misión' : w.vinculo} | ${w.nombre} | ${w.cargo} | ${w.estamento}`),
+        ];
+      case 'auditoria':
+        return [
+          'TH| Tipo | Trabajador | Detalle',
+          ...audit.map((a) => `${a.severity === 'error' ? 'Error' : 'Aviso'} | ${a.workerName} | ${a.message}`),
+        ];
+      case 'tarjetas':
+        return [
+          'TH| Tarjeta | Nombre | Área | Firma',
+          ...ws
+            .filter((w) => w.idTarjeta != null)
+            .sort((a, b) => (a.idTarjeta ?? 0) - (b.idTarjeta ?? 0))
+            .map((w) => `#${w.idTarjeta} | ${w.nombre} | ${w.estamento} | __________`),
+        ];
+      case 'cumpleanos': {
+        const t = new Date();
+        const rows = ctx.workers
+          .map((w) => ({ w, b: birthDateFromCi(w.ci, birthOverrides[w.ci || w.id]) }))
+          .filter((x): x is { w: WorkerRecord; b: Date } => Boolean(x.b) && x.b!.getMonth() === t.getMonth())
+          .sort((a, b) => a.b.getDate() - b.b.getDate());
+        return [
+          'TH| Día | Nombre | Área | Cumple',
+          ...rows.map(
+            (x) =>
+              `${String(x.b.getDate()).padStart(2, '0')} | ${x.w.nombre} | ${x.w.estamento} | ${t.getFullYear() - x.b.getFullYear()} años`
+          ),
+        ];
+      }
+      case 'personalizado': {
+        const headers = [
+          cols.nombre && 'Nombre',
+          cols.cargo && 'Cargo',
+          cols.area && 'Área',
+          cols.escala && 'Escala',
+          cols.total && 'Total',
+        ].filter(Boolean) as string[];
+        if (headers.length === 0) return [];
+        return [
+          `TH| ${headers.join(' | ')}`,
+          ...ws
+            .filter((w) => w.plazaOcupada)
+            .map((w) =>
+              [
+                cols.nombre && w.nombre,
+                cols.cargo && w.cargo,
+                cols.area && w.estamento,
+                cols.escala && formatGroupDisplay(w.grupo),
+                cols.total && formatCubanCents(w.calculatedTotalCents, true),
+              ]
+                .filter(Boolean)
+                .join(' | ')
+            ),
+        ];
+      }
       default: {
         const out: string[] = [];
-        for (const a of [...new Set(ws.map((w) => w.estamento))].sort()) { out.push(`## ${a}`); out.push(...ws.filter((w) => w.estamento === a).map(line)); }
-        out.push(`## Total: ${formatCubanCents(ws.reduce((s, w) => s + w.calculatedTotalCents, 0), true)}`);
+        const groups = [...new Set(ws.map((w) => w.estamento))].sort();
+        for (const a of groups) {
+          out.push(`## ${a}`);
+          out.push('TH| Trabajador | Cargo | Escala | Total');
+          out.push(
+            ...ws
+              .filter((w) => w.estamento === a)
+              .map(
+                (w) =>
+                  `${w.nombre} | ${w.cargo} | ${formatGroupDisplay(w.grupo)} | ${formatCubanCents(w.calculatedTotalCents, true)}`
+              )
+          );
+        }
+        const total = ws.reduce((s, w) => s + w.calculatedTotalCents, 0);
+        out.push(`## Total general: ${formatCubanCents(total, true)}`);
         out.push('', 'Elaborado: __________   Revisado: __________   Aprobado: __________');
         return out;
       }
     }
   };
-  const preview = useMemo(() => build(selected).slice(0, 18), [selected, area, ctx.allWorkers, audit, cols]);
+
+  const applyTemplate = (tpl: ReportTemplate) => {
+    setCustomTitle(tpl.title);
+    try {
+      const parsed = JSON.parse(tpl.configJson) as Partial<typeof cols>;
+      setCols({
+        nombre: parsed.nombre ?? true,
+        cargo: parsed.cargo ?? true,
+        area: parsed.area ?? true,
+        escala: parsed.escala ?? true,
+        total: parsed.total ?? true,
+      });
+    } catch {
+      // Mantiene columnas actuales si la plantilla no tiene detalle
+    }
+    setCustomOpen(true);
+  };
+
+  const saveTemplate = async () => {
+    if (!customTitle.trim()) return;
+    try {
+      await saveTemplateMut.mutateAsync({
+        id: '',
+        title: customTitle.trim(),
+        configJson: JSON.stringify(cols),
+      });
+      ctx.pushBanner({
+        intent: 'success',
+        title: 'Plantilla guardada',
+        body: `«${customTitle.trim()}» quedó lista para reutilizar.`,
+      });
+    } catch (err) {
+      ctx.pushBanner({
+        intent: 'error',
+        title: 'No se pudo guardar la plantilla',
+        body: err instanceof Error ? err.message : 'Inténtelo de nuevo.',
+      });
+    }
+  };
+
+  const subtitle = `${ctx.month?.label ?? 'Periodo actual'} · Emitido el ${new Date().toLocaleDateString('es-CU')}`;
+
   return (
     <div style={pageStyle}>
-      <div><Text size={600} weight="semibold" style={{ display: 'block' }}>Informes</Text>
-      <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>PDF listo para imprimir, con el nombre del centro, paginación y firmas.</Text></div>
-      {!ctx.canExport && <Text size={200}>Su cuenta no tiene permiso para exportar; pida al administrador que lo active.</Text>}
-      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-        <Dropdown size="small" aria-label="Área" value={area || 'Todas las áreas'} selectedOptions={[area || '__all']} onOptionSelect={(_, d) => setArea(d.optionValue === '__all' ? '' : String(d.optionValue ?? ''))}>
-          <Option value="__all">Todas las áreas</Option>{areas.map((a) => <Option key={a} value={a}>{a}</Option>)}
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 12 }}>
+        <div>
+          <Text size={600} weight="semibold" style={{ display: 'block' }}>
+            Informes
+          </Text>
+          <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
+            Documentos PDF con el nombre del centro, encabezados, tablas ordenadas, paginación y firmas.
+          </Text>
+        </div>
+        <Dropdown
+          size="small"
+          aria-label="Filtrar por área"
+          value={area || 'Todas las áreas'}
+          selectedOptions={[area || '__all']}
+          onOptionSelect={(_, d) => setArea(d.optionValue === '__all' ? '' : String(d.optionValue ?? ''))}
+          style={{ minWidth: 220 }}
+        >
+          <Option value="__all">Todas las áreas</Option>
+          {areas.map((a) => (
+            <Option key={a} value={a}>
+              {a}
+            </Option>
+          ))}
         </Dropdown>
       </div>
-      <div style={gridStyle}>
-        {REPORTS.map((r) => <Card key={r.id} style={{ padding: 14, outline: selected === r.id ? `2px solid ${tokens.colorBrandStroke1}` : undefined }}>
-          <Text size={400} weight="semibold" style={{ display: 'block' }}>{r.title}</Text>
-          <Text size={200} style={{ display: 'block', color: tokens.colorNeutralForeground3 }}>{r.desc}</Text>
-          <div style={{ display: 'flex', gap: 6, marginTop: 8 }}>
-            <Button size="small" onClick={() => setSelected(r.id)}>Vista previa</Button>
-            <Button size="small" appearance="primary" disabled={!ctx.canExport} onClick={() => void downloadPdf(ctx, r.title, build(r.id))}>Descargar PDF</Button>
-          </div></Card>)}
-        <Card style={{ padding: 14 }}>
-          <Text size={400} weight="semibold" style={{ display: 'block' }}>Informe personalizado</Text>
-          <Input size="small" value={customTitle} onChange={(_, d) => setCustomTitle(d.value)} aria-label="Título del informe" style={{ margin: '6px 0' }} />
-          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-            {(Object.keys(cols) as Array<keyof typeof cols>).map((k) => <Checkbox key={k} label={k} checked={cols[k]} onChange={(_, d) => setCols({ ...cols, [k]: Boolean(d.checked) })} />)}
+
+      {!ctx.canExport && (
+        <MessageBar intent="info">
+          <MessageBarBody>
+            Su cuenta no tiene permiso para descargar informes PDF; pida al administrador que lo active.
+          </MessageBarBody>
+        </MessageBar>
+      )}
+
+      {/* Lista compacta de informes */}
+      <Card style={{ padding: 0, overflow: 'hidden' }}>
+        {REPORTS.map((r, idx) => (
+          <div
+            key={r.id}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 12,
+              padding: '10px 16px',
+              flexWrap: 'wrap',
+              borderBottom: idx < REPORTS.length - 1 ? `1px solid ${tokens.colorNeutralStroke2}` : undefined,
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 220, flex: 1 }}>
+              <span
+                style={{
+                  width: 32,
+                  height: 32,
+                  borderRadius: 4,
+                  background: tokens.colorBrandBackground2,
+                  color: tokens.colorBrandForeground2,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  flexShrink: 0,
+                }}
+              >
+                {r.icon}
+              </span>
+              <div style={{ minWidth: 0 }}>
+                <Text size={300} weight="semibold" style={{ display: 'block' }}>
+                  {r.title}
+                </Text>
+                <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
+                  {r.desc}
+                </Text>
+              </div>
+            </div>
+            <div style={{ display: 'flex', gap: 8, flexShrink: 0 }}>
+              <Button
+                size="small"
+                icon={<EyeRegular />}
+                onClick={() => setPreviewTarget({ title: r.title, lines: build(r.id) })}
+              >
+                Vista previa
+              </Button>
+              <Button
+                size="small"
+                appearance="primary"
+                icon={<ArrowDownloadRegular />}
+                disabled={!ctx.canExport}
+                onClick={() => void downloadPdf(ctx, r.title, build(r.id))}
+              >
+                Descargar PDF
+              </Button>
+            </div>
           </div>
-          <div style={{ display: 'flex', gap: 6, marginTop: 8, flexWrap: 'wrap' }}>
-            <Button size="small" onClick={() => setSelected('personalizado')}>Vista previa</Button>
-            <Button size="small" appearance="primary" disabled={!ctx.canExport} onClick={() => void downloadPdf(ctx, customTitle, build('personalizado'))}>Descargar PDF</Button>
-            <Button size="small" onClick={() => { const next = [...new Set([...templates, customTitle])]; setTemplates(next); localStorage.setItem('gestiarh_informes', JSON.stringify(next)); }}>Guardar plantilla</Button>
+        ))}
+      </Card>
+
+      {/* Bloque plegable para informe personalizado */}
+      <Card style={{ padding: 0, overflow: 'hidden' }}>
+        <button
+          type="button"
+          onClick={() => setCustomOpen((o) => !o)}
+          aria-expanded={customOpen}
+          style={{
+            width: '100%',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            padding: '12px 16px',
+            background: 'transparent',
+            border: 'none',
+            cursor: 'pointer',
+            color: tokens.colorNeutralForeground1,
+            textAlign: 'left',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            {customOpen ? <ChevronDownRegular fontSize={16} /> : <ChevronRightRegular fontSize={16} />}
+            <Text size={300} weight="semibold">
+              Informe personalizado
+            </Text>
+            <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
+              Elija las columnas y guarde sus plantillas frecuentes
+            </Text>
           </div>
-          {templates.length > 0 && <Text size={200}>Plantillas guardadas: {templates.join(' · ')}</Text>}
-        </Card>
-      </div>
-      <Card style={{ padding: 14 }}><Text size={400} weight="semibold">Vista previa (primera página)</Text>
-        <pre style={{ whiteSpace: 'pre-wrap', fontFamily: 'inherit', fontSize: 13 }}>{preview.join('\n') || 'Sin datos para este informe.'}</pre></Card>
+          {templates.length > 0 && (
+            <Badge appearance="tint" color="brand">
+              {templates.length} plantilla{templates.length === 1 ? '' : 's'}
+            </Badge>
+          )}
+        </button>
+
+        {customOpen && (
+          <div
+            style={{
+              padding: '0 16px 16px',
+              borderTop: `1px solid ${tokens.colorNeutralStroke2}`,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 12,
+              paddingTop: 12,
+            }}
+          >
+            <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
+              <Input
+                size="small"
+                value={customTitle}
+                onChange={(_, d) => setCustomTitle(d.value)}
+                aria-label="Título del informe personalizado"
+                placeholder="Título del informe"
+                style={{ minWidth: 260 }}
+              />
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                {(
+                  [
+                    ['nombre', 'Nombre'],
+                    ['cargo', 'Cargo'],
+                    ['area', 'Área'],
+                    ['escala', 'Escala'],
+                    ['total', 'Total'],
+                  ] as const
+                ).map(([k, label]) => (
+                  <Checkbox
+                    key={k}
+                    label={label}
+                    checked={cols[k]}
+                    onChange={(_, d) => setCols({ ...cols, [k]: Boolean(d.checked) })}
+                  />
+                ))}
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <Button
+                size="small"
+                icon={<EyeRegular />}
+                onClick={() => setPreviewTarget({ title: customTitle || 'Informe personalizado', lines: build('personalizado') })}
+              >
+                Vista previa
+              </Button>
+              <Button
+                size="small"
+                appearance="primary"
+                icon={<ArrowDownloadRegular />}
+                disabled={!ctx.canExport}
+                onClick={() => void downloadPdf(ctx, customTitle || 'Informe personalizado', build('personalizado'))}
+              >
+                Descargar PDF
+              </Button>
+              <Button
+                size="small"
+                icon={<SaveRegular />}
+                disabled={!ctx.canExport || !customTitle.trim()}
+                onClick={() => void saveTemplate()}
+              >
+                Guardar plantilla
+              </Button>
+            </div>
+
+            {templates.length > 0 && (
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
+                  Guardadas:
+                </Text>
+                {templates.map((tpl) => (
+                  <div
+                    key={tpl.id}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 4,
+                      border: `1px solid ${tokens.colorNeutralStroke2}`,
+                      borderRadius: 4,
+                      padding: '2px 4px 2px 8px',
+                      background: tokens.colorNeutralBackground2,
+                    }}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => applyTemplate(tpl)}
+                      style={{
+                        border: 'none',
+                        background: 'transparent',
+                        cursor: 'pointer',
+                        color: tokens.colorNeutralForeground1,
+                        fontSize: 12,
+                        padding: 0,
+                      }}
+                    >
+                      {tpl.title}
+                    </button>
+                    {ctx.canExport && (
+                      <Button
+                        size="small"
+                        appearance="subtle"
+                        icon={<DeleteRegular fontSize={14} />}
+                        aria-label={`Eliminar plantilla ${tpl.title}`}
+                        onClick={() => void deleteTemplateMut.mutateAsync(tpl.id)}
+                      />
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </Card>
+
+      {/* Modal grande de vista previa (primera página completa) */}
+      <Dialog open={Boolean(previewTarget)} onOpenChange={(_, d) => { if (!d.open) setPreviewTarget(null); }}>
+        <DialogSurface style={{ maxWidth: 840, width: '92vw', maxHeight: '90vh' }}>
+          <DialogBody style={{ display: 'flex', flexDirection: 'column', gap: 12, maxHeight: '84vh' }}>
+            <DialogTitle
+              action={
+                <Button
+                  appearance="subtle"
+                  aria-label="Cerrar vista previa"
+                  icon={<DismissRegular />}
+                  onClick={() => setPreviewTarget(null)}
+                />
+              }
+            >
+              Vista previa — {previewTarget?.title}
+            </DialogTitle>
+            <DialogContent style={{ overflowY: 'auto', paddingRight: 4, background: tokens.colorNeutralBackground3, padding: 12, borderRadius: 4 }}>
+              {previewTarget && (
+                <PdfPreviewSheet
+                  institution={ctx.institution}
+                  title={previewTarget.title}
+                  subtitle={subtitle}
+                  lines={previewTarget.lines}
+                />
+              )}
+            </DialogContent>
+            <DialogActions>
+              <Button
+                appearance="primary"
+                icon={<ArrowDownloadRegular />}
+                disabled={!ctx.canExport || !previewTarget}
+                onClick={() => {
+                  if (previewTarget) void downloadPdf(ctx, previewTarget.title, previewTarget.lines);
+                }}
+              >
+                Descargar
+              </Button>
+              <Button
+                icon={<PrintRegular />}
+                onClick={() => window.print()}
+              >
+                Imprimir
+              </Button>
+              <Button appearance="secondary" onClick={() => setPreviewTarget(null)}>
+                Cerrar
+              </Button>
+            </DialogActions>
+          </DialogBody>
+        </DialogSurface>
+      </Dialog>
     </div>
   );
 }
 
-interface Vacacion { id: string; ci: string; nombre: string; area: string; inicio: string; dias: number; estado: string; motivo: string }
+function addDays(isoDate: string, days: number): Date {
+  const d = new Date(`${isoDate}T00:00:00`);
+  d.setDate(d.getDate() + Math.max(0, days - 1));
+  return d;
+}
+
+function overlaps(a: VacationRecord, b: VacationRecord): boolean {
+  const aStart = new Date(`${a.fechaInicio}T00:00:00`).getTime();
+  const aEnd = addDays(a.fechaInicio, a.dias).getTime();
+  const bStart = new Date(`${b.fechaInicio}T00:00:00`).getTime();
+  const bEnd = addDays(b.fechaInicio, b.dias).getTime();
+  return aStart <= bEnd && bStart <= aEnd;
+}
 
 export function VacacionesPage() {
   const ctx = useActiveWorkers();
-  const [items, setItems] = useState<Vacacion[]>(() => loadJson('gestiarh_vacaciones', []));
-  const [ingresos, setIngresos] = useState<Record<string, string>>(() => loadJson('gestiarh_ingresos', {}));
-  const [ci, setCi] = useState(''); const [inicio, setInicio] = useState(''); const [dias, setDias] = useState('15'); const [estado, setEstado] = useState('Aprobado');
-  const save = (next: Vacacion[]) => { setItems(next); localStorage.setItem('gestiarh_vacaciones', JSON.stringify(next)); };
+  const { data: items = [] } = useVacacionesQuery();
+  const { data: extraProfiles = [] } = useWorkerExtraProfilesQuery();
+  const saveVacMut = useSaveVacacionMutation();
+  const deleteVacMut = useDeleteVacacionMutation();
+  const saveExtraMut = useSaveWorkerExtraProfileMutation();
+  const migratedRef = useRef(false);
+
+  const [ci, setCi] = useState('');
+  const [inicio, setInicio] = useState('');
+  const [dias, setDias] = useState('15');
+  const [estado, setEstado] = useState<VacationRecord['estado']>('Aprobado');
+
+  const ingresos = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const p of extraProfiles) {
+      if (p.fechaIngreso) map[p.ci] = p.fechaIngreso;
+    }
+    return map;
+  }, [extraProfiles]);
+
+  // Migración única desde almacenamiento anterior del navegador
+  useEffect(() => {
+    if (!IS_TAURI_RUNTIME || !ctx.isAdmin || migratedRef.current) return;
+    migratedRef.current = true;
+    const legacyVacs = loadLegacyJson<
+      Array<{ id?: string; ci: string; nombre: string; area: string; inicio?: string; fechaInicio?: string; dias: number; estado: string; motivo?: string }>
+    >('gestiarh_vacaciones', []);
+    const legacyIng = loadLegacyJson<Record<string, string>>('gestiarh_ingresos', {});
+    const ingEntries = Object.entries(legacyIng).filter(([k, v]) => k.trim() && /^\d{4}-\d{2}-\d{2}$/.test(v));
+    if (legacyVacs.length === 0 && ingEntries.length === 0) return;
+    void (async () => {
+      try {
+        for (const [workerCi, fechaIngreso] of ingEntries) {
+          await saveExtraMut.mutateAsync({ ci: workerCi, fechaNacimiento: '', fechaIngreso });
+        }
+        for (const v of legacyVacs) {
+          const fechaInicio = v.fechaInicio || v.inicio || '';
+          if (!v.ci || !fechaInicio) continue;
+          const validEstado: VacationRecord['estado'] =
+            v.estado === 'Solicitado' || v.estado === 'Aprobado' || v.estado === 'Disfrutado' || v.estado === 'Pospuesto'
+              ? v.estado
+              : 'Solicitado';
+          await saveVacMut.mutateAsync({
+            id: v.id || '',
+            ci: v.ci,
+            nombre: v.nombre,
+            area: v.area,
+            fechaInicio,
+            dias: [7, 10, 15, 20, 30].includes(Number(v.dias)) ? Number(v.dias) : 15,
+            estado: validEstado,
+            motivo: v.motivo ?? '',
+          });
+        }
+        localStorage.removeItem('gestiarh_vacaciones');
+        localStorage.removeItem('gestiarh_ingresos');
+        ctx.pushBanner({
+          intent: 'info',
+          title: 'Vacaciones trasladadas a la base de datos',
+          body: 'Sus registros anteriores ya quedaron guardados de forma permanente.',
+        });
+      } catch {
+        // Conserva copia local para reintento
+      }
+    })();
+  }, [ctx.isAdmin, saveExtraMut, saveVacMut, ctx.pushBanner]);
+
   const worker = ctx.workers.find((w) => w.ci === ci);
   const saldo = (w: WorkerRecord) => {
     const ingreso = ingresos[w.ci] ? new Date(`${ingresos[w.ci]}T00:00:00`) : null;
     const meses = ingreso ? Math.max(0, (Date.now() - ingreso.getTime()) / (30.44 * 86400000)) : 11;
-    const acumulado = Math.min(30, meses * 30 / 11);
-    const disfrutado = items.filter((v) => v.ci === w.ci && v.estado === 'Disfrutado').reduce((s, v) => s + v.dias, 0);
-    return { acumulado, disfrutado, saldo: acumulado - disfrutado, importe: Math.round(w.calculatedTotalCents * 0.0909 * Math.min(meses, 11)) };
+    const acumulado = Math.min(30, (meses * 30) / 11);
+    const disfrutado = items
+      .filter((v) => v.ci === w.ci && v.estado === 'Disfrutado')
+      .reduce((s, v) => s + v.dias, 0);
+    return {
+      acumulado,
+      disfrutado,
+      saldo: acumulado - disfrutado,
+      importe: Math.round(w.calculatedTotalCents * 0.0909 * Math.min(meses, 11)),
+    };
   };
-  const add = () => {
-    if (!worker || !inicio) { ctx.pushBanner({ intent: 'warning', title: 'Faltan datos', body: 'Elija trabajador y fecha de inicio.' }); return; }
+
+  // Detectar coincidencias de 2+ trabajadores en la misma área
+  const areaOverlaps = useMemo(() => {
+    const active = items.filter((v) => v.estado !== 'Pospuesto' && v.estado !== 'Disfrutado');
+    const byArea = new Map<string, VacationRecord[]>();
+    for (const v of active) {
+      const list = byArea.get(v.area) ?? [];
+      list.push(v);
+      byArea.set(v.area, list);
+    }
+    const warnings: Array<{ area: string; pair: string }> = [];
+    for (const [area, list] of byArea) {
+      for (let i = 0; i < list.length; i += 1) {
+        for (let j = i + 1; j < list.length; j += 1) {
+          if (list[i].ci !== list[j].ci && overlaps(list[i], list[j])) {
+            warnings.push({
+              area,
+              pair: `${list[i].nombre} (${list[i].fechaInicio}) y ${list[j].nombre} (${list[j].fechaInicio})`,
+            });
+          }
+        }
+      }
+    }
+    return warnings;
+  }, [items]);
+
+  const add = async () => {
+    if (!ctx.isAdmin) {
+      ctx.pushBanner({
+        intent: 'warning',
+        title: 'Solo el administrador edita vacaciones',
+        body: 'Pida al administrador que programe o modifique este periodo.',
+      });
+      return;
+    }
+    if (!worker || !inicio) {
+      ctx.pushBanner({
+        intent: 'warning',
+        title: 'Faltan datos',
+        body: 'Elija trabajador y fecha de inicio.',
+      });
+      return;
+    }
     const d = new Date(`${inicio}T00:00:00`);
-    if (d.getDay() === 0) { ctx.pushBanner({ intent: 'warning', title: 'Inicio no laborable', body: 'Las vacaciones deben comenzar en día laborable.' }); return; }
-    if (Number(dias) > saldo(worker).saldo + 0.01) { ctx.pushBanner({ intent: 'warning', title: 'Saldo insuficiente', body: `Saldo disponible: ${saldo(worker).saldo.toFixed(1)} días.` }); return; }
-    save([...items, { id: `${Date.now()}`, ci: worker.ci, nombre: worker.nombre, area: worker.estamento, inicio, dias: Number(dias), estado, motivo: '' }]);
+    if (d.getDay() === 0) {
+      ctx.pushBanner({
+        intent: 'warning',
+        title: 'Inicio no laborable',
+        body: 'Las vacaciones deben comenzar en día laborable.',
+      });
+      return;
+    }
+    const numDias = Number(dias);
+    if (numDias > saldo(worker).saldo + 0.01) {
+      ctx.pushBanner({
+        intent: 'warning',
+        title: 'Saldo insuficiente',
+        body: `Saldo disponible: ${saldo(worker).saldo.toFixed(1)} días.`,
+      });
+      return;
+    }
+    try {
+      await saveVacMut.mutateAsync({
+        id: '',
+        ci: worker.ci,
+        nombre: worker.nombre,
+        area: worker.estamento,
+        fechaInicio: inicio,
+        dias: numDias,
+        estado,
+        motivo: '',
+      });
+      setInicio('');
+      ctx.pushBanner({
+        intent: 'success',
+        title: 'Periodo agregado',
+        body: `Se registró el descanso de ${worker.nombre}.`,
+      });
+    } catch (err) {
+      ctx.pushBanner({
+        intent: 'error',
+        title: 'No se pudo agregar',
+        body: err instanceof Error ? err.message : 'Inténtelo nuevamente.',
+      });
+    }
   };
-  const proximas = items.filter((v) => { const diff = (new Date(`${v.inicio}T00:00:00`).getTime() - Date.now()) / 86400000; return diff >= 0 && diff <= 30; });
+
+  const proximas = items.filter((v) => {
+    const diff = (new Date(`${v.fechaInicio}T00:00:00`).getTime() - Date.now()) / 86400000;
+    return diff >= 0 && diff <= 30 && v.estado !== 'Pospuesto';
+  });
+
+  const pdfLines = useMemo(() => {
+    const sorted = [...items].sort((a, b) => a.fechaInicio.localeCompare(b.fechaInicio));
+    return [
+      'TH| Inicio | Trabajador | Área | Días | Estado',
+      ...sorted.map((v) => `${v.fechaInicio} | ${v.nombre} | ${v.area} | ${v.dias} días | ${v.estado}`),
+    ];
+  }, [items]);
+
   return (
     <div style={pageStyle}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
-        <div><Text size={600} weight="semibold" style={{ display: 'block' }}>Vacaciones</Text>
-        <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>30 días naturales por cada 11 meses efectivos; acumulado al 9,09 %; periodos de 30, 20, 15, 10 o 7 días desde día laborable.</Text></div>
-        <Button appearance="primary" disabled={!ctx.canExport} onClick={() => void downloadPdf(ctx, 'Plan de vacaciones', items.sort((a, b) => a.inicio.localeCompare(b.inicio)).map((v) => `${v.inicio} | ${v.nombre} | ${v.area} | ${v.dias} días | ${v.estado}`))}>Plan en PDF</Button>
-      </div>
-      {proximas.length > 0 && <Card style={{ padding: 12 }}><Text weight="semibold">Salen en los próximos 30 días: </Text>{proximas.map((v) => `${v.nombre} (${v.inicio})`).join(' · ')}</Card>}
-      <Card style={{ padding: 14 }}>
-        <Text size={400} weight="semibold" style={{ display: 'block' }}>Programar periodo</Text>
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 8 }}>
-          <Dropdown size="small" aria-label="Trabajador" placeholder="Trabajador" selectedOptions={ci ? [ci] : []} onOptionSelect={(_, d) => setCi(String(d.optionValue ?? ''))} style={{ minWidth: 260 }}>
-            {ctx.workers.filter((w) => w.ci).map((w) => <Option key={w.id} value={w.ci} text={w.nombre}>{w.nombre} · {w.estamento}</Option>)}
-          </Dropdown>
-          <Input size="small" type="date" aria-label="Fecha de inicio" value={inicio} onChange={(_, d) => setInicio(d.value)} />
-          <Dropdown size="small" aria-label="Días" value={`${dias} días`} selectedOptions={[dias]} onOptionSelect={(_, d) => setDias(String(d.optionValue ?? '15'))}>
-            {[30, 20, 15, 10, 7].map((n) => <Option key={n} value={String(n)} text={`${n} días`}>{n} días</Option>)}
-          </Dropdown>
-          <Dropdown size="small" aria-label="Estado" value={estado} selectedOptions={[estado]} onOptionSelect={(_, d) => setEstado(String(d.optionValue ?? 'Aprobado'))}>
-            {['Solicitado', 'Aprobado', 'Disfrutado', 'Pospuesto'].map((s) => <Option key={s} value={s}>{s}</Option>)}
-          </Dropdown>
-          {worker && <Input size="small" type="date" aria-label="Fecha de ingreso" value={ingresos[worker.ci] ?? ''} onChange={(_, d) => { const next = { ...ingresos, [worker.ci]: d.value }; setIngresos(next); localStorage.setItem('gestiarh_ingresos', JSON.stringify(next)); }} />}
-          <Button appearance="primary" disabled={!ctx.isAdmin} onClick={add}>Agregar</Button>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 12 }}>
+        <div>
+          <Text size={600} weight="semibold" style={{ display: 'block' }}>
+            Vacaciones
+          </Text>
+          <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
+            30 días naturales por cada 11 meses efectivos; acumulado al 9,09 %; periodos de 30, 20, 15, 10 o 7 días desde día laborable.
+          </Text>
         </div>
-        {worker && <Text size={200}>Acumulado {saldo(worker).acumulado.toFixed(1)} días · Disfrutado {saldo(worker).disfrutado} · Saldo {saldo(worker).saldo.toFixed(1)} días · Importe acumulado aprox. {formatCubanCents(saldo(worker).importe, true)} (9,09 %)</Text>}
+        <Button
+          appearance="primary"
+          icon={<DocumentPdfRegular />}
+          disabled={!ctx.canExport}
+          onClick={() => void downloadPdf(ctx, 'Plan de vacaciones', pdfLines)}
+        >
+          Plan en PDF
+        </Button>
+      </div>
+
+      {areaOverlaps.length > 0 && (
+        <MessageBar intent="warning">
+          <MessageBarBody>
+            <MessageBarTitle>Coincidencia en la misma área</MessageBarTitle>
+            {areaOverlaps.slice(0, 4).map((ov, i) => (
+              <div key={i}>
+                <strong>{ov.area}:</strong> {ov.pair}
+              </div>
+            ))}
+          </MessageBarBody>
+        </MessageBar>
+      )}
+
+      {proximas.length > 0 && (
+        <Card style={{ padding: 12 }}>
+          <Text size={200} weight="semibold">
+            Salen en los próximos 30 días:{' '}
+          </Text>
+          <Text size={200}>
+            {proximas.map((v) => `${v.nombre} (${v.fechaInicio})`).join(' · ')}
+          </Text>
+        </Card>
+      )}
+
+      <Card style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
+        <Text size={400} weight="semibold">
+          Programar periodo
+        </Text>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+          <Dropdown
+            size="small"
+            aria-label="Trabajador"
+            placeholder="Trabajador"
+            selectedOptions={ci ? [ci] : []}
+            onOptionSelect={(_, d) => setCi(String(d.optionValue ?? ''))}
+            style={{ minWidth: 256 }}
+          >
+            {ctx.workers
+              .filter((w) => w.ci)
+              .map((w) => (
+                <Option key={w.id} value={w.ci} text={w.nombre}>
+                  {w.nombre} · {w.estamento}
+                </Option>
+              ))}
+          </Dropdown>
+          <Input
+            size="small"
+            type="date"
+            aria-label="Fecha de inicio"
+            value={inicio}
+            onChange={(_, d) => setInicio(d.value)}
+          />
+          <Dropdown
+            size="small"
+            aria-label="Días"
+            value={`${dias} días`}
+            selectedOptions={[dias]}
+            onOptionSelect={(_, d) => setDias(String(d.optionValue ?? '15'))}
+            style={{ minWidth: 112 }}
+          >
+            {[30, 20, 15, 10, 7].map((n) => (
+              <Option key={n} value={String(n)} text={`${n} días`}>
+                {n} días
+              </Option>
+            ))}
+          </Dropdown>
+          <Dropdown
+            size="small"
+            aria-label="Estado"
+            value={estado}
+            selectedOptions={[estado]}
+            onOptionSelect={(_, d) => setEstado((d.optionValue as VacationRecord['estado']) ?? 'Aprobado')}
+            style={{ minWidth: 132 }}
+          >
+            {['Solicitado', 'Aprobado', 'Disfrutado', 'Pospuesto'].map((s) => (
+              <Option key={s} value={s}>
+                {s}
+              </Option>
+            ))}
+          </Dropdown>
+          {worker && (
+            <Input
+              size="small"
+              type="date"
+              disabled={!ctx.isAdmin}
+              aria-label="Fecha de ingreso"
+              title="Fecha de ingreso del trabajador"
+              value={ingresos[worker.ci] ?? ''}
+              onChange={(_, d) => {
+                if (d.value) {
+                  void saveExtraMut.mutateAsync({
+                    ci: worker.ci,
+                    fechaNacimiento: '',
+                    fechaIngreso: d.value,
+                  });
+                }
+              }}
+            />
+          )}
+          <Button appearance="primary" disabled={!ctx.isAdmin} onClick={() => void add()}>
+            Agregar
+          </Button>
+        </div>
+        {worker && (
+          <Text size={200} style={{ color: tokens.colorNeutralForeground2 }}>
+            Acumulado {saldo(worker).acumulado.toFixed(1)} días · Disfrutado {saldo(worker).disfrutado} · Saldo{' '}
+            <strong>{saldo(worker).saldo.toFixed(1)} días</strong> · Importe acumulado aprox.{' '}
+            {formatCubanCents(saldo(worker).importe, true)} (9,09 %)
+          </Text>
+        )}
       </Card>
-      <div style={gridStyle}>
-        {[...new Set(items.map((v) => v.area))].sort().map((area) => <Card key={area} style={{ padding: 14 }}>
-          <Text size={400} weight="semibold">{area}</Text>
-          {items.filter((v) => v.area === area).sort((a, b) => a.inicio.localeCompare(b.inicio)).map((v) => <div key={v.id} style={{ display: 'flex', gap: 8, alignItems: 'center', padding: '5px 0' }}>
-            <span style={{ flex: 1 }}><strong>{v.nombre}</strong><br /><small>{v.inicio} · {v.dias} días · {v.estado}</small></span>
-            <span aria-hidden style={{ height: 10, borderRadius: 5, background: tokens.colorBrandBackground, width: Math.max(28, v.dias * 4) }} />
-            {ctx.isAdmin && <Button size="small" appearance="subtle" onClick={() => save(items.filter((x) => x.id !== v.id))}>Quitar</Button>}
-          </div>)}
-        </Card>)}
-        {items.length === 0 && <Card style={{ padding: 14 }}>Todavía no hay periodos programados. Agregue el primero arriba.</Card>}
+
+      <div
+        style={{
+          display: 'grid',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(290px, 1fr))',
+          gap: 12,
+          alignItems: 'start',
+        }}
+      >
+        {[...new Set(items.map((v) => v.area))].sort().map((area) => (
+          <Card key={area} style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <Text size={300} weight="semibold">
+              {area}
+            </Text>
+            {items
+              .filter((v) => v.area === area)
+              .sort((a, b) => a.fechaInicio.localeCompare(b.fechaInicio))
+              .map((v) => (
+                <div
+                  key={v.id}
+                  style={{
+                    display: 'flex',
+                    gap: 8,
+                    alignItems: 'center',
+                    padding: '4px 0',
+                    borderBottom: `1px solid ${tokens.colorNeutralStroke2}`,
+                  }}
+                >
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <Text size={200} weight="semibold" style={{ display: 'block' }}>
+                      {v.nombre}
+                    </Text>
+                    <Text size={100} style={{ color: tokens.colorNeutralForeground3 }}>
+                      {v.fechaInicio} · {v.dias} días · {v.estado}
+                    </Text>
+                  </div>
+                  <span
+                    aria-hidden
+                    style={{
+                      height: 8,
+                      borderRadius: 4,
+                      background: tokens.colorBrandBackground,
+                      width: Math.max(24, v.dias * 3),
+                      flexShrink: 0,
+                    }}
+                  />
+                  {ctx.isAdmin && (
+                    <Button
+                      size="small"
+                      appearance="subtle"
+                      icon={<DeleteRegular fontSize={14} />}
+                      aria-label={`Quitar vacaciones de ${v.nombre}`}
+                      onClick={() => void deleteVacMut.mutateAsync(v.id)}
+                    />
+                  )}
+                </div>
+              ))}
+          </Card>
+        ))}
+        {items.length === 0 && (
+          <Card style={{ padding: 12 }}>
+            <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
+              Todavía no hay periodos programados. Agregue el primero arriba.
+            </Text>
+          </Card>
+        )}
       </div>
     </div>
   );

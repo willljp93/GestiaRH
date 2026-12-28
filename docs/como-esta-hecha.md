@@ -51,9 +51,8 @@ La restauración guiada (`cmd_restore_backup` en Zona Peligrosa) valida existenc
 - **SQL externo (PostgreSQL)**: nueva implementación del almacenamiento detrás de los modelos de `rh-core`.
 
 
-## GestiaRH: informes, vacaciones y cumpleaños
+## GestiaRH: informes, vacaciones, cumpleaños y migración v10
 
-- **Informes**: PDF predefinidos y personalizado, generados en Rust, con nombre del centro, paginación y firmas; la cuenta Solo lectura necesita permiso de exportar.
-- **Vacaciones**: norma cubana, 30 días naturales por cada 11 meses efectivos, acumulado al 9,09 %, periodos de 30/20/15/10/7 días desde día laborable, saldo por trabajador y plan en PDF.
-- **Cumpleaños**: hoy, esta semana y este mes desde el carné, con corrección manual y PDF del mes.
-- El identificador interno y la carpeta de datos se conservan tras el cambio de nombre a GestiaRH.
+- **Generador PDF (`crates/rh-core/src/pdf.rs`)**: codificación WinAnsi con escapes octales (`\ooo`) para emitir archivos ASCII seguros con `xref` exacto conservando `ñ`, acentos y signos españoles (`Cumpleaños · Estomatólogos · años`), banda institucional, tablas con encabezados `TH|`, filas alternas, firmas y paginación `Página X de Y · GestiaRH`.
+- **Persistencia SQLite (`v9` y `v10`)**: tablas `vacaciones` (con `CHECK` de días 7/10/15/20/30 y estado) y `report_templates`, además de columnas `fecha_nacimiento` y `fecha_ingreso` en `worker_profiles`. Los comandos Rust aplican permisos (`require_admin` en vacaciones y fechas; administrador o `can_export` en plantillas y PDF). La primera vez que un usuario autorizado abre esas vistas en la app instalada, se trasladan los datos previos de `localStorage` solo tras confirmar el guardado.
+- **Icono y ejecutables**: icono vectorial puro (equipo, base de datos y expediente con verificación, sin texto) rasterizado a `16`, `32`, `48` y `256 px` en `icon.ico` y PNG correspondientes. El flujo de CI entrega `GestiaRH (portable).exe` y `GestiaRH (setup).exe` manteniendo `cu.rhsalud.desktop`.

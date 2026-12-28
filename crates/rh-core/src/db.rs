@@ -9,7 +9,7 @@ use uuid::Uuid;
 use crate::error::{RhError, RhResult};
 use crate::models::{BackupInfo, RestoreBackupResult, ESTAMENTOS};
 
-pub const CURRENT_SCHEMA_VERSION: i64 = 9;
+pub const CURRENT_SCHEMA_VERSION: i64 = 10;
 
 const CORE_TABLES: &[&str] = &[
     "users",
@@ -837,6 +837,27 @@ pub fn run_migrations(conn: &Connection) -> RhResult<()> {
         tx.execute(
             "INSERT INTO schema_migrations (version, description, applied_at) VALUES (?1, ?2, ?3)",
             params![9_i64, description, applied_at],
+        )?;
+        tx.commit()?;
+    }
+
+    if current < 10 {
+        let tx = conn.unchecked_transaction()?;
+        tx.execute_batch(
+            "CREATE TABLE IF NOT EXISTS report_templates (
+                id TEXT PRIMARY KEY,
+                title TEXT NOT NULL,
+                config_json TEXT NOT NULL DEFAULT '{}',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_report_templates_title ON report_templates(title);",
+        )?;
+        let description = "GestiaRH: plantillas de informes persistentes v10";
+        let applied_at = Utc::now().to_rfc3339();
+        tx.execute(
+            "INSERT INTO schema_migrations (version, description, applied_at) VALUES (?1, ?2, ?3)",
+            params![10_i64, description, applied_at],
         )?;
         tx.commit()?;
     }

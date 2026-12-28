@@ -184,7 +184,7 @@ const useStyles = makeStyles({
 
 const NAV_ITEMS: Array<{ key: NavRoute; label: string; icon: React.ReactElement; adminOnly?: boolean }> = [
   { key: 'dashboard', label: 'Resumen', icon: <BoardRegular fontSize={18} /> },
-  { key: 'plantilla', label: 'Plantilla / Nómina', icon: <PeopleTeamRegular fontSize={18} /> },
+  { key: 'plantilla', label: 'Plantilla', icon: <PeopleTeamRegular fontSize={18} /> },
   { key: 'comparativo', label: 'Comparativo', icon: <ArrowTrendingLinesRegular fontSize={18} /> },
   { key: 'auditoria', label: 'Auditoría', icon: <ShieldCheckmarkRegular fontSize={18} /> },
   { key: 'meses', label: 'Meses', icon: <CalendarMonthRegular fontSize={18} /> },

@@ -43,6 +43,9 @@ import type {
   ExcelSheetAnalysis,
   ExportScope,
   GroupSummary,
+  ReportTemplate,
+  VacationRecord,
+  WorkerExtraProfile,
   ImportExecutionOptions,
   ImportSheetMapping,
   ImportSheetPreview,
@@ -1876,9 +1879,58 @@ export const dataAdapter = {
       await tauriInvoke<void>('cmd_generate_report_pdf', { outputPath, institution, title, subtitle, lines });
       return { cancelled: false };
     }
-    const esc = (s: string) => s.replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)').replace(/[^\x20-\x7E]/g, '?');
-    const body = [institution, title, subtitle, '', ...lines].map((l, i) => `BT /F1 ${i < 2 ? 14 : 10} Tf 40 ${800 - i * 16} Td (${esc(l.slice(0, 110))}) Tj ET`).join('\n');
-    const pdf = `%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>\nendobj\n4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n5 0 obj\n<< /Length ${body.length} >>\nstream\n${body}\nendstream\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF`;
+    const winAnsiMap: Record<string, number> = {
+      '€': 0x80, '‚': 0x82, '„': 0x84, '…': 0x85, '†': 0x86, '‡': 0x87,
+      '‰': 0x89, '‹': 0x8b, '‘': 0x91, '’': 0x92, '“': 0x93, '”': 0x94,
+      '•': 0x95, '–': 0x96, '—': 0x97, '™': 0x99, '›': 0x9b,
+    };
+    const esc = (s: string) => {
+      let out = '';
+      for (const ch of s) {
+        if (ch === '(' || ch === ')' || ch === '\\') out += `\\${ch}`;
+        else if (ch === '\r' || ch === '\n' || ch === '\t') out += ' ';
+        else {
+          const cp = ch.codePointAt(0) ?? 0x3f;
+          const b = cp >= 0x20 && cp <= 0x7e ? cp : cp >= 0xa0 && cp <= 0xff ? cp : winAnsiMap[ch];
+          if (b === undefined) out += '?';
+          else if (b >= 0x20 && b <= 0x7e) out += String.fromCharCode(b);
+          else out += `\\${b.toString(8).padStart(3, '0')}`;
+        }
+      }
+      return out;
+    };
+    const rows = [institution, title, subtitle, '', ...lines].slice(0, 44);
+    const cmds = [
+      '0.043 0.310 0.424 rg 0 770 595 72 re f',
+      '0.075 0.560 0.670 rg 0 767 595 3 re f',
+      `1 1 1 rg BT /F2 11 Tf 36 820 Td (${esc(institution.slice(0, 80))}) Tj ET`,
+      `BT /F2 15 Tf 36 796 Td (${esc(title.slice(0, 65))}) Tj ET`,
+      `BT /F1 9 Tf 36 779 Td (${esc(subtitle.slice(0, 100))}) Tj ET`,
+      '0.12 0.16 0.20 rg',
+      ...rows.slice(4).map((l, i) => {
+        const clean = l.startsWith('TH| ') ? l.slice(4) : l;
+        const font = l.startsWith('## ') || l.startsWith('TH| ') ? '/F2' : '/F1';
+        return `BT ${font} 9 Tf 36 ${740 - i * 16} Td (${esc(clean.replace(/^## /, '').slice(0, 105))}) Tj ET`;
+      }),
+    ].join('\n');
+    const objs = [
+      '<< /Type /Catalog /Pages 2 0 R >>',
+      '<< /Type /Pages /Kids [5 0 R] /Count 1 >>',
+      '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>',
+      '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>',
+      '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 6 0 R >>',
+      `<< /Length ${cmds.length} >>\nstream\n${cmds}\nendstream`,
+    ];
+    let pdf = '%PDF-1.4\n';
+    const offsets: number[] = [];
+    objs.forEach((o, i) => {
+      offsets.push(pdf.length);
+      pdf += `${i + 1} 0 obj\n${o}\nendobj\n`;
+    });
+    const xref = pdf.length;
+    pdf += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n`;
+    offsets.forEach((off) => { pdf += `${String(off).padStart(10, '0')} 00000 n \n`; });
+    pdf += `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
     const url = URL.createObjectURL(new Blob([pdf], { type: 'application/pdf' }));
     const a = document.createElement('a'); a.href = url; a.download = defaultFilename; a.click(); URL.revokeObjectURL(url);
     return { cancelled: false };
@@ -2107,5 +2159,112 @@ export const dataAdapter = {
       // Ignorar
     }
     return [];
+  },
+
+  // --- Vacaciones, fechas extra de trabajador y plantillas de informes ---
+  async listVacaciones(): Promise<VacationRecord[]> {
+    if (IS_TAURI_RUNTIME) {
+      return tauriInvoke<VacationRecord[]>('cmd_list_vacaciones');
+    }
+    try {
+      const raw = localStorage.getItem('rh_salud_preview_vacaciones');
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? (parsed as VacationRecord[]) : [];
+    } catch {
+      return [];
+    }
+  },
+
+  async saveVacacion(item: VacationRecord): Promise<VacationRecord[]> {
+    if (IS_TAURI_RUNTIME) {
+      return tauriInvoke<VacationRecord[]>('cmd_save_vacacion', { item });
+    }
+    const list = await this.listVacaciones();
+    const id = item.id.trim() || uid('vac');
+    const nextRecord: VacationRecord = { ...item, id, updatedAt: new Date().toISOString() };
+    const idx = list.findIndex((x) => x.id === id);
+    const next = idx >= 0 ? list.map((x, i) => (i === idx ? nextRecord : x)) : [...list, nextRecord];
+    next.sort((a, b) => a.fechaInicio.localeCompare(b.fechaInicio));
+    localStorage.setItem('rh_salud_preview_vacaciones', JSON.stringify(next));
+    return next;
+  },
+
+  async deleteVacacion(id: string): Promise<VacationRecord[]> {
+    if (IS_TAURI_RUNTIME) {
+      return tauriInvoke<VacationRecord[]>('cmd_delete_vacacion', { id });
+    }
+    const next = (await this.listVacaciones()).filter((x) => x.id !== id);
+    localStorage.setItem('rh_salud_preview_vacaciones', JSON.stringify(next));
+    return next;
+  },
+
+  async listWorkerExtraProfiles(): Promise<WorkerExtraProfile[]> {
+    if (IS_TAURI_RUNTIME) {
+      return tauriInvoke<WorkerExtraProfile[]>('cmd_list_worker_extra_profiles');
+    }
+    try {
+      const raw = localStorage.getItem('rh_salud_preview_worker_extras');
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? (parsed as WorkerExtraProfile[]) : [];
+    } catch {
+      return [];
+    }
+  },
+
+  async saveWorkerExtraProfile(profile: WorkerExtraProfile): Promise<WorkerExtraProfile[]> {
+    if (IS_TAURI_RUNTIME) {
+      return tauriInvoke<WorkerExtraProfile[]>('cmd_save_worker_extra_profile', { profile });
+    }
+    const list = await this.listWorkerExtraProfiles();
+    const idx = list.findIndex((x) => x.ci === profile.ci);
+    const merged: WorkerExtraProfile =
+      idx >= 0
+        ? {
+            ci: profile.ci,
+            fechaNacimiento: profile.fechaNacimiento || list[idx].fechaNacimiento,
+            fechaIngreso: profile.fechaIngreso || list[idx].fechaIngreso,
+          }
+        : profile;
+    const next = idx >= 0 ? list.map((x, i) => (i === idx ? merged : x)) : [...list, merged];
+    localStorage.setItem('rh_salud_preview_worker_extras', JSON.stringify(next));
+    return next;
+  },
+
+  async listReportTemplates(): Promise<ReportTemplate[]> {
+    if (IS_TAURI_RUNTIME) {
+      return tauriInvoke<ReportTemplate[]>('cmd_list_report_templates');
+    }
+    try {
+      const raw = localStorage.getItem('rh_salud_preview_report_templates');
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? (parsed as ReportTemplate[]) : [];
+    } catch {
+      return [];
+    }
+  },
+
+  async saveReportTemplate(item: ReportTemplate): Promise<ReportTemplate[]> {
+    if (IS_TAURI_RUNTIME) {
+      return tauriInvoke<ReportTemplate[]>('cmd_save_report_template', { item });
+    }
+    const list = await this.listReportTemplates();
+    const id = item.id.trim() || uid('tpl');
+    const nextItem: ReportTemplate = { ...item, id, updatedAt: new Date().toISOString() };
+    const idx = list.findIndex((x) => x.id === id);
+    const next = idx >= 0 ? list.map((x, i) => (i === idx ? nextItem : x)) : [...list, nextItem];
+    localStorage.setItem('rh_salud_preview_report_templates', JSON.stringify(next));
+    return next;
+  },
+
+  async deleteReportTemplate(id: string): Promise<ReportTemplate[]> {
+    if (IS_TAURI_RUNTIME) {
+      return tauriInvoke<ReportTemplate[]>('cmd_delete_report_template', { id });
+    }
+    const next = (await this.listReportTemplates()).filter((x) => x.id !== id);
+    localStorage.setItem('rh_salud_preview_report_templates', JSON.stringify(next));
+    return next;
   },
 };

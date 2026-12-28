@@ -133,7 +133,7 @@ function buildInitialUiPrefs(mode) {
     activeMonthId: 'm-2025-02',
       dashboardMonthId: 'm-2025-02',
     },
-    version: 4,
+    version: 8,
   };
 }
 
@@ -240,8 +240,7 @@ async function captureTheme(browser, theme, results) {
     }
 
     // 4. Plantilla agrupada con etiquetas
-    await page.getByRole('button', { name: 'Plantilla / Nómina', exact: true }).click();
-    await page.getByText('Plantilla y Nómina').waitFor();
+    await page.getByRole('button', { name: 'Plantilla', exact: true }).click();
     await page.getByText('Médicos').first().waitFor();
     await page.waitForTimeout(500);
     await saveShot(page, theme.folder, '04-plantilla-agrupada-tags.png', results);
@@ -302,6 +301,31 @@ async function captureTheme(browser, theme, results) {
     await page.getByText('Vista previa en vivo').waitFor();
     await page.waitForTimeout(450);
     await saveShot(page, theme.folder, '10-ajustes.png', results);
+
+    // 11. Informes (lista compacta)
+    await page.getByRole('button', { name: 'Informes', exact: true }).click();
+    await page.getByText('Cumpleaños del mes').waitFor();
+    await page.waitForTimeout(400);
+    await saveShot(page, theme.folder, '11-informes.png', results);
+
+    // 11b. Modal de vista previa de informe (primera página completa)
+    await page.getByRole('button', { name: 'Vista previa' }).first().click();
+    await page.getByRole('dialog').waitFor();
+    await page.waitForTimeout(350);
+    await saveShot(page, theme.folder, '11b-informes-vista-previa.png', results);
+    await dismissOpenDialogs(page);
+
+    // 12. Vacaciones
+    await page.getByRole('button', { name: 'Vacaciones', exact: true }).click();
+    await page.getByText('Programar periodo').waitFor();
+    await page.waitForTimeout(400);
+    await saveShot(page, theme.folder, '12-vacaciones.png', results);
+
+    // 13. Cumpleaños (con calendario mensual)
+    await page.getByRole('button', { name: 'Cumpleaños', exact: true }).click();
+    await page.getByRole('grid').waitFor();
+    await page.waitForTimeout(400);
+    await saveShot(page, theme.folder, '13-cumpleanos.png', results);
 
     if (pageErrors.length > 0) {
       throw new Error(`Errores de página en tema ${theme.label}: ${pageErrors.join(' | ')}`);

@@ -42,6 +42,7 @@ import type { DashboardFilter, DashboardWidget } from '../api/types';
 import { useAppStore, type DashboardColorPreset } from '../store/useAppStore';
 import { resolveAccentRgb, resolveAccentSwatch } from '../theme/fluentTheme';
 import { formatCubanCents, formatCubanCentsCompact, formatIntegerLocale } from '../utils/format';
+import { romanToInt } from '../utils/roman';
 
 const useStyles = makeStyles({
   page: {
@@ -363,7 +364,35 @@ export function DashboardPage({ effectiveMode }: { effectiveMode: 'light' | 'dar
   }, [accentHex, dashboardColorPreset, effectiveMode]);
 
   const buildChartOption = (w: DashboardWidget) => {
-    const points = (chartPointsMap.get(w.id) ?? []).filter((p) => w.groupBy !== 'grupo' || p.label !== 'Sin clasificar');
+    const rawPoints = chartPointsMap.get(w.id) ?? [];
+    const points =
+      w.groupBy === 'grupo'
+        ? (() => {
+            const byNum = new Map<string, { num: number; label: string; value: number; rawValue: number }>();
+            for (const p of rawPoints) {
+              const clean = p.label.trim();
+              if (!clean || clean.toLowerCase() === 'sin clasificar') continue;
+              const numMatch = clean.match(/^Grupo\s+(\d+)$/i);
+              const parsedNum = numMatch ? Number(numMatch[1]) : romanToInt(clean);
+              const label = parsedNum ? `Grupo ${parsedNum}` : clean;
+              const prev = byNum.get(label);
+              if (prev) {
+                prev.value += p.value;
+                prev.rawValue += p.rawValue;
+              } else {
+                byNum.set(label, {
+                  num: parsedNum || Number.MAX_SAFE_INTEGER,
+                  label,
+                  value: p.value,
+                  rawValue: p.rawValue,
+                });
+              }
+            }
+            return Array.from(byNum.values()).sort(
+              (a, b) => a.num - b.num || a.label.localeCompare(b.label, 'es')
+            );
+          })()
+        : rawPoints;
     const labels = points.map((p) => p.label);
     const values = points.map((p) => p.value);
     const isMoney = (w.metric === 'sum' || w.metric === 'avg') && isMoneyColumn(w.columnKey);
@@ -373,18 +402,33 @@ export function DashboardPage({ effectiveMode }: { effectiveMode: 'light' | 'dar
       return {
         color: chartPalette,
         tooltip: { trigger: 'item' },
-        legend: { bottom: 0, textStyle: { color: mutedColor, fontSize: 11 } },
+        legend: {
+          type: 'plain',
+          bottom: 4,
+          left: 'center',
+          itemWidth: 10,
+          itemHeight: 10,
+          itemGap: 12,
+          padding: [6, 8, 2, 8],
+          textStyle: { color: mutedColor, fontSize: 11 },
+        },
         series: [
           {
             type: 'pie',
-            radius: ['42%', '70%'],
-            center: ['50%', '43%'],
+            radius: ['36%', '62%'],
+            center: ['50%', '39%'],
             itemStyle: {
               borderRadius: 4,
               borderWidth: 1,
               borderColor: effectiveMode === 'dark' ? '#1e293b' : '#ffffff',
             },
-            label: { color: textColor, fontSize: 11 },
+            label: {
+              color: textColor,
+              fontSize: 11,
+              formatter: '{b}: {c}',
+              overflow: 'none',
+            },
+            labelLine: { length: 10, length2: 8 },
             data: points.map((p) => ({ name: p.label, value: p.value })),
           },
         ],
@@ -867,7 +911,7 @@ export function DashboardPage({ effectiveMode }: { effectiveMode: 'light' | 'dar
                       {chart.subtitle}
                     </Text>
                   </div>
-                  <EChartPanel option={buildChartOption(chart)} height={265} />
+                  <EChartPanel option={buildChartOption(chart)} height={292} />
                 </div>
               ))}
             </div>

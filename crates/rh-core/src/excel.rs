@@ -3228,9 +3228,14 @@ pub fn import_workbook_with_options_cancelable(
 
                 let mut vacant_queues: HashMap<(String, String, String), VecDeque<String>> =
                     HashMap::new();
+                let mut vacant_unclassified: HashMap<(String, String), VecDeque<String>> =
+                    HashMap::new();
                 type OccNoCiQueues =
                     HashMap<(String, String, String, String), VecDeque<(String, Option<i64>)>>;
+                type OccNoCiFallback =
+                    HashMap<(String, String, String), VecDeque<(String, Option<i64>)>>;
                 let mut occ_no_ci_queues: OccNoCiQueues = HashMap::new();
+                let mut occ_no_ci_unclassified: OccNoCiFallback = HashMap::new();
                 {
                     let mut v_stmt = tx.prepare(
                         "SELECT id, nombre, estamento, cargo, plaza, plaza_ocupada, id_tarjeta
@@ -3250,12 +3255,26 @@ pub fn import_workbook_with_options_cancelable(
                         ))
                     })? {
                         let (id, nombre, est, cargo, plaza, occ, cid) = row?;
+                        let is_unclassified =
+                            est.trim().is_empty() || est.eq_ignore_ascii_case("Sin clasificar");
                         if !occ {
+                            if is_unclassified {
+                                vacant_unclassified
+                                    .entry((cargo.clone(), plaza.clone()))
+                                    .or_default()
+                                    .push_back(id.clone());
+                            }
                             vacant_queues
                                 .entry((est, cargo, plaza))
                                 .or_default()
                                 .push_back(id);
                         } else {
+                            if is_unclassified {
+                                occ_no_ci_unclassified
+                                    .entry((nombre.clone(), cargo.clone(), plaza.clone()))
+                                    .or_default()
+                                    .push_back((id.clone(), cid));
+                            }
                             occ_no_ci_queues
                                 .entry((nombre, est, cargo, plaza))
                                 .or_default()
@@ -3265,30 +3284,69 @@ pub fn import_workbook_with_options_cancelable(
                 }
 
                 let mut id_remap: HashMap<String, String> = HashMap::new();
+                let mut used_ids: HashSet<String> = HashSet::new();
                 for w in &parsed.workers {
                     if !w.ci.trim().is_empty() {
-                        let match_id: Option<String> = match tx.query_row(
-                            "SELECT id FROM workers
-                             WHERE month_id = ?1 AND ci = ?2 AND plaza = ?3",
-                            params![existing_mid, w.ci, w.plaza],
-                            |r| r.get(0),
-                        ) {
-                            Ok(val) => Some(val),
-                            Err(rusqlite::Error::QueryReturnedNoRows) => None,
-                            Err(e) => return Err(RhError::Database(e)),
-                        };
-                        if let Some(eid) = match_id {
+                        let existing_match: Option<(String, String, Option<i64>)> =
+                            match tx.query_row(
+                                "SELECT id, estamento, id_tarjeta FROM workers
+                                 WHERE month_id = ?1 AND ci = ?2 AND plaza = ?3",
+                                params![existing_mid, w.ci, w.plaza],
+                                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                            ) {
+                                Ok(val) => Some(val),
+                                Err(rusqlite::Error::QueryReturnedNoRows) => None,
+                                Err(e) => return Err(RhError::Database(e)),
+                            };
+                        if let Some((eid, prev_est, prev_cid)) = existing_match {
                             id_remap.insert(w.id.clone(), eid.clone());
                             let mut updated_w = w.clone();
                             updated_w.id = eid;
+                            // Conservar el área real previa si el archivo nuevo llega como Sin clasificar;
+                            // y reparar automáticamente cuando antes estaba Sin clasificar.
+                            let incoming_unclassified = w.estamento.trim().is_empty()
+                                || w.estamento.eq_ignore_ascii_case("Sin clasificar");
+                            let prev_has_area = !prev_est.trim().is_empty()
+                                && !prev_est.eq_ignore_ascii_case("Sin clasificar");
+                            if incoming_unclassified && prev_has_area {
+                                updated_w.estamento = prev_est;
+                            }
+                            if let Some(pcid) = prev_cid {
+                                updated_w.id_tarjeta = Some(pcid);
+                            }
                             insert_worker_row(&tx, existing_mid, &updated_w, &now)?;
                         } else {
                             insert_worker_row(&tx, existing_mid, w, &now)?;
                         }
                     } else if !w.plaza_ocupada {
-                        let matched_vac = vacant_queues
-                            .get_mut(&(w.estamento.clone(), w.cargo.clone(), w.plaza.clone()))
-                            .and_then(|q| q.pop_front());
+                        let mut matched_vac = None;
+                        if let Some(q) = vacant_queues.get_mut(&(
+                            w.estamento.clone(),
+                            w.cargo.clone(),
+                            w.plaza.clone(),
+                        )) {
+                            while let Some(cand) = q.pop_front() {
+                                if used_ids.insert(cand.clone()) {
+                                    matched_vac = Some(cand);
+                                    break;
+                                }
+                            }
+                        }
+                        if matched_vac.is_none()
+                            && !w.estamento.trim().is_empty()
+                            && !w.estamento.eq_ignore_ascii_case("Sin clasificar")
+                        {
+                            if let Some(q) =
+                                vacant_unclassified.get_mut(&(w.cargo.clone(), w.plaza.clone()))
+                            {
+                                while let Some(cand) = q.pop_front() {
+                                    if used_ids.insert(cand.clone()) {
+                                        matched_vac = Some(cand);
+                                        break;
+                                    }
+                                }
+                            }
+                        }
                         if let Some(eid) = matched_vac {
                             id_remap.insert(w.id.clone(), eid.clone());
                             let mut updated_w = w.clone();
@@ -3298,14 +3356,37 @@ pub fn import_workbook_with_options_cancelable(
                             insert_worker_row(&tx, existing_mid, w, &now)?;
                         }
                     } else {
-                        let matched_occ = occ_no_ci_queues
-                            .get_mut(&(
+                        let mut matched_occ = None;
+                        if let Some(q) = occ_no_ci_queues.get_mut(&(
+                            w.nombre.clone(),
+                            w.estamento.clone(),
+                            w.cargo.clone(),
+                            w.plaza.clone(),
+                        )) {
+                            while let Some((cand, cid)) = q.pop_front() {
+                                if used_ids.insert(cand.clone()) {
+                                    matched_occ = Some((cand, cid));
+                                    break;
+                                }
+                            }
+                        }
+                        if matched_occ.is_none()
+                            && !w.estamento.trim().is_empty()
+                            && !w.estamento.eq_ignore_ascii_case("Sin clasificar")
+                        {
+                            if let Some(q) = occ_no_ci_unclassified.get_mut(&(
                                 w.nombre.clone(),
-                                w.estamento.clone(),
                                 w.cargo.clone(),
                                 w.plaza.clone(),
-                            ))
-                            .and_then(|q| q.pop_front());
+                            )) {
+                                while let Some((cand, cid)) = q.pop_front() {
+                                    if used_ids.insert(cand.clone()) {
+                                        matched_occ = Some((cand, cid));
+                                        break;
+                                    }
+                                }
+                            }
+                        }
                         if let Some((eid, prev_cid)) = matched_occ {
                             id_remap.insert(w.id.clone(), eid.clone());
                             let mut updated_w = w.clone();

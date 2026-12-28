@@ -27,19 +27,24 @@ use rh_core::models::{
     AuditBatchResult, AuditItem, AuditStatus, AuthAuditEntry, BackupInfo, BootstrapResult,
     CatalogItem, ComparisonReport, DashboardFilter, DashboardSummaryResponse, DashboardWidget,
     ExcelSheetAnalysis, ExportScope, ImportExecutionOptions, ImportSheetMapping, ImportSummary,
-    LoginUserProfile, MonthRecord, PasswordResetResult, RestoreBackupResult, Role, SalaryScale,
-    SchemaColumn, SessionInfo, SheetPreview, SystemUiSettings, UserAccount, UserNotification,
-    WindowStateConfig, WorkerPageResult, WorkerQuery, WorkerRecord,
+    LoginUserProfile, MonthRecord, PasswordResetResult, ReportTemplate, RestoreBackupResult, Role,
+    SalaryScale, SchemaColumn, SessionInfo, SheetPreview, SystemUiSettings, UserAccount,
+    UserNotification, VacationRecord, WindowStateConfig, WorkerExtraProfile, WorkerPageResult,
+    WorkerQuery, WorkerRecord,
 };
+use rh_core::pdf::build_report_pdf;
 use rh_core::service::{
     apply_salary_scales_to_open_months, bulk_reclassify_workers, clear_month_with_backup,
     compare_months_from_db, compute_dashboard_summary, copy_month, create_empty_month,
-    delete_approved_position, delete_catalog_item, delete_month_with_backup, delete_schema_column,
-    delete_workers, get_approved_positions_overview, get_catalogs, get_dashboard_widgets,
-    get_salary_scales, get_schema, get_window_state, list_approved_positions, list_months,
-    list_workers_paginated, resequence_card_ids_for_year, reset_database_with_backup,
-    save_approved_position, save_catalog_item, save_dashboard_widgets, save_salary_scale,
-    save_schema_column, save_window_state, save_worker, set_month_closed,
+    delete_approved_position, delete_catalog_item, delete_month_with_backup,
+    delete_report_template, delete_schema_column, delete_vacacion, delete_workers,
+    get_approved_positions_overview, get_catalogs, get_dashboard_widgets, get_salary_scales,
+    get_schema, get_window_state, list_approved_positions, list_months, list_report_templates,
+    list_vacaciones, list_worker_extra_profiles, list_workers_paginated,
+    resequence_card_ids_for_year, reset_database_with_backup, save_approved_position,
+    save_catalog_item, save_dashboard_widgets, save_report_template, save_salary_scale,
+    save_schema_column, save_vacacion, save_window_state, save_worker, save_worker_extra_profile,
+    set_month_closed,
 };
 use rusqlite::Connection;
 use tauri::{Manager, PhysicalPosition, PhysicalSize, Position, Size, State, WindowEvent};
@@ -932,117 +937,7 @@ async fn cmd_save_worker_card_png(
     .map_err(join_err)?
 }
 
-// --- GestiaRH: informes PDF generados en Rust (sin dependencias nuevas) ---
-fn pdf_escape(s: &str) -> String {
-    let mut out = String::new();
-    for ch in s.chars() {
-        let c = match ch {
-            'á' | 'à' => "a",
-            'é' | 'è' => "e",
-            'í' | 'ì' => "i",
-            'ó' | 'ò' => "o",
-            'ú' | 'ù' | 'ü' => "u",
-            'Á' => "A",
-            'É' => "E",
-            'Í' => "I",
-            'Ó' => "O",
-            'Ú' | 'Ü' => "U",
-            'ñ' => "n",
-            'Ñ' => "N",
-            '—' | '–' => "-",
-            '·' => "-",
-            '“' | '”' => "\"",
-            '‘' | '’' => "'",
-            '(' => "\\(",
-            ')' => "\\)",
-            '\\' => "\\\\",
-            c if (c as u32) < 128 => {
-                out.push(c);
-                continue;
-            }
-            _ => "?",
-        };
-        out.push_str(c);
-    }
-    out
-}
-
-fn build_report_pdf(institution: &str, title: &str, subtitle: &str, lines: &[String]) -> Vec<u8> {
-    let per_page = 42usize;
-    let pages: Vec<&[String]> = if lines.is_empty() {
-        vec![&[]]
-    } else {
-        lines.chunks(per_page).collect()
-    };
-    let total = pages.len();
-    let mut objects: Vec<String> = Vec::new();
-    // 1 catalog, 2 pages, 3 font; page/content pairs from 4
-    let mut kids = String::new();
-    for i in 0..total {
-        kids.push_str(&format!("{} 0 R ", 4 + i * 2));
-    }
-    objects.push("<< /Type /Catalog /Pages 2 0 R >>".into());
-    objects.push(format!("<< /Type /Pages /Kids [{kids}] /Count {total} >>"));
-    objects.push(
-        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>".into(),
-    );
-    for (i, chunk) in pages.iter().enumerate() {
-        let content_id = 5 + i * 2;
-        objects.push(format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents {content_id} 0 R >>"));
-        let mut s = String::new();
-        s.push_str(&format!(
-            "BT /F1 15 Tf 40 800 Td ({}) Tj ET\n",
-            pdf_escape(institution)
-        ));
-        s.push_str(&format!(
-            "BT /F1 13 Tf 40 778 Td ({}) Tj ET\n",
-            pdf_escape(title)
-        ));
-        s.push_str(&format!(
-            "BT /F1 10 Tf 40 762 Td ({}) Tj ET\n",
-            pdf_escape(subtitle)
-        ));
-        s.push_str("0.6 w 40 752 m 555 752 l S\n");
-        let mut y = 734;
-        for line in chunk.iter() {
-            let bold = line.starts_with("## ");
-            let text = line.trim_start_matches("## ");
-            s.push_str(&format!(
-                "BT /F1 {} Tf 40 {} Td ({}) Tj ET\n",
-                if bold { 11.0 } else { 9.5 },
-                y,
-                pdf_escape(&text.chars().take(118).collect::<String>())
-            ));
-            y -= 16;
-        }
-        s.push_str(&format!(
-            "BT /F1 9 Tf 40 36 Td (Pagina {} de {} - GestiaRH) Tj ET\n",
-            i + 1,
-            total
-        ));
-        objects.push(format!("<< /Length {} >>\nstream\n{}endstream", s.len(), s));
-    }
-    let mut pdf = String::from("%PDF-1.4\n");
-    let mut offsets = Vec::new();
-    for (i, obj) in objects.iter().enumerate() {
-        offsets.push(pdf.len());
-        pdf.push_str(&format!("{} 0 obj\n{}\nendobj\n", i + 1, obj));
-    }
-    let xref = pdf.len();
-    pdf.push_str(&format!(
-        "xref\n0 {}\n0000000000 65535 f \n",
-        objects.len() + 1
-    ));
-    for off in offsets {
-        pdf.push_str(&format!("{off:010} 00000 n \n"));
-    }
-    pdf.push_str(&format!(
-        "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{}\n%%EOF\n",
-        objects.len() + 1,
-        xref
-    ));
-    pdf.into_bytes()
-}
+// El generador PDF con codificación WinAnsi vive en `rh_core::pdf::build_report_pdf`.
 
 #[tauri::command]
 async fn cmd_generate_report_pdf(
@@ -1138,6 +1033,91 @@ fn cmd_clear_notifications(
     let conn = lock_conn(&state)?;
     let actor = require_session(&conn, token)?;
     clear_user_notifications(&conn, &actor).map_err(map_err)
+}
+
+#[tauri::command]
+fn cmd_list_vacaciones(
+    state: State<'_, AppState>,
+    token: Option<String>,
+) -> Result<Vec<VacationRecord>, ErrorPayload> {
+    let conn = lock_conn(&state)?;
+    let _actor = require_session(&conn, token)?;
+    list_vacaciones(&conn).map_err(map_err)
+}
+
+#[tauri::command]
+fn cmd_save_vacacion(
+    state: State<'_, AppState>,
+    item: VacationRecord,
+    token: Option<String>,
+) -> Result<Vec<VacationRecord>, ErrorPayload> {
+    let conn = lock_conn(&state)?;
+    let actor = require_session(&conn, token)?;
+    save_vacacion(&conn, &actor, item).map_err(map_err)
+}
+
+#[tauri::command]
+fn cmd_delete_vacacion(
+    state: State<'_, AppState>,
+    id: String,
+    token: Option<String>,
+) -> Result<Vec<VacationRecord>, ErrorPayload> {
+    let conn = lock_conn(&state)?;
+    let actor = require_session(&conn, token)?;
+    delete_vacacion(&conn, &actor, &id).map_err(map_err)
+}
+
+#[tauri::command]
+fn cmd_list_worker_extra_profiles(
+    state: State<'_, AppState>,
+    token: Option<String>,
+) -> Result<Vec<WorkerExtraProfile>, ErrorPayload> {
+    let conn = lock_conn(&state)?;
+    let _actor = require_session(&conn, token)?;
+    list_worker_extra_profiles(&conn).map_err(map_err)
+}
+
+#[tauri::command]
+fn cmd_save_worker_extra_profile(
+    state: State<'_, AppState>,
+    profile: WorkerExtraProfile,
+    token: Option<String>,
+) -> Result<Vec<WorkerExtraProfile>, ErrorPayload> {
+    let conn = lock_conn(&state)?;
+    let actor = require_session(&conn, token)?;
+    save_worker_extra_profile(&conn, &actor, profile).map_err(map_err)
+}
+
+#[tauri::command]
+fn cmd_list_report_templates(
+    state: State<'_, AppState>,
+    token: Option<String>,
+) -> Result<Vec<ReportTemplate>, ErrorPayload> {
+    let conn = lock_conn(&state)?;
+    let _actor = require_session(&conn, token)?;
+    list_report_templates(&conn).map_err(map_err)
+}
+
+#[tauri::command]
+fn cmd_save_report_template(
+    state: State<'_, AppState>,
+    item: ReportTemplate,
+    token: Option<String>,
+) -> Result<Vec<ReportTemplate>, ErrorPayload> {
+    let conn = lock_conn(&state)?;
+    let actor = require_session(&conn, token)?;
+    save_report_template(&conn, &actor, item).map_err(map_err)
+}
+
+#[tauri::command]
+fn cmd_delete_report_template(
+    state: State<'_, AppState>,
+    id: String,
+    token: Option<String>,
+) -> Result<Vec<ReportTemplate>, ErrorPayload> {
+    let conn = lock_conn(&state)?;
+    let actor = require_session(&conn, token)?;
+    delete_report_template(&conn, &actor, &id).map_err(map_err)
 }
 
 #[tauri::command]
@@ -1369,6 +1349,14 @@ pub fn run() {
             cmd_mark_notification_read,
             cmd_mark_all_notifications_read,
             cmd_clear_notifications,
+            cmd_list_vacaciones,
+            cmd_save_vacacion,
+            cmd_delete_vacacion,
+            cmd_list_worker_extra_profiles,
+            cmd_save_worker_extra_profile,
+            cmd_list_report_templates,
+            cmd_save_report_template,
+            cmd_delete_report_template,
             cmd_get_window_state,
             cmd_save_window_state,
             cmd_danger_reset_database

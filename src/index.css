@@ -149,3 +149,16 @@ button:focus-visible, [role="button"]:focus-visible, input:focus-visible { outli
   * { transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
 }
 @media (pointer: coarse) { button { min-height: 40px; } }
+@media print {
+  body * { visibility: hidden; }
+  #gestiarh-pdf-preview-sheet, #gestiarh-pdf-preview-sheet * { visibility: visible; }
+  #gestiarh-pdf-preview-sheet {
+    position: fixed;
+    left: 0;
+    top: 0;
+    width: 100% !important;
+    max-width: none !important;
+    box-shadow: none !important;
+    border: none !important;
+  }
+}

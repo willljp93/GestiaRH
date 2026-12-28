@@ -2552,3 +2552,257 @@ fn test_behavioral_phases_2_to_5() {
     assert!(saved_vacant.id_tarjeta.is_none());
     assert!(saved_vacant.direccion.is_empty());
 }
+
+#[test]
+fn test_pdf_winansi_preserves_spanish_accents_and_table_headers() {
+    use crate::pdf::{build_report_pdf, pdf_decode_winansi_literal, pdf_escape_winansi};
+
+    let sample = "Cumpleaños · Estomatólogos · años";
+    let encoded = pdf_escape_winansi(sample);
+    assert!(!encoded.contains('?'), "No debe perder caracteres: {encoded}");
+    assert_eq!(pdf_decode_winansi_literal(&encoded), sample);
+
+    let mut lines = vec![
+        "TH| Día | Nombre | Área | Cumple".to_string(),
+        "05 | Ana Núñez | Estomatólogos | 34 años".to_string(),
+    ];
+    for i in 0..45 {
+        lines.push(format!(
+            "{:02} | Persona Ficticia {} | Médicos | {} años",
+            (i % 28) + 1,
+            i + 1,
+            25 + (i % 30)
+        ));
+    }
+
+    let bytes = build_report_pdf(
+        "Policlínico Ficticio",
+        "Cumpleaños del mes",
+        "Febrero 2026 · Emisión de prueba",
+        &lines,
+    );
+    let pdf_text = String::from_utf8(bytes).expect("PDF debe emitirse en ASCII seguro con octales");
+    assert!(pdf_text.contains("/Encoding /WinAnsiEncoding"));
+    assert!(pdf_text.contains(&pdf_escape_winansi("Cumpleaños del mes")));
+    assert!(pdf_text.contains(&pdf_escape_winansi("Estomatólogos")));
+    assert!(pdf_text.contains(&pdf_escape_winansi("34 años")));
+    assert!(pdf_text.contains(&pdf_escape_winansi("Página 1 de 2 · GestiaRH")));
+    assert!(pdf_text.contains(&pdf_escape_winansi("Página 2 de 2 · GestiaRH")));
+}
+
+#[test]
+fn test_dashboard_salary_group_labels_numeric_and_skip_unclassified() {
+    let mut conn = Connection::open_in_memory().unwrap();
+    run_migrations(&conn).unwrap();
+    let admin = bootstrap_admin(&mut conn, "adm_grp", "Admin Grupo", "ClaveSegura2025")
+        .unwrap()
+        .session
+        .user;
+
+    let m = create_empty_month(&conn, &admin, "2026-03", "Marzo 2026").unwrap();
+
+    let mut w10 = sample_worker("w10", &m.month_id, "88010112345", "Plantilla", "Plantilla");
+    w10.grupo = "X".to_string();
+    save_worker(&mut conn, &admin, w10).unwrap();
+
+    let mut w4 = sample_worker("w4", &m.month_id, "89010112345", "Plantilla", "Plantilla");
+    w4.grupo = "IV".to_string();
+    save_worker(&mut conn, &admin, w4).unwrap();
+
+    let mut w_none = sample_worker("wn", &m.month_id, "90010112345", "Plantilla", "Plantilla");
+    w_none.grupo = "Sin clasificar".to_string();
+    save_worker(&mut conn, &admin, w_none).unwrap();
+
+    let summary = compute_dashboard_summary(&conn, &m.month_id, None).unwrap();
+    let grp_chart = summary
+        .charts
+        .iter()
+        .find(|c| c.widget_id == "chart-grp")
+        .expect("Debe existir gráfico de escala salarial");
+    let labels: Vec<&str> = grp_chart.points.iter().map(|p| p.label.as_str()).collect();
+    assert_eq!(labels, vec!["Grupo 4", "Grupo 10"]);
+}
+
+#[test]
+fn test_vacaciones_extra_profiles_and_report_templates_rbac() {
+    use crate::models::{ReportTemplate, VacationRecord, WorkerExtraProfile};
+    use crate::service::{
+        delete_report_template, delete_vacacion, list_report_templates, list_vacaciones,
+        list_worker_extra_profiles, save_report_template, save_vacacion, save_worker_extra_profile,
+    };
+
+    let mut conn = Connection::open_in_memory().unwrap();
+    run_migrations(&conn).unwrap();
+    let admin = bootstrap_admin(&mut conn, "adm_vac", "Admin Vac", "ClaveSegura2025")
+        .unwrap()
+        .session
+        .user;
+    let reader_res = admin_save_user(
+        &mut conn,
+        &admin,
+        AdminUserSaveInput {
+            id: None,
+            username: "lector_vac".into(),
+            display_name: "Lector Vac".into(),
+            role: Role::Reader,
+            can_export: false,
+            active: true,
+            initial_password: Some("ClaveSegura2025".into()),
+            avatar_data: None,
+        },
+    )
+    .unwrap();
+    let reader = reader_res
+        .users
+        .into_iter()
+        .find(|u| u.username == "lector_vac")
+        .unwrap();
+
+    let vac = VacationRecord {
+        id: String::new(),
+        ci: "85010112345".into(),
+        nombre: "Laura Ficticia".into(),
+        area: "Médicos".into(),
+        fecha_inicio: "2026-04-06".into(), // lunes
+        dias: 15,
+        estado: "Aprobado".into(),
+        motivo: String::new(),
+        created_at: String::new(),
+        updated_at: String::new(),
+    };
+
+    // Lector no puede crear vacaciones ni guardar plantillas sin permiso
+    assert!(save_vacacion(&conn, &reader, vac.clone()).is_err());
+    let tpl = ReportTemplate {
+        id: String::new(),
+        title: "Mi reporte".into(),
+        config_json: "{\"nombre\":true}".into(),
+        created_at: String::new(),
+        updated_at: String::new(),
+    };
+    assert!(save_report_template(&conn, &reader, tpl.clone()).is_err());
+
+    // Domingo rechazado por norma cubana (debe iniciar en día laborable)
+    let mut sunday = vac.clone();
+    sunday.fecha_inicio = "2026-04-05".into(); // domingo
+    assert!(save_vacacion(&conn, &admin, sunday).is_err());
+
+    // Duración inválida rechazada
+    let mut bad_days = vac.clone();
+    bad_days.dias = 12;
+    assert!(save_vacacion(&conn, &admin, bad_days).is_err());
+
+    // Admin sí persiste y elimina
+    let list = save_vacacion(&conn, &admin, vac).unwrap();
+    assert_eq!(list.len(), 1);
+    assert_eq!(list_vacaciones(&conn).unwrap().len(), 1);
+    let after_del = delete_vacacion(&conn, &admin, &list[0].id).unwrap();
+    assert!(after_del.is_empty());
+
+    // Fechas extra (nacimiento e ingreso) en worker_profiles sin pisarse entre sí
+    save_worker_extra_profile(
+        &conn,
+        &admin,
+        WorkerExtraProfile {
+            ci: "85010112345".into(),
+            fecha_nacimiento: "1985-01-01".into(),
+            fecha_ingreso: String::new(),
+        },
+    )
+    .unwrap();
+    save_worker_extra_profile(
+        &conn,
+        &admin,
+        WorkerExtraProfile {
+            ci: "85010112345".into(),
+            fecha_nacimiento: String::new(),
+            fecha_ingreso: "2020-03-10".into(),
+        },
+    )
+    .unwrap();
+    let extras = list_worker_extra_profiles(&conn).unwrap();
+    assert_eq!(extras.len(), 1);
+    assert_eq!(extras[0].fecha_nacimiento, "1985-01-01");
+    assert_eq!(extras[0].fecha_ingreso, "2020-03-10");
+
+    // Plantillas de informes persistidas
+    let saved_tpls = save_report_template(&conn, &admin, tpl).unwrap();
+    assert_eq!(saved_tpls.len(), 1);
+    assert_eq!(list_report_templates(&conn).unwrap().len(), 1);
+    let rem_tpls = delete_report_template(&conn, &admin, &saved_tpls[0].id).unwrap();
+    assert!(rem_tpls.is_empty());
+}
+
+#[test]
+fn test_merge_import_repairs_unclassified_area_without_duplicating() {
+    let dir = std::env::temp_dir().join(format!("gestiarh_merge_{}", Uuid::new_v4()));
+    fs::create_dir_all(&dir).unwrap();
+    let db_path = dir.join("test.sqlite");
+    let xlsx_path = dir.join("febrero_2026.xlsx");
+
+    let mut conn = open_database(&db_path).unwrap();
+    let admin = bootstrap_admin(&mut conn, "adm_merge", "Admin Merge", "ClaveSegura2025")
+        .unwrap()
+        .session
+        .user;
+    let m = create_empty_month(&conn, &admin, "2026-02", "Febrero 2026").unwrap();
+
+    // Registro previo con área 'Sin clasificar' e id_tarjeta = 77
+    let mut existing = sample_worker("w-old", &m.month_id, "84020212345", "Plantilla", "Plantilla");
+    existing.estamento = "Sin clasificar".into();
+    existing.nombre = "Carlos Ejemplo".into();
+    existing.id_tarjeta = Some(77);
+    save_worker(&mut conn, &admin, existing).unwrap();
+
+    // Crear Excel real con separador de área 'Médicos' y la misma persona
+    let mut wb = Workbook::new();
+    let ws = wb.add_worksheet();
+    ws.set_name("FEBRERO 2026").unwrap();
+    ws.write_string(0, 0, "Nómina Febrero 2026").unwrap();
+    ws.write_string(2, 0, "Nombre y Apellidos").unwrap();
+    ws.write_string(2, 1, "Cat").unwrap();
+    ws.write_string(2, 2, "Grupo").unwrap();
+    ws.write_string(2, 3, "Carné de Identidad").unwrap();
+    ws.write_string(2, 4, "Cargo").unwrap();
+    ws.write_string(2, 5, "Salario Escala").unwrap();
+    ws.write_string(3, 0, "Médicos").unwrap();
+    ws.write_string(4, 0, "Carlos Ejemplo").unwrap();
+    ws.write_string(4, 1, "T").unwrap();
+    ws.write_string(4, 2, "X").unwrap();
+    ws.write_string(4, 3, "84020212345").unwrap();
+    ws.write_string(4, 4, "Especialista").unwrap();
+    ws.write_number(4, 5, 4500.0).unwrap();
+    wb.save(&xlsx_path).unwrap();
+
+    let mappings = vec![ImportSheetMapping {
+        sheet_name: "FEBRERO 2026".into(),
+        target_period: "2026-02".into(),
+        selected: true,
+        replace_existing: false,
+        column_overrides: BTreeMap::new(),
+    }];
+    let options = ImportExecutionOptions {
+        import_month: true,
+        strategy: "merge".into(),
+        ..ImportExecutionOptions::default()
+    };
+
+    let _ = import_workbook_with_options(&mut conn, &db_path, &admin, &xlsx_path, mappings, options)
+        .unwrap();
+    let page = list_workers_paginated(
+        &conn,
+        WorkerQuery {
+            month_id: m.month_id,
+            page: Some(1),
+            page_size: Some(50),
+            ..WorkerQuery::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(page.total_count, 1, "Fusionar no debe duplicar la fila");
+    assert_eq!(page.items[0].estamento, "Médicos");
+    assert_eq!(page.items[0].id_tarjeta, Some(77));
+
+    drop(conn);
+    let _ = fs::remove_dir_all(&dir);
+}

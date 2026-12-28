@@ -6,7 +6,7 @@ Aplicación de escritorio Windows profesional, no comercial y bajo licencia **MI
 
 - **Shell de escritorio**: Tauri 2 (`src-tauri/`)
 - **Núcleo de dominio sin UI**: Rust (`crates/rh-core/`) — reutilizable por un futuro cliente Slint
-  - SQLite embebido (`rusqlite` bundled) con `PRAGMA foreign_keys = ON`, modo WAL y migraciones versionadas idempotentes (v1 a v8, incluyendo `worker_profiles`)
+  - SQLite embebido (`rusqlite` bundled) con `PRAGMA foreign_keys = ON`, modo WAL y migraciones versionadas idempotentes (v1 a v10, incluyendo `worker_profiles`, `vacaciones` y `report_templates`)
   - Excel lectura real (`calamine`) y escritura real (`rust_xlsxwriter`) con soporte dual (hoja `FEBRERO 2026` con separadores limpios y formato heredado)
   - Autenticación Argon2id, sesiones con expiración (`sessions`), códigos de recuperación de un solo uso con regeneración automática y bitácora `auth_audit_logs`
 - **Interfaz**: React 19 + TypeScript + Vite
@@ -64,11 +64,11 @@ npx --yes @tauri-apps/cli@2 build -- --locked
 ## Uso diario
 
 - **Resumen**: totales del mes, avisos y gráficos configurables.
-- **Plantilla / Nómina**: tabla agrupable por área u otro campo, filtros, columnas configurables desde la tuerquita (ventana amplia Mostrar | Columna | Alineación), doble clic en el borde de una columna para autoajustar por el promedio de sus textos, y tarjeta del trabajador exportable como imagen.
+- **Plantilla**: tabla agrupable por área u otro campo, desplazamiento horizontal con la rueda sobre el pie y la barra inferior, aviso y reclasificación en grupo para plazas «Sin clasificar», columnas configurables desde la tuerquita, categoría siempre con nombre completo y escala como `Grupo N`, y tarjeta del trabajador exportable como imagen.
 - **Auditoría**: diferencias contra la columna Z, carnés faltantes o repetidos, números de tarjeta repetidos y valores fuera de catálogo resumidos por valor con su conteo.
 - **Meses**: crear, copiar, cerrar y reabrir meses; los meses cerrados no se editan.
-- **Administración** (solo administrador): catálogos (áreas, categorías Código + Nombre alternativo, escala salarial Código + Nombre, vínculos, cargos y plazas), importes de la escala salarial, esquema fijo, usuarios, importar/exportar Excel y zona peligrosa con copia de seguridad previa y contraseña.
-- **Ajustes**: apariencia para cada usuario, estilo de encabezado y pie de las tablas, nombre del centro y estilo de inicio de sesión (clásico o estilo Windows, solo visual).
+- **Administración** (solo administrador): catálogos (áreas, categorías `Código | Nombre`, escala salarial `Código | Nombre`, vínculos, cargos y plazas), importes de la escala salarial, esquema fijo, usuarios, importar/exportar Excel (con **Fusionar** capaz de reparar áreas «Sin clasificar» sin duplicar) y zona peligrosa con copia de seguridad previa y contraseña.
+- **Ajustes**: 1. Configuración institucional, inicio de sesión y tarjetas; 2. Apariencia y notificaciones; 3. Mi perfil y cuenta.
 
 ## Datos y seguridad
 
@@ -80,7 +80,7 @@ npx --yes @tauri-apps/cli@2 build -- --locked
 
 ## GestiaRH: informes, vacaciones y cumpleaños
 
-- **Informes**: PDF predefinidos y personalizado, generados en Rust, con nombre del centro, paginación y firmas; la cuenta Solo lectura necesita permiso de exportar.
-- **Vacaciones**: norma cubana, 30 días naturales por cada 11 meses efectivos, acumulado al 9,09 %, periodos de 30/20/15/10/7 días desde día laborable, saldo por trabajador y plan en PDF.
-- **Cumpleaños**: hoy, esta semana y este mes desde el carné, con corrección manual y PDF del mes.
-- El identificador interno y la carpeta de datos se conservan tras el cambio de nombre a GestiaRH.
+- **Informes**: lista compacta con bloque plegable para el informe personalizado, modal grande de vista previa (primera página completa con Descargar, Imprimir y Cerrar) y PDF con codificación WinAnsi que conserva la `ñ` y los acentos, banda institucional, tablas con filas alternas, paginación y firmas. Plantillas guardadas en la base de datos.
+- **Vacaciones**: persistidas en la base de datos (solo el administrador edita; exportar según permiso) según la norma cubana (30 días naturales por cada 11 meses efectivos, acumulado al 9,09 %, periodos de 30/20/15/10/7 días desde día laborable), con aviso de coincidencias en la misma área y plan en PDF.
+- **Cumpleaños**: hoy, próximos 3 días y calendario mensual desde el carné (con correcciones guardadas en la base de datos), avisos en la campanita el mismo día y 3 días antes, y PDF del mes en tabla `Día | Nombre | Área | Cumple`.
+- **Ejecutables Windows**: `GestiaRH (portable).exe` y `GestiaRH (setup).exe`. El identificador interno (`cu.rhsalud.desktop`) y la carpeta de datos se conservan sin cambios.

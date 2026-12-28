@@ -69,20 +69,20 @@ jobs:
           if (-not (Test-Path $portable)) {
             throw "No se encontró el ejecutable portable en $portable"
           }
-          Copy-Item -Path $portable -Destination "$stage/RH Salud Tauri (portable).exe"
+          Copy-Item -Path $portable -Destination "$stage/GestiaRH (portable).exe"
 
           $setup = Get-ChildItem -Path "target/release/bundle/nsis" -Filter "*-setup.exe" | Select-Object -First 1
           if (-not $setup) {
             throw "No se encontró el instalador NSIS en target/release/bundle/nsis"
           }
-          Copy-Item -Path $setup.FullName -Destination "$stage/RH Salud Tauri (setup).exe"
+          Copy-Item -Path $setup.FullName -Destination "$stage/GestiaRH (setup).exe"
 
           Get-ChildItem -Path $stage
 
       - name: Upload installer artifacts
         uses: actions/upload-artifact@v6
         with:
-          name: rh-salud-tauri-windows-installers
+          name: gestiarh-windows-installers
           path: artifacts/windows-dist/*.exe
           if-no-files-found: error
 

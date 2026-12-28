@@ -301,9 +301,8 @@ export function AdminPage() {
       );
       if (catFilter === 'categorias') {
         return [
-          { id: 'code', accessorKey: 'code', header: 'Código', meta: { label: 'Código', defaultWidth: 90, align: 'center' } satisfies DataTableColumnMeta },
-          { id: 'altName', accessorKey: 'altName', header: 'Nombre alternativo', meta: { label: 'Nombre alternativo', defaultWidth: 320, isName: true } satisfies DataTableColumnMeta, cell: ({ row }) => wrap(row.original.altName?.trim() || row.original.label) },
-          { id: 'active', accessorKey: 'active', header: 'Estado', meta: { label: 'Estado', defaultWidth: 85, align: 'center' } satisfies DataTableColumnMeta, cell: ({ getValue }) => (getValue() ? 'Activo' : 'Inactivo') },
+          { id: 'code', accessorKey: 'code', header: 'Código', meta: { label: 'Código', defaultWidth: 100, align: 'center' } satisfies DataTableColumnMeta },
+          { id: 'altName', accessorKey: 'altName', header: 'Nombre', meta: { label: 'Nombre', defaultWidth: 360, isName: true } satisfies DataTableColumnMeta, cell: ({ row }) => wrap(row.original.altName?.trim() || row.original.label) },
         ];
       }
       if (catFilter === 'grupos') {
@@ -1469,18 +1468,24 @@ export function AdminPage() {
                 <Field
                   label={
                     catModal.catalogKey === 'categorias'
-                      ? 'Nombre alternativo *'
-                      : 'Nombre alternativo (se muestra en Plantilla si activa la opción en la tuerquita)'
+                      ? 'Nombre *'
+                      : 'Nombre para mostrar (opcional)'
                   }
                 >
                   <Input
                     value={catModal.altName ?? ''}
                     placeholder={
                       catModal.catalogKey === 'categorias'
-                        ? 'Ej. Médicos, Personal de enfermería…'
-                        : 'Ej. Técnicos, Grupo 11…'
+                        ? 'Ej. Cuadro, Técnico, Administrativo…'
+                        : 'Ej. Nombre corto o completo para la tabla'
                     }
-                    onChange={(_, d) => setCatModal({ ...catModal, altName: d.value })}
+                    onChange={(_, d) =>
+                      setCatModal({
+                        ...catModal,
+                        altName: d.value,
+                        ...(catModal.catalogKey === 'categorias' ? { label: d.value } : {}),
+                      })
+                    }
                   />
                 </Field>
                 )}
