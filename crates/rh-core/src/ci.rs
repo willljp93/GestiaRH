@@ -49,18 +49,42 @@ impl Ci11 {
     }
 }
 
-/// Normaliza un grupo de escala salarial romano (IV–XXV) detectando variantes históricas `X1`.
+/// Grupos oficiales de escala salarial 1 al 32 en numeración romana.
+pub const ROMAN_GROUPS_1_TO_32: [&str; 32] = [
+    "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI", "XII", "XIII", "XIV", "XV",
+    "XVI", "XVII", "XVIII", "XIX", "XX", "XXI", "XXII", "XXIII", "XXIV", "XXV", "XXVI", "XXVII",
+    "XXVIII", "XXIX", "XXX", "XXXI", "XXXII",
+];
+
+pub fn roman_for_group_number(n: u32) -> Option<&'static str> {
+    if (1..=32).contains(&n) {
+        Some(ROMAN_GROUPS_1_TO_32[(n - 1) as usize])
+    } else {
+        None
+    }
+}
+
+/// Normaliza un grupo de escala salarial (1 al 32 / I–XXXII) detectando variantes históricas `X1`.
 pub fn normalize_grupo(raw: &str) -> (String, Option<String>) {
     let trimmed = raw.trim().to_uppercase();
-    match trimmed.as_str() {
-        "X1" => (
+    if trimmed == "X1" {
+        return (
             "XI".to_string(),
             Some(format!(
                 "Grupo '{raw}' normalizado automáticamente a 'XI'. Verifique escala."
             )),
-        ),
-        other => (other.to_string(), None),
+        );
     }
+    let stripped = trimmed
+        .strip_prefix("GRUPO")
+        .map(str::trim)
+        .unwrap_or(&trimmed);
+    if let Ok(num) = stripped.parse::<u32>() {
+        if let Some(roman) = roman_for_group_number(num) {
+            return (roman.to_string(), None);
+        }
+    }
+    (trimmed, None)
 }
 
 /// Valida un identificador de periodo `YYYY-MM`.

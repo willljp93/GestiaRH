@@ -907,7 +907,7 @@ pub fn save_system_ui_settings(
         login_picker_enabled: settings.login_picker_enabled,
         show_avatars_in_login: settings.show_avatars_in_login,
         institution_name: if settings.institution_name.trim().is_empty() {
-            "Plantilla Hospitalaria".to_string()
+            "Gestión Integral de Recursos Humanos".to_string()
         } else {
             settings.institution_name.trim().to_string()
         },

@@ -4,6 +4,10 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 use uuid::Uuid;
 
+use crate::audit::{
+    compute_work_history_summary_as_of, evaluate_worker_antiguedad_audit, parse_iso_date_strict,
+    save_audit_items,
+};
 use crate::auth::{record_auth_audit, require_admin, verify_admin_password};
 use crate::ci::{normalize_grupo, validate_period, Ci11};
 use crate::db::create_verified_backup;
@@ -14,7 +18,8 @@ use crate::models::{
     DashboardChartData, DashboardChartPoint, DashboardFilter, DashboardKpiValue,
     DashboardSummaryResponse, DashboardWidget, FieldType, GroupSummary, MonthRecord,
     ReportTemplate, Role, SalaryScale, SchemaColumn, UserAccount, VacationPlan, VacationRecord,
-    WindowStateConfig, WorkerExtraProfile, WorkerPageResult, WorkerQuery, WorkerRecord,
+    WindowStateConfig, WorkHistoryPeriod, WorkHistorySummary, WorkerExtraProfile,
+    WorkerPageResult, WorkerQuery, WorkerRecord,
 };
 use crate::money::MoneyCents;
 
@@ -180,6 +185,7 @@ pub fn copy_month(
     .map_err(|e| RhError::Conflict(format!("No se pudo copiar hacia {target_period}: {e}")))?;
 
     struct CopiedWorkerRow {
+        old_id: String,
         row_order: i64,
         id_tarjeta: Option<i64>,
         estamento: String,
@@ -202,18 +208,25 @@ pub fn copy_month(
         movil_2: String,
         telefono_fijo: String,
         photo_data: Option<String>,
+        area_catalog_id: Option<String>,
+        categoria_catalog_id: Option<String>,
+        vinculo_catalog_id: Option<String>,
+        cargo_catalog_id: Option<String>,
+        grupo_scale_id: Option<String>,
     }
 
     let mut stmt = tx.prepare(
-        "SELECT w.row_order, w.id_tarjeta, w.estamento, w.nombre, w.categoria, w.grupo, w.ci,
-                w.plaza, w.cargo, w.vinculo, w.plaza_ocupada, w.en_mision, w.es_cuadro,
+        "SELECT w.id, w.row_order, w.id_tarjeta, w.estamento, w.nombre, w.categoria, w.grupo,
+                w.ci, w.plaza, w.cargo, w.vinculo, w.plaza_ocupada, w.en_mision, w.es_cuadro,
                 w.certificado_medico, w.licencia_maternidad, w.fields_json,
                 w.calculated_total_cents,
                 COALESCE(NULLIF(trim(w.direccion), ''), wp.direccion, ''),
                 COALESCE(NULLIF(trim(w.movil_1), ''), wp.movil_1, ''),
                 COALESCE(NULLIF(trim(w.movil_2), ''), wp.movil_2, ''),
                 COALESCE(NULLIF(trim(w.telefono_fijo), ''), wp.telefono_fijo, ''),
-                COALESCE(NULLIF(trim(w.photo_data), ''), wp.photo_data)
+                COALESCE(NULLIF(trim(w.photo_data), ''), wp.photo_data),
+                w.area_catalog_id, w.categoria_catalog_id, w.vinculo_catalog_id,
+                w.cargo_catalog_id, w.grupo_scale_id
          FROM workers w
          LEFT JOIN worker_profiles wp ON trim(w.ci) <> '' AND wp.ci = trim(w.ci)
          WHERE w.month_id = ?1
@@ -222,28 +235,34 @@ pub fn copy_month(
     let rows = stmt
         .query_map(params![source_month_id], |r| {
             Ok(CopiedWorkerRow {
-                row_order: r.get(0)?,
-                id_tarjeta: r.get(1)?,
-                estamento: r.get(2)?,
-                nombre: r.get(3)?,
-                categoria: r.get(4)?,
-                grupo: r.get(5)?,
-                ci: r.get(6)?,
-                plaza: r.get(7)?,
-                cargo: r.get(8)?,
-                vinculo: r.get(9)?,
-                plaza_ocupada: r.get(10)?,
-                en_mision: r.get(11)?,
-                es_cuadro: r.get(12)?,
-                certificado_medico: r.get(13)?,
-                licencia_maternidad: r.get(14)?,
-                fields_json: r.get(15)?,
-                calculated_total_cents: r.get(16)?,
-                direccion: r.get(17)?,
-                movil_1: r.get(18)?,
-                movil_2: r.get(19)?,
-                telefono_fijo: r.get(20)?,
-                photo_data: r.get(21)?,
+                old_id: r.get(0)?,
+                row_order: r.get(1)?,
+                id_tarjeta: r.get(2)?,
+                estamento: r.get(3)?,
+                nombre: r.get(4)?,
+                categoria: r.get(5)?,
+                grupo: r.get(6)?,
+                ci: r.get(7)?,
+                plaza: r.get(8)?,
+                cargo: r.get(9)?,
+                vinculo: r.get(10)?,
+                plaza_ocupada: r.get(11)?,
+                en_mision: r.get(12)?,
+                es_cuadro: r.get(13)?,
+                certificado_medico: r.get(14)?,
+                licencia_maternidad: r.get(15)?,
+                fields_json: r.get(16)?,
+                calculated_total_cents: r.get(17)?,
+                direccion: r.get(18)?,
+                movil_1: r.get(19)?,
+                movil_2: r.get(20)?,
+                telefono_fijo: r.get(21)?,
+                photo_data: r.get(22)?,
+                area_catalog_id: r.get(23)?,
+                categoria_catalog_id: r.get(24)?,
+                vinculo_catalog_id: r.get(25)?,
+                cargo_catalog_id: r.get(26)?,
+                grupo_scale_id: r.get(27)?,
             })
         })?
         .collect::<Result<Vec<_>, _>>()?;
@@ -324,19 +343,22 @@ pub fn copy_month(
             }
         };
 
+        let new_wid = Uuid::new_v4().to_string();
         tx.execute(
             "INSERT INTO workers (
                 id, month_id, row_order, id_tarjeta, estamento, nombre, categoria, grupo, ci,
                 plaza, cargo, vinculo, plaza_ocupada, en_mision, es_cuadro,
                 certificado_medico, licencia_maternidad, excel_total_cents, fields_json,
                 calculated_total_cents, updated_at,
-                direccion, movil_1, movil_2, telefono_fijo, photo_data
+                direccion, movil_1, movil_2, telefono_fijo, photo_data,
+                area_catalog_id, categoria_catalog_id, vinculo_catalog_id,
+                cargo_catalog_id, grupo_scale_id
             ) VALUES (
                 ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17,
-                NULL, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25
+                NULL, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30
             )",
             params![
-                Uuid::new_v4().to_string(),
+                new_wid,
                 new_month_id,
                 w.row_order,
                 target_card_id,
@@ -360,8 +382,20 @@ pub fn copy_month(
                 w.movil_1,
                 w.movil_2,
                 w.telefono_fijo,
-                w.photo_data
+                w.photo_data,
+                w.area_catalog_id,
+                w.categoria_catalog_id,
+                w.vinculo_catalog_id,
+                w.cargo_catalog_id,
+                w.grupo_scale_id
             ],
+        )?;
+        tx.execute(
+            "INSERT INTO worker_amounts (worker_id, column_key, amount_cents)
+             SELECT ?1, column_key, amount_cents
+             FROM worker_amounts
+             WHERE worker_id = ?2",
+            params![new_wid, w.old_id],
         )?;
     }
 
@@ -564,38 +598,21 @@ pub fn get_schema(conn: &Connection) -> RhResult<Vec<SchemaColumn>> {
 }
 
 fn recalculate_open_month_totals(tx: &Connection) -> RhResult<()> {
-    let mut sum_keys = Vec::new();
-    let mut k_stmt = tx.prepare(
-        "SELECT key FROM schema_columns WHERE sums_to_total = 1 AND field_type = 'money'",
-    )?;
-    for row in k_stmt.query_map([], |r| r.get::<_, String>(0))? {
-        sum_keys.push(row?);
-    }
-    drop(k_stmt);
-
-    let mut w_stmt = tx.prepare(
-        "SELECT w.id, w.fields_json
-         FROM workers w
-         INNER JOIN months m ON m.month_id = w.month_id
-         WHERE m.closed = 0",
-    )?;
-    let targets = w_stmt
-        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
-        .collect::<Result<Vec<_>, _>>()?;
-    drop(w_stmt);
-
     let now = Utc::now().to_rfc3339();
-    for (id, fjson) in targets {
-        let fields = parse_worker_fields_json(&fjson)?;
-        let total_cents: i64 = sum_keys
-            .iter()
-            .filter_map(|k| fields.get(k).and_then(|v| v.as_i64()))
-            .sum();
-        tx.execute(
-            "UPDATE workers SET calculated_total_cents = ?1, updated_at = ?2 WHERE id = ?3",
-            params![total_cents, now, id],
-        )?;
-    }
+    tx.execute(
+        "UPDATE workers
+         SET calculated_total_cents = COALESCE((
+             SELECT SUM(wa.amount_cents)
+             FROM worker_amounts wa
+             INNER JOIN schema_columns sc ON sc.key = wa.column_key
+             WHERE wa.worker_id = workers.id
+               AND sc.field_type = 'money'
+               AND sc.sums_to_total = 1
+         ), 0),
+         updated_at = ?1
+         WHERE month_id IN (SELECT month_id FROM months WHERE closed = 0)",
+        params![now],
+    )?;
     Ok(())
 }
 
@@ -716,6 +733,22 @@ pub fn delete_schema_column(
         return Err(RhError::Conflict(msg));
     }
 
+    let closed_amount_refs: i64 = conn.query_row(
+        "SELECT COUNT(*)
+         FROM worker_amounts wa
+         INNER JOIN workers w ON w.id = wa.worker_id
+         INNER JOIN months m ON m.month_id = w.month_id
+         WHERE m.closed = 1 AND wa.column_key = ?1 AND wa.amount_cents != 0",
+        params![key],
+        |r| r.get(0),
+    )?;
+    if closed_amount_refs > 0 {
+        let msg = format!(
+            "No se puede eliminar '{key}' porque tiene valores registrados en meses cerrados."
+        );
+        return Err(RhError::Conflict(msg));
+    }
+
     let mut closed_stmt = conn.prepare(
         "SELECT w.fields_json
          FROM workers w
@@ -780,6 +813,11 @@ pub fn save_catalog_item(
 ) -> RhResult<Vec<CatalogItem>> {
     require_admin(actor)?;
     let cat_key = item.catalog_key.trim();
+    if cat_key == "plazas" {
+        return Err(RhError::Validation(
+            "El catálogo independiente de plazas fue retirado; use el campo de plaza al editar al trabajador.".into(),
+        ));
+    }
     let label = item.label.trim();
     if label.is_empty() {
         let msg = "El nombre del elemento de catálogo es obligatorio.";
@@ -798,9 +836,41 @@ pub fn save_catalog_item(
         item.id.trim().to_string()
     };
     let code = if item.code.trim().is_empty() {
-        label.chars().take(4).collect::<String>().to_uppercase()
+        let base = label.chars().take(4).collect::<String>().to_uppercase();
+        let mut candidate = base.clone();
+        let mut suffix = 2_usize;
+        loop {
+            let clash: i64 = conn.query_row(
+                "SELECT COUNT(*) FROM catalogs WHERE catalog_key = ?1 AND code = ?2 AND id != ?3",
+                params![cat_key, candidate, id],
+                |r| r.get(0),
+            )?;
+            if clash == 0 {
+                break;
+            }
+            candidate = format!("{base}-{suffix}");
+            suffix += 1;
+        }
+        candidate
     } else {
-        item.code.trim().to_string()
+        let explicit = item.code.trim().to_string();
+        let clash: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM catalogs WHERE catalog_key = ?1 AND code = ?2 AND id != ?3",
+            params![cat_key, explicit, id],
+            |r| r.get(0),
+        )?;
+        if clash > 0 {
+            return Err(RhError::Conflict(format!(
+                "Ya existe otro elemento con el código '{explicit}' en este catálogo."
+            )));
+        }
+        explicit
+    };
+
+    let active_flag = if cat_key == "cargos" {
+        true
+    } else {
+        item.active
     };
 
     let existing: Option<(String, String, String)> = conn
@@ -849,13 +919,6 @@ pub fn save_catalog_item(
                     params![old_code, old_label],
                     |r| r.get(0),
                 )?,
-                "plazas" => conn.query_row(
-                    "SELECT COUNT(*) FROM workers w
-                     INNER JOIN months m ON m.month_id = w.month_id
-                     WHERE m.closed = 1 AND (w.plaza = ?1 OR w.plaza = ?2)",
-                    params![old_code, old_label],
-                    |r| r.get(0),
-                )?,
                 _ => 0,
             };
             if closed_usage > 0 {
@@ -886,7 +949,7 @@ pub fn save_catalog_item(
             code,
             label,
             item.sort_order,
-            item.active as i64,
+            active_flag as i64,
             item.description.trim(),
             item.alt_name.trim()
         ],
@@ -899,10 +962,10 @@ pub fn save_catalog_item(
             match cat_key {
                 "estamentos" => {
                     tx.execute(
-                        "UPDATE workers SET estamento = ?1, updated_at = ?2
-                         WHERE estamento = ?3
+                        "UPDATE workers SET estamento = ?1, area_catalog_id = ?2, updated_at = ?3
+                         WHERE estamento = ?4
                            AND month_id IN (SELECT month_id FROM months WHERE closed = 0)",
-                        params![label, now, old_label],
+                        params![label, id, now, old_label],
                     )?;
                     tx.execute(
                         "UPDATE approved_positions SET area_label = ?1, updated_at = ?2
@@ -912,10 +975,10 @@ pub fn save_catalog_item(
                 }
                 "cargos" => {
                     tx.execute(
-                        "UPDATE workers SET cargo = ?1, updated_at = ?2
-                         WHERE cargo = ?3
+                        "UPDATE workers SET cargo = ?1, cargo_catalog_id = ?2, updated_at = ?3
+                         WHERE cargo = ?4
                            AND month_id IN (SELECT month_id FROM months WHERE closed = 0)",
-                        params![label, now, old_label],
+                        params![label, id, now, old_label],
                     )?;
                     tx.execute(
                         "UPDATE approved_positions SET cargo_label = ?1, updated_at = ?2
@@ -925,18 +988,18 @@ pub fn save_catalog_item(
                 }
                 "vinculos" => {
                     tx.execute(
-                        "UPDATE workers SET vinculo = ?1, updated_at = ?2
-                         WHERE vinculo = ?3
+                        "UPDATE workers SET vinculo = ?1, vinculo_catalog_id = ?2, updated_at = ?3
+                         WHERE vinculo = ?4
                            AND month_id IN (SELECT month_id FROM months WHERE closed = 0)",
-                        params![label, now, old_label],
+                        params![label, id, now, old_label],
                     )?;
                 }
                 "categorias" => {
                     tx.execute(
-                        "UPDATE workers SET categoria = ?1, updated_at = ?2
-                         WHERE categoria = ?3
+                        "UPDATE workers SET categoria = ?1, categoria_catalog_id = ?2, updated_at = ?3
+                         WHERE categoria = ?4
                            AND month_id IN (SELECT month_id FROM months WHERE closed = 0)",
-                        params![code, now, old_code],
+                        params![code, id, now, old_code],
                     )?;
                 }
                 "grupos" => {
@@ -945,14 +1008,6 @@ pub fn save_catalog_item(
                          WHERE grupo = ?3
                            AND month_id IN (SELECT month_id FROM months WHERE closed = 0)",
                         params![code, now, old_code],
-                    )?;
-                }
-                "plazas" => {
-                    tx.execute(
-                        "UPDATE workers SET plaza = ?1, updated_at = ?2
-                         WHERE (plaza = ?3 OR plaza = ?4)
-                           AND month_id IN (SELECT month_id FROM months WHERE closed = 0)",
-                        params![label, now, old_label, old_code],
                     )?;
                 }
                 _ => {}
@@ -1000,11 +1055,6 @@ pub fn get_catalog_usage(conn: &Connection, id: &str) -> RhResult<CatalogUsage> 
         )?,
         "grupos" => conn.query_row(
             "SELECT COUNT(*) FROM workers WHERE grupo = ?1 OR grupo = ?2",
-            params![code, label],
-            |r| r.get(0),
-        )?,
-        "plazas" => conn.query_row(
-            "SELECT COUNT(*) FROM workers WHERE plaza = ?1 OR plaza = ?2",
             params![code, label],
             |r| r.get(0),
         )?,
@@ -1085,7 +1135,7 @@ pub fn save_salary_scale(
     scale: SalaryScale,
 ) -> RhResult<Vec<SalaryScale>> {
     require_admin(actor)?;
-    let grupo = scale.grupo.trim().to_uppercase();
+    let (grupo, _) = normalize_grupo(&scale.grupo);
     if grupo.is_empty() {
         let msg = "El grupo escala es obligatorio.";
         return Err(RhError::Validation(msg.into()));
@@ -1120,6 +1170,19 @@ pub fn save_salary_scale(
         ],
     )?;
 
+    let gid = format!("grp-{grupo}");
+    let cat_desc = if scale.description.trim().is_empty() {
+        format!("Escala salarial {grupo}")
+    } else {
+        scale.description.trim().to_string()
+    };
+    conn.execute(
+        "INSERT OR IGNORE INTO catalogs (
+            id, catalog_key, code, label, sort_order, active, description, alt_name
+         ) VALUES (?1, 'grupos', ?2, ?2, ?3, 1, ?4, '')",
+        params![gid, grupo, scale.sort_order, cat_desc],
+    )?;
+
     get_salary_scales(conn)
 }
 
@@ -1148,7 +1211,7 @@ pub fn apply_salary_scales_to_open_months(
     drop(s_stmt);
 
     let mut w_stmt = tx.prepare(
-        "SELECT w.id, w.grupo, w.fields_json, m.period
+        "SELECT w.id, w.grupo, m.period
          FROM workers w
          INNER JOIN months m ON m.month_id = w.month_id
          WHERE m.closed = 0",
@@ -1159,42 +1222,42 @@ pub fn apply_salary_scales_to_open_months(
                 r.get::<_, String>(0)?,
                 r.get::<_, String>(1)?,
                 r.get::<_, String>(2)?,
-                r.get::<_, String>(3)?,
             ))
         })?
         .collect::<Result<Vec<_>, _>>()?;
     drop(w_stmt);
 
-    let mut sum_keys = Vec::new();
-    let mut k_stmt = tx.prepare(
-        "SELECT key FROM schema_columns WHERE sums_to_total = 1 AND field_type = 'money'",
-    )?;
-    for row in k_stmt.query_map([], |r| r.get::<_, String>(0))? {
-        sum_keys.push(row?);
-    }
-    drop(k_stmt);
-
     let mut updated = 0_usize;
     let now = Utc::now().to_rfc3339();
-    for (id, grupo, fjson, period) in targets {
+    for (id, grupo, period) in targets {
         if let Some((new_scale, eff_from)) = scales.get(&grupo) {
             if let Some(eff) = eff_from.as_deref().filter(|s| !s.trim().is_empty()) {
                 if period.as_str() < eff {
                     continue;
                 }
             }
-            let mut fields = parse_worker_fields_json(&fjson)?;
-            fields.insert("sal_escala".to_string(), serde_json::json!(new_scale));
-            let total_cents: i64 = sum_keys
-                .iter()
-                .filter_map(|k| fields.get(k).and_then(|v| v.as_i64()))
-                .sum();
-            let fjson = serde_json::to_string(&fields)?;
+            tx.execute(
+                "INSERT INTO worker_amounts (worker_id, column_key, amount_cents)
+                 VALUES (?1, 'sal_escala', ?2)
+                 ON CONFLICT(worker_id, column_key)
+                 DO UPDATE SET amount_cents = excluded.amount_cents",
+                params![id, new_scale],
+            )?;
+            let total_cents: i64 = tx.query_row(
+                "SELECT COALESCE(SUM(wa.amount_cents), 0)
+                 FROM worker_amounts wa
+                 INNER JOIN schema_columns sc ON sc.key = wa.column_key
+                 WHERE wa.worker_id = ?1
+                   AND sc.field_type = 'money'
+                   AND sc.sums_to_total = 1",
+                params![id],
+                |r| r.get(0),
+            )?;
             tx.execute(
                 "UPDATE workers
-                 SET fields_json = ?1, calculated_total_cents = ?2, updated_at = ?3
+                 SET grupo_scale_id = ?1, calculated_total_cents = ?2, updated_at = ?3
                  WHERE id = ?4",
-                params![fjson, total_cents, now, id],
+                params![grupo, total_cents, now, id],
             )?;
             updated += 1;
         }
@@ -1202,6 +1265,163 @@ pub fn apply_salary_scales_to_open_months(
 
     tx.commit()?;
     Ok(updated)
+}
+
+pub(crate) type WorkerFkTuple = (
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+);
+
+pub(crate) fn resolve_worker_fk_ids(
+    conn: &Connection,
+    w: &WorkerRecord,
+) -> RhResult<WorkerFkTuple> {
+    let area_id: Option<String> = if w.estamento.trim().is_empty() {
+        None
+    } else {
+        conn.query_row(
+            "SELECT id FROM catalogs
+             WHERE catalog_key = 'estamentos'
+               AND (lower(trim(label)) = lower(trim(?1)) OR lower(trim(code)) = lower(trim(?1)))
+             LIMIT 1",
+            params![w.estamento],
+            |r| r.get(0),
+        )
+        .ok()
+    };
+    let cat_id: Option<String> = if w.categoria.trim().is_empty() {
+        None
+    } else {
+        conn.query_row(
+            "SELECT id FROM catalogs
+             WHERE catalog_key = 'categorias'
+               AND (lower(trim(code)) = lower(trim(?1)) OR lower(trim(label)) = lower(trim(?1)))
+             LIMIT 1",
+            params![w.categoria],
+            |r| r.get(0),
+        )
+        .ok()
+    };
+    let vin_id: Option<String> = if w.vinculo.trim().is_empty() {
+        None
+    } else {
+        conn.query_row(
+            "SELECT id FROM catalogs
+             WHERE catalog_key = 'vinculos'
+               AND (lower(trim(label)) = lower(trim(?1)) OR lower(trim(code)) = lower(trim(?1)))
+             LIMIT 1",
+            params![w.vinculo],
+            |r| r.get(0),
+        )
+        .ok()
+    };
+    let cargo_id: Option<String> = if w.cargo.trim().is_empty() {
+        None
+    } else {
+        conn.query_row(
+            "SELECT id FROM catalogs
+             WHERE catalog_key = 'cargos'
+               AND (lower(trim(label)) = lower(trim(?1)) OR lower(trim(code)) = lower(trim(?1)))
+             LIMIT 1",
+            params![w.cargo],
+            |r| r.get(0),
+        )
+        .ok()
+    };
+    let grupo_id: Option<String> = if w.grupo.trim().is_empty() {
+        None
+    } else {
+        conn.query_row(
+            "SELECT grupo FROM salary_scales WHERE upper(trim(grupo)) = upper(trim(?1)) LIMIT 1",
+            params![w.grupo],
+            |r| r.get(0),
+        )
+        .ok()
+    };
+    Ok((area_id, cat_id, vin_id, cargo_id, grupo_id))
+}
+
+pub(crate) fn split_money_and_dynamic_fields(
+    schema: &[SchemaColumn],
+    fields: &BTreeMap<String, serde_json::Value>,
+) -> (BTreeMap<String, serde_json::Value>, Vec<(String, i64)>) {
+    let money_keys: HashSet<&str> = schema
+        .iter()
+        .filter(|c| c.field_type == FieldType::Money && c.key != "g_elec")
+        .map(|c| c.key.as_str())
+        .collect();
+    let mut clean_map = BTreeMap::new();
+    let mut amounts = Vec::new();
+    for (k, v) in fields {
+        if k == "g_elec" {
+            continue;
+        }
+        if money_keys.contains(k.as_str()) {
+            if let Some(cents) = v.as_i64() {
+                amounts.push((k.clone(), cents));
+            }
+        } else {
+            clean_map.insert(k.clone(), v.clone());
+        }
+    }
+    (clean_map, amounts)
+}
+
+pub(crate) fn upsert_worker_amounts_tx(
+    tx: &Connection,
+    worker_id: &str,
+    amounts: &[(String, i64)],
+) -> RhResult<()> {
+    tx.execute(
+        "DELETE FROM worker_amounts WHERE worker_id = ?1",
+        params![worker_id],
+    )?;
+    for (col_key, cents) in amounts {
+        tx.execute(
+            "INSERT INTO worker_amounts (worker_id, column_key, amount_cents)
+             VALUES (?1, ?2, ?3)
+             ON CONFLICT(worker_id, column_key)
+             DO UPDATE SET amount_cents = excluded.amount_cents",
+            params![worker_id, col_key, cents],
+        )?;
+    }
+    Ok(())
+}
+
+fn hydrate_workers_amounts(
+    conn: &Connection,
+    month_id: &str,
+    workers: &mut [WorkerRecord],
+) -> RhResult<()> {
+    if workers.is_empty() {
+        return Ok(());
+    }
+    let mut idx_by_id: HashMap<String, usize> = HashMap::with_capacity(workers.len());
+    for (i, w) in workers.iter().enumerate() {
+        idx_by_id.insert(w.id.clone(), i);
+    }
+    let mut stmt = conn.prepare(
+        "SELECT wa.worker_id, wa.column_key, wa.amount_cents
+         FROM worker_amounts wa
+         INNER JOIN workers w ON w.id = wa.worker_id
+         WHERE w.month_id = ?1",
+    )?;
+    for row in stmt.query_map(params![month_id], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, i64>(2)?,
+        ))
+    })? {
+        let (wid, key, cents) = row?;
+        if let Some(&idx) = idx_by_id.get(&wid) {
+            workers[idx].fields.insert(key, serde_json::json!(cents));
+        }
+    }
+    Ok(())
 }
 
 pub fn load_month_workers(conn: &Connection, month_id: &str) -> RhResult<Vec<WorkerRecord>> {
@@ -1220,16 +1440,17 @@ pub fn load_month_workers(conn: &Connection, month_id: &str) -> RhResult<Vec<Wor
          WHERE w.month_id = ?1
          ORDER BY w.row_order ASC, w.nombre ASC",
     )?;
-    let rows = stmt
+    let mut rows = stmt
         .query_map(params![month_id], |r| {
             let fjson: String = r.get(18)?;
-            let fields = parse_worker_fields_json(&fjson).map_err(|e| {
+            let mut fields = parse_worker_fields_json(&fjson).map_err(|e| {
                 rusqlite::Error::FromSqlConversionFailure(
                     18,
                     rusqlite::types::Type::Text,
                     Box::new(e),
                 )
             })?;
+            fields.remove("g_elec");
             Ok(WorkerRecord {
                 id: r.get(0)?,
                 month_id: r.get(1)?,
@@ -1260,6 +1481,7 @@ pub fn load_month_workers(conn: &Connection, month_id: &str) -> RhResult<Vec<Wor
             })
         })?
         .collect::<Result<Vec<_>, _>>()?;
+    hydrate_workers_amounts(conn, month_id, &mut rows)?;
     Ok(rows)
 }
 
@@ -1957,8 +2179,8 @@ pub fn save_worker(
 
     let schema = get_schema(conn)?;
 
-    // Al editar un trabajador, conserva campos dinámicos previos no enviados por el formulario
-    // para evitar borrados accidentales.
+    // Al editar un trabajador, conserva campos dinámicos e importes previos no enviados
+    // por el formulario para evitar borrados accidentales.
     if !is_new {
         let prev_json: Option<String> = match conn.query_row(
             "SELECT fields_json FROM workers WHERE id = ?1",
@@ -1975,9 +2197,36 @@ pub fn save_worker(
                 worker.fields.entry(k).or_insert(v);
             }
         }
+        let mut amt_stmt = conn.prepare(
+            "SELECT column_key, amount_cents FROM worker_amounts WHERE worker_id = ?1",
+        )?;
+        for row in amt_stmt.query_map(params![worker.id], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+        })? {
+            let (k, cents) = row?;
+            worker.fields.entry(k).or_insert_with(|| serde_json::json!(cents));
+        }
     }
 
+    worker.fields.remove("g_elec");
     validate_and_normalize_dynamic_fields(&schema, &mut worker.fields)?;
+
+    let history_periods = if !worker.ci.is_empty() {
+        load_work_history_periods(conn, &worker.ci)?
+    } else {
+        Vec::new()
+    };
+    if !history_periods.is_empty() {
+        let summary = compute_work_history_summary_as_of(
+            &worker.ci,
+            &history_periods,
+            Utc::now().date_naive(),
+        )?;
+        worker.fields.insert(
+            "antig_anios".to_string(),
+            serde_json::json!(summary.formatted_years_months),
+        );
+    }
 
     let total_cents: i64 = schema
         .iter()
@@ -2044,7 +2293,9 @@ pub fn save_worker(
         }
     }
 
-    let fields_json = serde_json::to_string(&worker.fields)?;
+    let (clean_fields, money_amounts) = split_money_and_dynamic_fields(&schema, &worker.fields);
+    let fields_json = serde_json::to_string(&clean_fields)?;
+    let (area_fk, cat_fk, vin_fk, cargo_fk, grupo_fk) = resolve_worker_fk_ids(conn, &worker)?;
     let tx = conn.transaction()?;
     tx.execute(
         "INSERT INTO workers (
@@ -2052,11 +2303,13 @@ pub fn save_worker(
             plaza, cargo, vinculo, plaza_ocupada, en_mision, es_cuadro,
             certificado_medico, licencia_maternidad, excel_total_cents, fields_json,
             calculated_total_cents, updated_at,
-            direccion, movil_1, movil_2, telefono_fijo, photo_data
+            direccion, movil_1, movil_2, telefono_fijo, photo_data,
+            area_catalog_id, categoria_catalog_id, vinculo_catalog_id,
+            cargo_catalog_id, grupo_scale_id
         ) VALUES (
             ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10,
             ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21,
-            ?22, ?23, ?24, ?25, ?26
+            ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31
         )
         ON CONFLICT(id) DO UPDATE SET
             row_order = excluded.row_order,
@@ -2082,7 +2335,12 @@ pub fn save_worker(
             movil_1 = excluded.movil_1,
             movil_2 = excluded.movil_2,
             telefono_fijo = excluded.telefono_fijo,
-            photo_data = excluded.photo_data",
+            photo_data = excluded.photo_data,
+            area_catalog_id = excluded.area_catalog_id,
+            categoria_catalog_id = excluded.categoria_catalog_id,
+            vinculo_catalog_id = excluded.vinculo_catalog_id,
+            cargo_catalog_id = excluded.cargo_catalog_id,
+            grupo_scale_id = excluded.grupo_scale_id",
         params![
             worker.id,
             worker.month_id,
@@ -2109,9 +2367,15 @@ pub fn save_worker(
             worker.movil_1,
             worker.movil_2,
             worker.telefono_fijo,
-            worker.photo_data
+            worker.photo_data,
+            area_fk,
+            cat_fk,
+            vin_fk,
+            cargo_fk,
+            grupo_fk
         ],
     )?;
+    upsert_worker_amounts_tx(&tx, &worker.id, &money_amounts)?;
 
     if !worker.ci.is_empty() && (worker.plaza_ocupada || worker.vinculo == "Pluriempleo") {
         let upsert_sql = if is_new {
@@ -2154,6 +2418,8 @@ pub fn save_worker(
             ],
         )?;
     }
+
+    refresh_antiguedad_audit_for_worker_tx(&tx, &worker, &history_periods)?;
 
     tx.commit()?;
     Ok(worker)
@@ -2358,6 +2624,33 @@ pub fn bulk_reclassify_workers(
     let tx = conn.transaction().map_err(RhError::Database)?;
     let mut updated = 0_usize;
 
+    let area_fk: Option<String> = if let Some(area) = trimmed_area {
+        tx.query_row(
+            "SELECT id FROM catalogs
+             WHERE catalog_key = 'estamentos'
+               AND (lower(trim(label)) = lower(trim(?1)) OR lower(trim(code)) = lower(trim(?1)))
+             LIMIT 1",
+            params![area],
+            |r| r.get(0),
+        )
+        .ok()
+    } else {
+        None
+    };
+    let vin_fk: Option<String> = if let Some(vinc) = trimmed_vinculo {
+        tx.query_row(
+            "SELECT id FROM catalogs
+             WHERE catalog_key = 'vinculos'
+               AND (lower(trim(label)) = lower(trim(?1)) OR lower(trim(code)) = lower(trim(?1)))
+             LIMIT 1",
+            params![vinc],
+            |r| r.get(0),
+        )
+        .ok()
+    } else {
+        None
+    };
+
     for id in ids {
         let affected = match (trimmed_area, trimmed_vinculo) {
             (Some(area), Some(vinc)) => {
@@ -2365,28 +2658,31 @@ pub fn bulk_reclassify_workers(
                 tx.execute(
                     "UPDATE workers
                      SET estamento = ?1,
-                         vinculo = ?2,
-                         en_mision = CASE WHEN ?3 THEN 1 ELSE en_mision END,
-                         updated_at = ?4
-                     WHERE id = ?5 AND month_id = ?6",
-                    params![area, vinc, is_mision as i64, now, id, month_id],
+                         area_catalog_id = ?2,
+                         vinculo = ?3,
+                         vinculo_catalog_id = ?4,
+                         en_mision = CASE WHEN ?5 THEN 1 ELSE en_mision END,
+                         updated_at = ?6
+                     WHERE id = ?7 AND month_id = ?8",
+                    params![area, area_fk, vinc, vin_fk, is_mision as i64, now, id, month_id],
                 )?
             }
             (Some(area), None) => tx.execute(
                 "UPDATE workers
-                 SET estamento = ?1, updated_at = ?2
-                 WHERE id = ?3 AND month_id = ?4",
-                params![area, now, id, month_id],
+                 SET estamento = ?1, area_catalog_id = ?2, updated_at = ?3
+                 WHERE id = ?4 AND month_id = ?5",
+                params![area, area_fk, now, id, month_id],
             )?,
             (None, Some(vinc)) => {
                 let is_mision = vinc == "Misión";
                 tx.execute(
                     "UPDATE workers
                      SET vinculo = ?1,
-                         en_mision = CASE WHEN ?2 THEN 1 ELSE en_mision END,
-                         updated_at = ?3
-                     WHERE id = ?4 AND month_id = ?5",
-                    params![vinc, is_mision as i64, now, id, month_id],
+                         vinculo_catalog_id = ?2,
+                         en_mision = CASE WHEN ?3 THEN 1 ELSE en_mision END,
+                         updated_at = ?4
+                     WHERE id = ?5 AND month_id = ?6",
+                    params![vinc, vin_fk, is_mision as i64, now, id, month_id],
                 )?
             }
             (None, None) => 0,
@@ -3601,4 +3897,212 @@ pub fn delete_report_template(
         params![id.trim()],
     )?;
     list_report_templates(conn)
+}
+
+pub fn load_work_history_periods(conn: &Connection, ci: &str) -> RhResult<Vec<WorkHistoryPeriod>> {
+    let trimmed = ci.trim();
+    if trimmed.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut stmt = conn.prepare(
+        "SELECT id, ci, fecha_inicio, fecha_fin, entidad, cargo, created_at, updated_at
+         FROM worker_work_history
+         WHERE ci = ?1
+         ORDER BY fecha_inicio ASC, created_at ASC",
+    )?;
+    let rows = stmt
+        .query_map(params![trimmed], |r| {
+            Ok(WorkHistoryPeriod {
+                id: r.get(0)?,
+                ci: r.get(1)?,
+                fecha_inicio: r.get(2)?,
+                fecha_fin: r.get(3)?,
+                entidad: r.get(4)?,
+                cargo: r.get(5)?,
+                created_at: r.get(6)?,
+                updated_at: r.get(7)?,
+            })
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(rows)
+}
+
+pub fn get_work_history_summary(conn: &Connection, ci: &str) -> RhResult<WorkHistorySummary> {
+    let clean_ci = ci.trim();
+    if clean_ci.is_empty() {
+        return Ok(WorkHistorySummary {
+            ci: String::new(),
+            periods: Vec::new(),
+            total_years: 0,
+            total_months: 0,
+            formatted_years_months: "0.00".to_string(),
+            tooltip: "Sin períodos en historial laboral".to_string(),
+        });
+    }
+    let periods = load_work_history_periods(conn, clean_ci)?;
+    compute_work_history_summary_as_of(clean_ci, &periods, Utc::now().date_naive())
+}
+
+fn refresh_antiguedad_audit_for_worker_tx(
+    tx: &Connection,
+    w: &WorkerRecord,
+    periods: &[WorkHistoryPeriod],
+) -> RhResult<()> {
+    tx.execute(
+        "DELETE FROM audit_items
+         WHERE month_id = ?1 AND worker_id = ?2 AND kind = 'antiguedad_mismatch' AND status = 'open'",
+        params![w.month_id, w.id],
+    )?;
+    if periods.is_empty() {
+        return Ok(());
+    }
+    let ignored_exists: i64 = tx.query_row(
+        "SELECT COUNT(*) FROM audit_items
+         WHERE month_id = ?1 AND worker_id = ?2 AND kind = 'antiguedad_mismatch' AND status = 'ignored'",
+        params![w.month_id, w.id],
+        |r| r.get(0),
+    )?;
+    if ignored_exists > 0 {
+        return Ok(());
+    }
+    if let Some(item) =
+        evaluate_worker_antiguedad_audit(&w.month_id, w, periods, Utc::now().date_naive())
+    {
+        save_audit_items(tx, &[item])?;
+    }
+    Ok(())
+}
+
+fn sync_open_months_for_ci_history_tx(
+    tx: &Connection,
+    ci: &str,
+    periods: &[WorkHistoryPeriod],
+    summary: &WorkHistorySummary,
+) -> RhResult<()> {
+    let open_months: Vec<String> = {
+        let mut m_stmt = tx.prepare(
+            "SELECT DISTINCT w.month_id
+             FROM workers w
+             INNER JOIN months m ON m.month_id = w.month_id
+             WHERE m.closed = 0 AND w.ci = ?1",
+        )?;
+        let res = m_stmt
+            .query_map(params![ci], |r| r.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        res
+    };
+
+    let schema = get_schema(tx)?;
+    let now = Utc::now().to_rfc3339();
+    for mid in open_months {
+        let workers = load_month_workers(tx, &mid)?;
+        for mut w in workers {
+            if w.ci.trim() != ci {
+                continue;
+            }
+            if !periods.is_empty() {
+                w.fields.insert(
+                    "antig_anios".to_string(),
+                    serde_json::json!(summary.formatted_years_months),
+                );
+                let (clean_fields, _) = split_money_and_dynamic_fields(&schema, &w.fields);
+                let clean_json = serde_json::to_string(&clean_fields)?;
+                tx.execute(
+                    "UPDATE workers SET fields_json = ?1, updated_at = ?2 WHERE id = ?3",
+                    params![clean_json, now, w.id],
+                )?;
+            }
+            refresh_antiguedad_audit_for_worker_tx(tx, &w, periods)?;
+        }
+    }
+    Ok(())
+}
+
+pub fn save_work_history_period(
+    conn: &mut Connection,
+    actor: &UserAccount,
+    period: WorkHistoryPeriod,
+) -> RhResult<WorkHistorySummary> {
+    require_admin(actor)?;
+    let clean_ci = Ci11::parse(period.ci.trim())?.into_inner();
+    let start_str = period.fecha_inicio.trim().to_string();
+    let start_date = parse_iso_date_strict(&start_str)?;
+    let fin_opt = period
+        .fecha_fin
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    if let Some(ref fin_str) = fin_opt {
+        let end_date = parse_iso_date_strict(fin_str)?;
+        if end_date < start_date {
+            return Err(RhError::Validation(
+                "La fecha de fin del periodo laboral no puede ser anterior al inicio.".into(),
+            ));
+        }
+    }
+
+    let id = if period.id.trim().is_empty() {
+        format!("wh-{}", Uuid::new_v4())
+    } else {
+        period.id.trim().to_string()
+    };
+    let now = Utc::now().to_rfc3339();
+    let created = if period.created_at.trim().is_empty() {
+        now.clone()
+    } else {
+        period.created_at.trim().to_string()
+    };
+
+    let tx = conn.transaction()?;
+    tx.execute(
+        "INSERT INTO worker_work_history (
+            id, ci, fecha_inicio, fecha_fin, entidad, cargo, created_at, updated_at
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+         ON CONFLICT(id) DO UPDATE SET
+            ci = excluded.ci,
+            fecha_inicio = excluded.fecha_inicio,
+            fecha_fin = excluded.fecha_fin,
+            entidad = excluded.entidad,
+            cargo = excluded.cargo,
+            updated_at = excluded.updated_at",
+        params![
+            id,
+            clean_ci,
+            start_str,
+            fin_opt,
+            period.entidad.trim(),
+            period.cargo.trim(),
+            created,
+            now
+        ],
+    )?;
+
+    let periods = load_work_history_periods(&tx, &clean_ci)?;
+    let summary =
+        compute_work_history_summary_as_of(&clean_ci, &periods, Utc::now().date_naive())?;
+    sync_open_months_for_ci_history_tx(&tx, &clean_ci, &periods, &summary)?;
+    tx.commit()?;
+    Ok(summary)
+}
+
+pub fn delete_work_history_period(
+    conn: &mut Connection,
+    actor: &UserAccount,
+    id: &str,
+    ci: &str,
+) -> RhResult<WorkHistorySummary> {
+    require_admin(actor)?;
+    let clean_ci = Ci11::parse(ci.trim())?.into_inner();
+    let tx = conn.transaction()?;
+    tx.execute(
+        "DELETE FROM worker_work_history WHERE id = ?1 AND ci = ?2",
+        params![id.trim(), clean_ci],
+    )?;
+    let periods = load_work_history_periods(&tx, &clean_ci)?;
+    let summary =
+        compute_work_history_summary_as_of(&clean_ci, &periods, Utc::now().date_naive())?;
+    sync_open_months_for_ci_history_tx(&tx, &clean_ci, &periods, &summary)?;
+    tx.commit()?;
+    Ok(summary)
 }

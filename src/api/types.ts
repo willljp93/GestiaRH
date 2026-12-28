@@ -116,7 +116,7 @@ export interface WorkerRecord {
   ci: string; // 11 dígitos en texto (o '' en vacante / sin CI)
   plaza: string;
   cargo: string;
-  vinculo: 'Plantilla' | 'Pluriempleo' | 'Contrato Determinado' | 'Misión';
+  vinculo: string;
   plazaOcupada: boolean;
   enMision: boolean;
   esCuadro: boolean;
@@ -211,7 +211,7 @@ export interface SchemaColumn {
 
 export interface CatalogItem {
   id: string;
-  catalogKey: 'estamentos' | 'categorias' | 'grupos' | 'vinculos' | 'cargos' | 'plazas';
+  catalogKey: 'estamentos' | 'categorias' | 'grupos' | 'vinculos' | 'cargos';
   code: string;
   label: string;
   sortOrder: number;
@@ -278,6 +278,7 @@ export interface AuditItem {
     | 'invalid_money'
     | 'duplicate_ci'
     | 'duplicate_card_id'
+    | 'antiguedad_mismatch'
     | 'unknown_catalog';
   severity: AuditSeverity;
   message: string;
@@ -610,4 +611,24 @@ export interface ReportTemplate {
   configJson: string;
   createdAt?: string;
   updatedAt?: string;
+}
+
+export interface WorkHistoryPeriod {
+  id: string;
+  ci: string;
+  fechaInicio: string;
+  fechaFin?: string | null;
+  entidad: string;
+  cargo: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface WorkHistorySummary {
+  ci: string;
+  periods: WorkHistoryPeriod[];
+  totalYears: number;
+  totalMonths: number;
+  formattedYearsMonths: string;
+  tooltip: string;
 }

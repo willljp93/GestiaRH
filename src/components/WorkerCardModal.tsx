@@ -140,7 +140,7 @@ function drawRoundedRect(
 export function WorkerCardModal({
   open,
   worker,
-  institutionName = 'Hospital Provincial de Salud',
+  institutionName = 'Gestión Integral de Recursos Humanos',
   monthLabel,
   catalogs,
   schema,

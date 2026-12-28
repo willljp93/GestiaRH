@@ -13,7 +13,6 @@ export type NavRoute =
   | 'auditoria'
   | 'meses'
   | 'informes'
-  | 'vacaciones'
   | 'cumpleanos'
   | 'administracion'
   | 'settings';

@@ -315,17 +315,11 @@ async function captureTheme(browser, theme, results) {
     await saveShot(page, theme.folder, '11b-informes-vista-previa.png', results);
     await dismissOpenDialogs(page);
 
-    // 12. Vacaciones
-    await page.getByRole('button', { name: 'Vacaciones', exact: true }).click();
-    await page.getByText(/Plan anual \d{4} \(dos quincenas\)/).waitFor();
-    await page.waitForTimeout(400);
-    await saveShot(page, theme.folder, '12-vacaciones.png', results);
-
-    // 13. Cumpleaños (con calendario mensual)
+    // 12. Cumpleaños (con calendario mensual)
     await page.getByRole('button', { name: 'Cumpleaños', exact: true }).click();
     await page.getByRole('grid').waitFor();
     await page.waitForTimeout(400);
-    await saveShot(page, theme.folder, '13-cumpleanos.png', results);
+    await saveShot(page, theme.folder, '12-cumpleanos.png', results);
 
     if (pageErrors.length > 0) {
       throw new Error(`Errores de página en tema ${theme.label}: ${pageErrors.join(' | ')}`);

@@ -187,7 +187,7 @@ export function AuthGate({ onAuthenticated, forceChangeSession, onLogout }: Auth
   const pickerEnabled = (sysUiSettings?.loginPickerEnabled ?? true) && profiles.length > 0;
   const showAvatars = sysUiSettings?.showAvatarsInLogin ?? true;
   const institutionSubtitle =
-    sysUiSettings?.institutionName?.trim() || 'Gestión de Plantilla y Nómina';
+    sysUiSettings?.institutionName?.trim() || 'Gestión Integral de Recursos Humanos';
 
   useEffect(() => {
     if (forceChangeSession) {

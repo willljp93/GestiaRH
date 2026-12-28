@@ -82,7 +82,6 @@ const AdminPage = lazy(() =>
   import('./pages/AdminPage').then((m) => ({ default: m.AdminPage }))
 );
 const InformesPage = lazy(() => import('./pages/NuevasVistas').then((m) => ({ default: m.InformesPage })));
-const VacacionesPage = lazy(() => import('./pages/NuevasVistas').then((m) => ({ default: m.VacacionesPage })));
 const CumpleanosPage = lazy(() => import('./pages/NuevasVistas').then((m) => ({ default: m.CumpleanosPage })));
 const SettingsPage = lazy(() =>
   import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage }))
@@ -189,7 +188,6 @@ const NAV_ITEMS: Array<{ key: NavRoute; label: string; icon: React.ReactElement;
   { key: 'auditoria', label: 'Auditoría', icon: <ShieldCheckmarkRegular fontSize={18} /> },
   { key: 'meses', label: 'Meses', icon: <CalendarMonthRegular fontSize={18} /> },
   { key: 'informes', label: 'Informes', icon: <BoardRegular fontSize={18} /> },
-  { key: 'vacaciones', label: 'Vacaciones', icon: <CalendarMonthRegular fontSize={18} /> },
   { key: 'cumpleanos', label: 'Cumpleaños', icon: <PeopleTeamRegular fontSize={18} /> },
   { key: 'administracion', label: 'Administración', icon: <WrenchRegular fontSize={18} />, adminOnly: true },
   { key: 'settings', label: 'Ajustes', icon: <SettingsRegular fontSize={18} /> },
@@ -301,8 +299,12 @@ function WorkspaceShell() {
     };
   }, [banners, notificationTimeoutMs, dismissBanner]);
 
-  // Asegurar que lector jamás permanezca en Administración
+  // Asegurar que lector jamás permanezca en Administración ni permanezca en ruta retirada
   useEffect(() => {
+    if ((activeRoute as string) === 'vacaciones') {
+      setActiveRoute('dashboard');
+      return;
+    }
     if (sessionUser?.role === 'reader' && activeRoute === 'administracion') {
       setActiveRoute('dashboard');
     }
@@ -735,7 +737,6 @@ function WorkspaceShell() {
                   {activeRoute === 'auditoria' && <AuditoriaPage />}
                   {activeRoute === 'meses' && <MesesPage />}
                   {activeRoute === 'informes' && <InformesPage />}
-                  {activeRoute === 'vacaciones' && <VacacionesPage />}
                   {activeRoute === 'cumpleanos' && <CumpleanosPage />}
                   {activeRoute === 'administracion' && sessionUser.role === 'admin' && <AdminPage />}
                   {activeRoute === 'settings' && (

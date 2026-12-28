@@ -3,7 +3,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { DataTable, type DataColumnDef, type DataTableColumnMeta } from '../components/DataTable/DataTable';
 import { AvatarCropModal } from '../components/AvatarCropModal';
 import { ExcelImportWizardModal } from '../components/ExcelImportWizardModal';
-import { romanToInt } from '../utils/roman';
+import { normalizeGrupoLabel, ROMAN_GROUPS_1_TO_32, romanToInt } from '../utils/roman';
 import {
   Avatar,
   Badge,
@@ -40,7 +40,6 @@ import {
   EditRegular,
   KeyResetRegular,
   LockClosedRegular,
-  MoneyRegular,
   PeopleRegular,
   ShieldCheckmarkRegular,
   ShieldRegular,
@@ -72,7 +71,6 @@ import type {
   CatalogUsage,
   ExportScope,
   FieldType,
-  SalaryScale,
   SchemaColumn,
   UserAccount,
 } from '../api/types';
@@ -165,9 +163,8 @@ const useStyles = makeStyles({
 });
 
 const SECTIONS = [
-  { key: 'catalogos', group: 'Datos', label: 'Catálogos', desc: 'Áreas, plazas, categorías, escala salarial, situación laboral y cargos. Edite cada opción con el botón de editar.', icon: <BookOpenRegular fontSize={18} /> },
-  { key: 'escalas', group: 'Datos', label: 'Escalas salariales', desc: 'Importes de la escala salarial editables, con vigencia opcional. Recalculan los meses abiertos sin tocar los cerrados.', icon: <MoneyRegular fontSize={18} /> },
-  { key: 'esquema', group: 'Datos', label: 'Esquema fijo', desc: 'Columnas, tipos, orden, visibilidad, origen Excel y suma al total. Columnas base protegidas.', icon: <BoardRegular fontSize={18} /> },
+  { key: 'catalogos', group: 'Datos', label: 'Catálogos', desc: 'Áreas, categorías, escala salarial única (grupos 1 al 32), situación laboral y cargos. Añada o edite cada opción mediante ventana modal.', icon: <BookOpenRegular fontSize={18} /> },
+  { key: 'esquema', group: 'Datos', label: 'Esquema fijo', desc: 'Columnas base del sistema con candado: orden, etiqueta, visibilidad por defecto y suma al total.', icon: <BoardRegular fontSize={18} /> },
   { key: 'usuarios', group: 'Aplicación', label: 'Usuarios y permisos', desc: 'Cuentas Administrador y Solo lectura, avatares circulares, reseteo de clave y bitácora.', icon: <PeopleRegular fontSize={18} /> },
   { key: 'excel', group: 'Aplicación', label: 'Importar / Exportar', desc: 'Asistente guiado .xlsx (5 pasos) y exportación .xlsx con subtotales, filtros y vacantes.', icon: <DatabaseRegular fontSize={18} /> },
   { key: 'dashboard-cfg', group: 'Aplicación', label: 'Editar resumen', desc: 'Acceso rápido para personalizar las tarjetas y gráficos del Resumen.', icon: <BoardRegular fontSize={18} /> },
@@ -180,7 +177,6 @@ const CATALOG_LABELS: Record<CatalogItem['catalogKey'], string> = {
   grupos: 'Escala salarial',
   vinculos: 'Situación laboral',
   cargos: 'Cargos',
-  plazas: 'Plazas',
 };
 
 const FIELD_TYPES: Array<{ value: FieldType; label: string }> = [
@@ -220,9 +216,6 @@ export function AdminPage() {
 
   // --- Catálogos y Plazas aprobadas ---
   const [catFilter, setCatFilter] = useState<CatalogItem['catalogKey']>('estamentos');
-  const [newCatCode, setNewCatCode] = useState('');
-  const [newCatLabel, setNewCatLabel] = useState('');
-  const [catAdding, setCatAdding] = useState(false);
   const [catModal, setCatModal] = useState<CatalogItem | null>(null);
   const [deleteCatTarget, setDeleteCatTarget] = useState<CatalogItem | null>(null);
   const [deleteCatUsage, setDeleteCatUsage] = useState<CatalogUsage | null>(null);
@@ -240,13 +233,13 @@ export function AdminPage() {
   const { data: approvedOverview } = useApprovedOverviewQuery(approvedYear, resolvedApprovedMonthId);
   const saveApprovedPosition = useSaveApprovedPositionMutation(approvedYear);
 
-  // --- Escalas ---
+  // --- Escala salarial unificada (Grupos 1..32) ---
   const [scaleDrafts, setScaleDrafts] = useState<Record<string, string>>({});
   const [scaleEffectiveDrafts, setScaleEffectiveDrafts] = useState<Record<string, string>>({});
+  const [recalcBusy, setRecalcBusy] = useState(false);
 
   // --- Esquema ---
   const [schemaModal, setSchemaModal] = useState<SchemaColumn | null>(null);
-  const [deleteColTarget, setDeleteColTarget] = useState<SchemaColumn | null>(null);
 
   // --- Usuarios ---
   const [userModal, setUserModal] = useState<AdminUserSaveInput | null>(null);
@@ -277,7 +270,8 @@ export function AdminPage() {
   const [restorePassword, setRestorePassword] = useState('');
   const [restoring, setRestoring] = useState(false);
 
-  const activeMeta = SECTIONS.find((s) => s.key === adminSection) ?? SECTIONS[0];
+  const currentSection = adminSection === 'escalas' ? 'catalogos' : adminSection;
+  const activeMeta = SECTIONS.find((s) => s.key === currentSection) ?? SECTIONS[0];
 
   const resolvedExportMonthId = months.some((m) => m.monthId === exportMonthId)
     ? exportMonthId
@@ -291,125 +285,213 @@ export function AdminPage() {
       ? activeMonthId
       : months[0]?.monthId ?? '';
 
-  const catRows = useMemo(() => {
-    const rows = catalogs.filter((c) => c.catalogKey === catFilter);
-    if (catFilter !== 'categorias') return rows;
-    const seen = new Set<string>();
-    return rows.filter((c) => { const k = c.code.trim().toUpperCase(); if (seen.has(k)) return false; seen.add(k); return true; });
-  }, [catalogs, catFilter]);
+  type UnifiedScaleCatalogRow = CatalogItem & {
+    groupNum: number;
+    salarioEscalaCents: number;
+    effectiveFrom: string | null;
+    scaleDescription: string;
+  };
 
-  const catCols = useMemo<DataColumnDef<CatalogItem>[]>(
+  const catRows = useMemo<UnifiedScaleCatalogRow[]>(() => {
+    const scaleByGrupo = new Map(scales.map((s) => [normalizeGrupoLabel(s.grupo), s]));
+    if (catFilter === 'grupos') {
+      const catByGrupo = new Map<string, CatalogItem>();
+      for (const c of catalogs.filter((x) => x.catalogKey === 'grupos')) {
+        const key = normalizeGrupoLabel(c.code || c.label);
+        if (key && !catByGrupo.has(key)) catByGrupo.set(key, c);
+      }
+      const list: UnifiedScaleCatalogRow[] = [];
+      for (let i = 0; i < ROMAN_GROUPS_1_TO_32.length; i++) {
+        const roman = ROMAN_GROUPS_1_TO_32[i];
+        const num = i + 1;
+        const cat = catByGrupo.get(roman);
+        const sc = scaleByGrupo.get(roman);
+        list.push({
+          id: cat?.id ?? `grp-${roman}`,
+          catalogKey: 'grupos',
+          code: roman,
+          label: cat?.label ?? roman,
+          altName: cat?.altName ?? `Grupo ${num}`,
+          description: cat?.description ?? sc?.description ?? `Grupo ${num}`,
+          sortOrder: num * 10,
+          active: cat?.active ?? true,
+          groupNum: num,
+          salarioEscalaCents: sc?.salarioEscalaCents ?? 0,
+          effectiveFrom: sc?.effectiveFrom ?? null,
+          scaleDescription: sc?.description ?? cat?.description ?? `Grupo ${num}`,
+        });
+      }
+      for (const [k, cat] of catByGrupo.entries()) {
+        if (ROMAN_GROUPS_1_TO_32.includes(k)) continue;
+        const num = romanToInt(k) ?? 99;
+        const sc = scaleByGrupo.get(k);
+        list.push({
+          ...cat,
+          groupNum: num,
+          salarioEscalaCents: sc?.salarioEscalaCents ?? 0,
+          effectiveFrom: sc?.effectiveFrom ?? null,
+          scaleDescription: sc?.description ?? cat.description ?? cat.label,
+        });
+      }
+      return list.sort((a, b) => a.groupNum - b.groupNum || a.code.localeCompare(b.code, 'es'));
+    }
+
+    const baseRows = catalogs.filter((c) => c.catalogKey === catFilter);
+    const deduped =
+      catFilter === 'categorias'
+        ? (() => {
+            const seen = new Set<string>();
+            return baseRows.filter((c) => {
+              const k = c.code.trim().toUpperCase();
+              if (seen.has(k)) return false;
+              seen.add(k);
+              return true;
+            });
+          })()
+        : baseRows;
+    return deduped.map((c) => ({
+      ...c,
+      groupNum: 0,
+      salarioEscalaCents: 0,
+      effectiveFrom: null,
+      scaleDescription: c.description ?? '',
+    }));
+  }, [catalogs, scales, catFilter]);
+
+  const catCols = useMemo<DataColumnDef<UnifiedScaleCatalogRow>[]>(
     () => {
       const wrap = (v: unknown) => (
         <span title={String(v ?? '')} style={{ whiteSpace: 'normal', overflowWrap: 'anywhere', lineHeight: 1.35 }}>
           {String(v ?? '') || '—'}
         </span>
       );
-      if (catFilter === 'categorias') {
-        return [
-          { id: 'code', accessorKey: 'code', header: 'Código', meta: { label: 'Código', defaultWidth: 100, align: 'center' } satisfies DataTableColumnMeta },
-          { id: 'altName', accessorKey: 'altName', header: 'Nombre', meta: { label: 'Nombre', defaultWidth: 360, isName: true } satisfies DataTableColumnMeta, cell: ({ row }) => wrap(row.original.altName?.trim() || row.original.label) },
-        ];
-      }
       if (catFilter === 'grupos') {
         return [
-          { id: 'code', accessorKey: 'code', header: 'Código', meta: { label: 'Código', defaultWidth: 110, align: 'center' } satisfies DataTableColumnMeta },
-          { id: 'label', accessorKey: 'label', header: 'Nombre', meta: { label: 'Nombre', defaultWidth: 320, isName: true } satisfies DataTableColumnMeta, cell: ({ row }) => { const n = romanToInt(row.original.code); return wrap(n ? `Grupo ${n}` : row.original.label); } },
+          {
+            id: 'groupNum',
+            accessorKey: 'groupNum',
+            header: 'Grupo',
+            meta: { label: 'Grupo', defaultWidth: 110, align: 'center' } satisfies DataTableColumnMeta,
+            cell: ({ row }) => (
+              <span className="mono-num">
+                {row.original.groupNum <= 32 ? `${row.original.groupNum} · ${row.original.code}` : row.original.code}
+              </span>
+            ),
+          },
+          {
+            id: 'description',
+            accessorKey: 'scaleDescription',
+            header: 'Descripción',
+            meta: { label: 'Descripción', defaultWidth: 230, isName: true } satisfies DataTableColumnMeta,
+            cell: ({ row }) => wrap(row.original.scaleDescription || row.original.altName || row.original.label),
+          },
+          {
+            id: 'effectiveFrom',
+            accessorKey: 'effectiveFrom',
+            header: 'Vigencia (AAAA-MM)',
+            meta: { label: 'Vigencia', defaultWidth: 140, align: 'center' } satisfies DataTableColumnMeta,
+            cell: ({ row }) => {
+              const g = row.original.code;
+              const val = scaleEffectiveDrafts[g] ?? row.original.effectiveFrom ?? '';
+              return (
+                <Input
+                  size="small"
+                  className="mono-num"
+                  placeholder="Siempre"
+                  aria-label={`Vigencia del grupo ${g}`}
+                  value={val}
+                  onChange={(_, d) => setScaleEffectiveDrafts((prev) => ({ ...prev, [g]: d.value }))}
+                  style={{ width: '112px' }}
+                />
+              );
+            },
+          },
+          {
+            id: 'salarioEscalaCents',
+            accessorKey: 'salarioEscalaCents',
+            header: 'Salario escala (CUP)',
+            meta: { label: 'Salario escala', defaultWidth: 215, align: 'right' } satisfies DataTableColumnMeta,
+            cell: ({ row }) => {
+              const g = row.original.code;
+              const draft = scaleDrafts[g] ?? formatCubanCents(row.original.salarioEscalaCents);
+              const eff = (scaleEffectiveDrafts[g] ?? row.original.effectiveFrom ?? '').trim();
+              return (
+                <div style={{ display: 'flex', gap: '4px', alignItems: 'center', width: '100%', justifyContent: 'flex-end' }}>
+                  <Input
+                    size="small"
+                    className="mono-num"
+                    aria-label={`Salario escala del grupo ${g}`}
+                    value={draft}
+                    onChange={(_, d) => setScaleDrafts((prev) => ({ ...prev, [g]: d.value }))}
+                    style={{ width: '118px' }}
+                  />
+                  <Button
+                    size="small"
+                    appearance="subtle"
+                    onClick={async () => {
+                      const parsed = parseCubanMoneyToCents(draft);
+                      if (parsed.ok === false) {
+                        pushBanner({ intent: 'error', title: 'Importe inválido', body: parsed.error });
+                        return;
+                      }
+                      try {
+                        await saveScale.mutateAsync({
+                          grupo: g,
+                          salarioEscalaCents: parsed.cents,
+                          description: row.original.scaleDescription || `Grupo ${row.original.groupNum}`,
+                          sortOrder: row.original.groupNum * 10,
+                          effectiveFrom: eff || null,
+                        });
+                        qc.invalidateQueries({ queryKey: qk.catalogs });
+                        pushBanner({
+                          intent: 'success',
+                          title: `Escala ${g} guardada`,
+                          body: `${formatCubanCents(parsed.cents, true)}${eff ? ` (vigencia ${eff})` : ''}`,
+                        });
+                      } catch (err) {
+                        pushBanner({
+                          intent: 'error',
+                          title: 'Error guardando escala',
+                          body: err instanceof Error ? err.message : 'No se pudo guardar.',
+                        });
+                      }
+                    }}
+                  >
+                    Guardar
+                  </Button>
+                </div>
+              );
+            },
+          },
+        ];
+      }
+      if (catFilter === 'categorias') {
+        return [
+          { id: 'code', accessorKey: 'code', header: 'Código', meta: { label: 'Código', defaultWidth: 96, align: 'center' } satisfies DataTableColumnMeta },
+          { id: 'altName', accessorKey: 'altName', header: 'Nombre', meta: { label: 'Nombre', defaultWidth: 210 } satisfies DataTableColumnMeta, cell: ({ row }) => wrap(row.original.altName?.trim() || row.original.label) },
+          { id: 'description', accessorKey: 'description', header: 'Descripción', meta: { label: 'Descripción', defaultWidth: 280, isName: true } satisfies DataTableColumnMeta, cell: ({ row }) => wrap(row.original.description) },
+        ];
+      }
+      if (catFilter === 'cargos') {
+        return [
+          { id: 'code', accessorKey: 'code', header: 'Código', meta: { label: 'Código', defaultWidth: 96, align: 'center' } satisfies DataTableColumnMeta },
+          { id: 'label', accessorKey: 'label', header: 'Nombre', meta: { label: 'Nombre', defaultWidth: 340, isName: true } satisfies DataTableColumnMeta, cell: ({ getValue }) => wrap(getValue()) },
         ];
       }
       return [
         { id: 'code', accessorKey: 'code', header: 'Código', meta: { label: 'Código', defaultWidth: 90, align: 'center' } satisfies DataTableColumnMeta },
-        { id: 'label', accessorKey: 'label', header: 'Nombre', meta: { label: 'Nombre', defaultWidth: 280, isName: true } satisfies DataTableColumnMeta, cell: ({ getValue }) => wrap(getValue()) },
+        { id: 'label', accessorKey: 'label', header: 'Nombre', meta: { label: 'Nombre', defaultWidth: 220 } satisfies DataTableColumnMeta, cell: ({ getValue }) => wrap(getValue()) },
+        { id: 'description', accessorKey: 'description', header: 'Descripción', meta: { label: 'Descripción', defaultWidth: 260, isName: true } satisfies DataTableColumnMeta, cell: ({ row }) => wrap(row.original.description) },
         { id: 'active', accessorKey: 'active', header: 'Estado', meta: { label: 'Estado', defaultWidth: 85, align: 'center' } satisfies DataTableColumnMeta, cell: ({ getValue }) => (getValue() ? 'Activo' : 'Inactivo') },
       ];
     },
-    [catFilter, catRows]
+    [catFilter, scaleDrafts, scaleEffectiveDrafts, saveScale, pushBanner, qc]
   );
 
-  const scaleRows = useMemo(() => scales.map((s) => ({ ...s, id: s.grupo })), [scales]);
-
-  const scaleCols = useMemo<DataColumnDef<SalaryScale & { id: string }>[]>(
-    () => [
-      { id: 'grupo', accessorKey: 'grupo', header: 'Código', meta: { label: 'Código', defaultWidth: 85, align: 'center' } satisfies DataTableColumnMeta },
-      { id: 'description', accessorKey: 'description', header: 'Descripción', meta: { label: 'Descripción', defaultWidth: 215, isName: true } satisfies DataTableColumnMeta },
-      {
-        id: 'effectiveFrom',
-        accessorKey: 'effectiveFrom',
-        header: 'Vigencia (YYYY-MM)',
-        meta: { label: 'Vigencia', defaultWidth: 145, align: 'center' } satisfies DataTableColumnMeta,
-        cell: ({ row }) => {
-          const g = row.original.grupo;
-          const val = scaleEffectiveDrafts[g] ?? row.original.effectiveFrom ?? '';
-          return (
-            <Input
-              size="small"
-              className="mono-num"
-              placeholder="Siempre"
-              value={val}
-              onChange={(_, d) => setScaleEffectiveDrafts((prev) => ({ ...prev, [g]: d.value }))}
-              style={{ width: '115px' }}
-            />
-          );
-        },
-      },
-      {
-        id: 'salarioEscalaCents',
-        accessorKey: 'salarioEscalaCents',
-        header: 'Salario escala (CUP)',
-        meta: { label: 'Salario escala', defaultWidth: 200, align: 'right' } satisfies DataTableColumnMeta,
-        cell: ({ row }) => {
-          const g = row.original.grupo;
-          const draft = scaleDrafts[g] ?? formatCubanCents(row.original.salarioEscalaCents);
-          const eff = (scaleEffectiveDrafts[g] ?? row.original.effectiveFrom ?? '').trim();
-          return (
-            <div style={{ display: 'flex', gap: '4px', alignItems: 'center', width: '100%' }}>
-              <Input
-                size="small"
-                className="mono-num"
-                value={draft}
-                onChange={(_, d) => setScaleDrafts((prev) => ({ ...prev, [g]: d.value }))}
-                style={{ width: '115px' }}
-              />
-              <Button
-                size="small"
-                appearance="subtle"
-                onClick={async () => {
-                  const parsed = parseCubanMoneyToCents(draft);
-                  if (parsed.ok === false) {
-                    pushBanner({ intent: 'error', title: 'Importe inválido', body: parsed.error });
-                    return;
-                  }
-                  try {
-                    await saveScale.mutateAsync({
-                      ...row.original,
-                      salarioEscalaCents: parsed.cents,
-                      effectiveFrom: eff || null,
-                    });
-                    pushBanner({
-                      intent: 'success',
-                      title: `Escala ${g} guardada`,
-                      body: `${formatCubanCents(parsed.cents, true)}${eff ? ` (vigencia ${eff})` : ''}`,
-                    });
-                  } catch (err) {
-                    pushBanner({
-                      intent: 'error',
-                      title: 'Error guardando escala',
-                      body: err instanceof Error ? err.message : 'No se pudo guardar.',
-                    });
-                  }
-                }}
-              >
-                OK
-              </Button>
-            </div>
-          );
-        },
-      },
-    ],
-    [scaleDrafts, scaleEffectiveDrafts, saveScale, pushBanner]
+  const schemaRows = useMemo(
+    () => schema.filter((c) => c.lockedBase).map((c) => ({ ...c, id: c.key })),
+    [schema]
   );
-
-  const schemaRows = useMemo(() => schema.map((c) => ({ ...c, id: c.key })), [schema]);
 
   const schemaCols = useMemo<DataColumnDef<SchemaColumn & { id: string }>[]>(
     () => [
@@ -576,7 +658,7 @@ export function AdminPage() {
             <span className={styles.groupLabel}>{grp}</span>
             <div className={styles.segTabs}>
               {SECTIONS.filter((s) => s.group === grp).map((sec) => {
-                const active = sec.key === adminSection;
+                const active = sec.key === currentSection;
                 return (
                   <button
                     key={sec.key}
@@ -604,11 +686,11 @@ export function AdminPage() {
         <MessageBarBody>{activeMeta.desc}</MessageBarBody>
       </MessageBar>
 
-      {/* --- CATÁLOGOS --- */}
-      {adminSection === 'catalogos' && (
+      {/* --- CATÁLOGOS Y ESCALA SALARIAL UNIFICADA --- */}
+      {currentSection === 'catalogos' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', flex: 1, minHeight: '340px' }}>
           <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
-            {(['estamentos', 'categorias', 'grupos', 'vinculos', 'cargos', 'plazas'] as const).map((k) => (
+            {(['estamentos', 'categorias', 'grupos', 'vinculos', 'cargos'] as const).map((k) => (
               <Button
                 key={k}
                 size="small"
@@ -618,142 +700,84 @@ export function AdminPage() {
                 {CATALOG_LABELS[k]}
               </Button>
             ))}
-            <div style={{ marginLeft: 'auto', display: 'flex', gap: '6px', alignItems: 'center', flexWrap: 'wrap' }}>
-              {(catFilter === 'categorias' || catFilter === 'grupos') && (
-                <Input
+            <div style={{ marginLeft: 'auto', display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+              {catFilter === 'grupos' && (
+                <Button
                   size="small"
-                  value={newCatCode}
-                  onChange={(_, d) => setNewCatCode(d.value)}
-                  onInput={(e) => setNewCatCode((e.target as HTMLInputElement).value)}
-                  placeholder={catFilter === 'categorias' ? 'Código (ej. E)…' : 'Romano (ej. XXVI)…'}
-                  style={{ width: '132px' }}
-                  aria-label="Código del nuevo elemento"
-                />
-              )}
-              <Input
-                size="small"
-                value={newCatLabel}
-                onChange={(_, d) => setNewCatLabel(d.value)}
-                onInput={(e) => setNewCatLabel((e.target as HTMLInputElement).value)}
-                onKeyDown={async (e) => {
-                  if (e.key === 'Enter' && newCatLabel.trim() && !catAdding) {
-                    e.preventDefault();
-                    const trimmed = newCatLabel.trim();
-                    const code = (newCatCode.trim() || trimmed.slice(0, 6)).toUpperCase();
-                    setCatAdding(true);
+                  appearance="outline"
+                  disabled={recalcBusy}
+                  onClick={async () => {
+                    setRecalcBusy(true);
                     try {
-                      await saveCatalog.mutateAsync({
-                        id: '',
-                        catalogKey: catFilter,
-                        code,
-                        label: trimmed,
-                        altName: catFilter === 'categorias' || catFilter === 'grupos' ? trimmed : '',
-                        sortOrder: catRows.length * 10 + 10,
-                        active: true,
-                      });
-                      setNewCatLabel('');
-                      setNewCatCode('');
+                      const updated = await dataAdapter.recalculateOpenMonthsFromScales();
+                      qc.invalidateQueries({ queryKey: ['workers'] });
+                      qc.invalidateQueries({ queryKey: ['dashboard-summary'] });
+                      qc.invalidateQueries({ queryKey: ['compare'] });
                       pushBanner({
                         intent: 'success',
-                        title: 'Opción añadida',
-                        body: `Se agregó «${trimmed}» a ${CATALOG_LABELS[catFilter]}.`,
+                        title: 'Meses abiertos recalculados',
+                        body: `Se actualizaron ${updated} trabajadores respetando vigencia y meses cerrados.`,
                       });
                     } catch (err) {
                       pushBanner({
                         intent: 'error',
-                        title: 'Error en catálogo',
-                        body: err instanceof Error ? err.message : 'No se pudo guardar.',
+                        title: 'Error recalculando escalas',
+                        body: err instanceof Error ? err.message : 'No se pudieron recalcular los meses.',
                       });
                     } finally {
-                      setCatAdding(false);
+                      setRecalcBusy(false);
                     }
-                  }
-                }}
-                placeholder={
-                  catFilter === 'estamentos'
-                    ? 'Nueva Área…'
-                    : catFilter === 'categorias'
-                      ? 'Nombre de categoría…'
-                      : catFilter === 'plazas'
-                        ? 'Nueva plaza…'
-                        : catFilter === 'grupos'
-                          ? 'Nombre (ej. Grupo 26)…'
-                          : catFilter === 'vinculos'
-                            ? 'Nueva situación laboral…'
-                            : 'Nuevo cargo…'
-                }
-                aria-label={`Nuevo elemento en ${CATALOG_LABELS[catFilter]}`}
-              />
+                  }}
+                >
+                  {recalcBusy ? 'Recalculando…' : 'Recalcular meses abiertos'}
+                </Button>
+              )}
               <Button
                 size="small"
                 appearance="primary"
                 icon={<AddRegular />}
-                disabled={!newCatLabel.trim() || catAdding}
-                onClick={async () => {
-                  const trimmed = newCatLabel.trim();
-                  if (!trimmed) {
-                    pushBanner({
-                      intent: 'warning',
-                      title: 'Escriba un nombre',
-                      body: `Indique el nombre de la nueva opción para ${CATALOG_LABELS[catFilter]}.`,
-                    });
-                    return;
-                  }
-                  const code = (newCatCode.trim() || trimmed.slice(0, 6)).toUpperCase();
-                  setCatAdding(true);
-                  try {
-                    await saveCatalog.mutateAsync({
-                      id: '',
-                      catalogKey: catFilter,
-                      code,
-                      label: trimmed,
-                      altName: catFilter === 'categorias' || catFilter === 'grupos' ? trimmed : '',
-                      sortOrder: catRows.length * 10 + 10,
-                      active: true,
-                    });
-                    setNewCatLabel('');
-                    setNewCatCode('');
-                    pushBanner({
-                      intent: 'success',
-                      title: 'Opción añadida',
-                      body: `Se agregó «${trimmed}» a ${CATALOG_LABELS[catFilter]}.`,
-                    });
-                  } catch (err) {
-                    pushBanner({
-                      intent: 'error',
-                      title: 'Error en catálogo',
-                      body: err instanceof Error ? err.message : 'No se pudo guardar.',
-                    });
-                  } finally {
-                    setCatAdding(false);
-                  }
-                }}
+                onClick={() =>
+                  setCatModal({
+                    id: '',
+                    catalogKey: catFilter,
+                    code: '',
+                    label: '',
+                    altName: '',
+                    description: '',
+                    sortOrder: catRows.length * 10 + 10,
+                    active: true,
+                  })
+                }
               >
-                {catAdding ? 'Añadiendo…' : 'Añadir'}
+                Añadir
               </Button>
             </div>
           </div>
           <DataTable
-            tableId="admin-catalogos"
+            tableId={`admin-catalogos-${catFilter}`}
             rows={catRows}
             columns={catCols}
-            getSearchText={(c) => `${c.code} ${c.label}`}
-            maxHeight="250px"
+            getSearchText={(c) => `${c.code} ${c.label} ${c.altName ?? ''} ${c.description ?? ''}`}
+            maxHeight={catFilter === 'grupos' ? '440px' : '280px'}
             canEdit
             onEditRow={(c) => setCatModal(c)}
-            onDeleteRow={async (c) => {
-              setDeleteCatTarget(c);
-              setDeleteCatUsage(null);
-              setDeleteCatLoading(true);
-              try {
-                const usage = await dataAdapter.getCatalogUsage(c.id);
-                setDeleteCatUsage(usage);
-              } catch {
-                setDeleteCatUsage(null);
-              } finally {
-                setDeleteCatLoading(false);
-              }
-            }}
+            onDeleteRow={
+              catFilter === 'grupos'
+                ? undefined
+                : async (c) => {
+                    setDeleteCatTarget(c);
+                    setDeleteCatUsage(null);
+                    setDeleteCatLoading(true);
+                    try {
+                      const usage = await dataAdapter.getCatalogUsage(c.id);
+                      setDeleteCatUsage(usage);
+                    } catch {
+                      setDeleteCatUsage(null);
+                    } finally {
+                      setDeleteCatLoading(false);
+                    }
+                  }
+            }
           />
 
           {catFilter === 'estamentos' && (
@@ -960,47 +984,8 @@ export function AdminPage() {
         </div>
       )}
 
-      {/* --- ESCALAS SALARIALES --- */}
-      {adminSection === 'escalas' && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', flex: 1, minHeight: '340px' }}>
-          <DataTable
-            tableId="admin-escalas"
-            rows={scaleRows}
-            columns={scaleCols}
-            getSearchText={(s) => `${s.grupo} ${s.description}`}
-            topActions={
-              <Button
-                size="small"
-                appearance="primary"
-                onClick={async () => {
-                  try {
-                    const updated = await dataAdapter.recalculateOpenMonthsFromScales();
-                    qc.invalidateQueries({ queryKey: ['workers'] });
-                    qc.invalidateQueries({ queryKey: ['dashboard-summary'] });
-                    qc.invalidateQueries({ queryKey: ['compare'] });
-                    pushBanner({
-                      intent: 'success',
-                      title: 'Meses abiertos recalculados',
-                      body: `Se actualizaron ${updated} trabajadores respetando vigencia y meses cerrados.`,
-                    });
-                  } catch (err) {
-                    pushBanner({
-                      intent: 'error',
-                      title: 'Error recalculando escalas',
-                      body: err instanceof Error ? err.message : 'No se pudieron recalcular los meses.',
-                    });
-                  }
-                }}
-              >
-                Recalcular meses abiertos
-              </Button>
-            }
-          />
-        </div>
-      )}
-
       {/* --- ESQUEMA FIJO --- */}
-      {adminSection === 'esquema' && (
+      {currentSection === 'esquema' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', flex: 1, minHeight: '340px' }}>
           <DataTable
             tableId="admin-esquema"
@@ -1009,54 +994,12 @@ export function AdminPage() {
             getSearchText={(c) => `${c.label} ${c.key} ${c.note} ${c.excelCol ?? ''}`}
             canEdit
             onEditRow={(c) => setSchemaModal(c)}
-            onDeleteRow={(c) => {
-              if (c.lockedBase) {
-                pushBanner({
-                  intent: 'warning',
-                  title: 'Columna base protegida',
-                  body: 'Las columnas base con candado no pueden eliminarse.',
-                });
-                return;
-              }
-              setDeleteColTarget(c);
-            }}
-            topActions={
-              <Button
-                size="small"
-                appearance="primary"
-                icon={<AddRegular />}
-                onClick={() =>
-                  setSchemaModal({
-                    key: `campo_${Date.now().toString().slice(-4)}`,
-                    label: 'Nuevo concepto',
-                    fieldType: 'money',
-                    note: '',
-                    sortOrder: (schema.length + 1) * 10,
-                    visible: true,
-                    sumsToTotal: true,
-                    excelCol: null,
-                    required: false,
-                    uniqueInMonth: false,
-                    defaultValue: '0',
-                    catalogKey: null,
-                    formula: null,
-                    format: 'CUP',
-                    width: 120,
-                    editableByRole: 'admin',
-                    exportable: true,
-                    lockedBase: false,
-                  })
-                }
-              >
-                Añadir columna
-              </Button>
-            }
           />
         </div>
       )}
 
       {/* --- USUARIOS Y BITÁCORA --- */}
-      {adminSection === 'usuarios' && (
+      {currentSection === 'usuarios' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', flex: 1, minHeight: '340px' }}>
           {issuedCredentials && (
             <MessageBar intent="success" layout="multiline">
@@ -1153,7 +1096,7 @@ export function AdminPage() {
       )}
 
       {/* --- IMPORTAR / EXPORTAR --- */}
-      {adminSection === 'excel' && (
+      {currentSection === 'excel' && (
         <div className={styles.twoCards}>
           <Card className={styles.bigCard}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
@@ -1282,7 +1225,7 @@ export function AdminPage() {
       )}
 
       {/* --- ZONA PELIGROSA --- */}
-      {adminSection === 'peligro' && (
+      {currentSection === 'peligro' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
           {months.length > 0 && (
             <Field label="Mes objetivo para vaciar / eliminar" style={{ maxWidth: '300px' }}>
@@ -1514,16 +1457,25 @@ export function AdminPage() {
         </div>
       )}
 
-      {/* Modal edición opción de catálogo */}
+      {/* Modal creación / edición opción de catálogo */}
       <Dialog open={Boolean(catModal)} onOpenChange={(_, d) => !d.open && setCatModal(null)}>
-        <DialogSurface style={{ maxWidth: '420px' }}>
+        <DialogSurface style={{ maxWidth: '440px' }}>
           {catModal && (
             <DialogBody>
-              <DialogTitle>Editar opción de catálogo</DialogTitle>
+              <DialogTitle>
+                {catModal.id ? 'Editar' : 'Añadir'} en {CATALOG_LABELS[catModal.catalogKey]}
+              </DialogTitle>
               <DialogContent style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                <Field label="Código">
+                <Field label={catModal.catalogKey === 'grupos' ? 'Grupo romano (I–XXXII) *' : 'Código'}>
                   <Input
                     value={catModal.code}
+                    placeholder={
+                      catModal.catalogKey === 'grupos'
+                        ? 'Ej. XXVI o 26'
+                        : catModal.catalogKey === 'categorias'
+                          ? 'Ej. E'
+                          : 'Opcional'
+                    }
                     onChange={(_, d) => setCatModal({ ...catModal, code: d.value })}
                   />
                 </Field>
@@ -1531,43 +1483,52 @@ export function AdminPage() {
                   <Field label="Nombre *">
                     <Input
                       value={catModal.label}
+                      placeholder={
+                        catModal.catalogKey === 'estamentos'
+                          ? 'Ej. Cardiología'
+                          : catModal.catalogKey === 'vinculos'
+                            ? 'Ej. Subsidio'
+                            : catModal.catalogKey === 'grupos'
+                              ? 'Ej. Grupo 26'
+                              : 'Ej. Especialista'
+                      }
                       onChange={(_, d) => setCatModal({ ...catModal, label: d.value })}
                     />
                   </Field>
                 )}
                 {catModal.catalogKey !== 'grupos' && (
-                <Field
-                  label={
-                    catModal.catalogKey === 'categorias'
-                      ? 'Nombre *'
-                      : 'Nombre para mostrar (opcional)'
-                  }
-                >
-                  <Input
-                    value={catModal.altName ?? ''}
-                    placeholder={
+                  <Field
+                    label={
                       catModal.catalogKey === 'categorias'
-                        ? 'Ej. Cuadro, Técnico, Administrativo…'
-                        : 'Ej. Nombre corto o completo para la tabla'
+                        ? 'Nombre *'
+                        : 'Nombre corto o alternativo (opcional)'
                     }
-                    onChange={(_, d) =>
-                      setCatModal({
-                        ...catModal,
-                        altName: d.value,
-                        ...(catModal.catalogKey === 'categorias' ? { label: d.value } : {}),
-                      })
-                    }
-                  />
-                </Field>
+                  >
+                    <Input
+                      value={catModal.altName ?? ''}
+                      placeholder={
+                        catModal.catalogKey === 'categorias'
+                          ? 'Ej. Cuadro, Técnico, Administrativo…'
+                          : 'Ej. Nombre breve para mostrar en tabla'
+                      }
+                      onChange={(_, d) =>
+                        setCatModal({
+                          ...catModal,
+                          altName: d.value,
+                          ...(catModal.catalogKey === 'categorias' ? { label: d.value } : {}),
+                        })
+                      }
+                    />
+                  </Field>
                 )}
-                {catModal.catalogKey !== 'categorias' && catModal.catalogKey !== 'grupos' && (
-                <Field label="Ayuda breve (se muestra al pasar el cursor en Plantilla)">
-                  <Input
-                    value={catModal.description ?? ''}
-                    placeholder="Ej. Personal técnico de nivel medio"
-                    onChange={(_, d) => setCatModal({ ...catModal, description: d.value })}
-                  />
-                </Field>
+                {catModal.catalogKey !== 'cargos' && (
+                  <Field label="Descripción">
+                    <Input
+                      value={catModal.description ?? ''}
+                      placeholder="Descripción clara para ayudar al usuario"
+                      onChange={(_, d) => setCatModal({ ...catModal, description: d.value })}
+                    />
+                  </Field>
                 )}
                 <Field label="Orden">
                   <Input
@@ -1576,11 +1537,13 @@ export function AdminPage() {
                     onChange={(_, d) => setCatModal({ ...catModal, sortOrder: Number(d.value) || 0 })}
                   />
                 </Field>
-                <Switch
-                  checked={catModal.active}
-                  label="Activo (desactivar conserva registros históricos)"
-                  onChange={(_, d) => setCatModal({ ...catModal, active: d.checked })}
-                />
+                {catModal.catalogKey !== 'cargos' && (
+                  <Switch
+                    checked={catModal.active}
+                    label="Activo (desactivar conserva registros históricos)"
+                    onChange={(_, d) => setCatModal({ ...catModal, active: d.checked })}
+                  />
+                )}
               </DialogContent>
               <DialogActions>
                 <Button appearance="secondary" onClick={() => setCatModal(null)}>
@@ -1591,34 +1554,39 @@ export function AdminPage() {
                   disabled={
                     catModal.catalogKey === 'categorias'
                       ? !catModal.code.trim() && !catModal.altName?.trim()
-                      : !catModal.label.trim()
+                      : !catModal.label.trim() && !catModal.code.trim()
                   }
                   onClick={async () => {
                     try {
                       const trimmedAlt = catModal.altName?.trim() || '';
-                      const trimmedCode = catModal.code.trim();
+                      const rawLabel = catModal.label.trim();
+                      const rawCode =
+                        catModal.catalogKey === 'grupos'
+                          ? normalizeGrupoLabel(catModal.code || rawLabel)
+                          : (catModal.code.trim() || rawLabel.slice(0, 6).toUpperCase());
                       const effectiveLabel =
                         catModal.catalogKey === 'categorias'
-                          ? trimmedAlt || catModal.label.trim() || trimmedCode
-                          : catModal.label.trim();
+                          ? trimmedAlt || rawLabel || rawCode
+                          : rawLabel || rawCode;
                       await saveCatalog.mutateAsync({
                         ...catModal,
-                        code: trimmedCode,
+                        code: rawCode,
                         label: effectiveLabel,
                         altName: trimmedAlt,
                         description: catModal.description?.trim() || '',
+                        active: catModal.catalogKey === 'cargos' ? true : catModal.active,
                       });
                       setCatModal(null);
                     } catch (err) {
                       pushBanner({
                         intent: 'error',
-                        title: 'Error actualizando catálogo',
+                        title: 'Error guardando catálogo',
                         body: err instanceof Error ? err.message : 'No se pudo guardar.',
                       });
                     }
                   }}
                 >
-                  Guardar cambios
+                  {catModal.id ? 'Guardar cambios' : 'Añadir opción'}
                 </Button>
               </DialogActions>
             </DialogBody>
@@ -1716,44 +1684,7 @@ export function AdminPage() {
         </DialogSurface>
       </Dialog>
 
-      {/* Modal confirmar borrado columna */}
-      <Dialog open={Boolean(deleteColTarget)} onOpenChange={(_, d) => !d.open && setDeleteColTarget(null)}>
-        <DialogSurface style={{ maxWidth: '440px' }}>
-          <DialogBody>
-            <DialogTitle>Eliminar columna "{deleteColTarget?.label}"</DialogTitle>
-            <DialogContent>
-              Advertencia de dependencias: eliminar esta columna retirará su aporte de los totales calculados en meses abiertos y de futuras exportaciones.
-            </DialogContent>
-            <DialogActions>
-              <Button appearance="secondary" onClick={() => setDeleteColTarget(null)}>
-                Cancelar
-              </Button>
-              <Button
-                appearance="primary"
-                style={{ backgroundColor: tokens.colorPaletteRedBackground3 }}
-                onClick={async () => {
-                  if (!deleteColTarget) return;
-                  try {
-                    await dataAdapter.deleteSchemaColumn(deleteColTarget.key);
-                    qc.invalidateQueries({ queryKey: qk.schema });
-                    qc.invalidateQueries({ queryKey: ['workers'] });
-                    qc.invalidateQueries({ queryKey: ['dashboard-summary'] });
-                    setDeleteColTarget(null);
-                  } catch (err) {
-                    pushBanner({
-                      intent: 'error',
-                      title: 'No se pudo eliminar columna',
-                      body: err instanceof Error ? err.message : 'Error eliminando columna.',
-                    });
-                  }
-                }}
-              >
-                Eliminar columna
-              </Button>
-            </DialogActions>
-          </DialogBody>
-        </DialogSurface>
-      </Dialog>
+      {/* Modal edición columna de esquema */}
 
       {/* Modal usuarios */}
       <Dialog open={Boolean(userModal)} onOpenChange={(_, d) => !d.open && setUserModal(null)}>

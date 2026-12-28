@@ -345,6 +345,21 @@ const useStyles = makeStyles({
   },
 });
 
+function contrastTextForHex(hex: string): string | undefined {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim());
+  if (!m) return undefined;
+  const n = Number.parseInt(m[1], 16);
+  const r = (n >> 16) & 255;
+  const g = (n >> 8) & 255;
+  const b = n & 255;
+  const toLin = (c: number) => {
+    const v = c / 255;
+    return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+  };
+  const lum = 0.2126 * toLin(r) + 0.7152 * toLin(g) + 0.0722 * toLin(b);
+  return lum < 0.35 ? '#ffffff' : '#111827';
+}
+
 type VirtualItem<T> =
   | { kind: 'group'; summary: DataTableGroupSummary; rowIds: string[] }
   | { kind: 'row'; rowId: string; data: T; zebraIdx: number };
@@ -628,6 +643,14 @@ export function DataTable<T extends { id: string }>({
   }, [visibleColumns, columnWidths, enableSelection, hasActionsColumn, actionsColWidth]);
 
   const showSettingsGear = Boolean(onToggleColumn || settingsPopoverExtra);
+  const headerBg = tableStyle.headerBackground || tokens.colorBrandBackground;
+  const headerFg = tableStyle.headerBackground
+    ? contrastTextForHex(tableStyle.headerBackground)
+    : tokens.colorNeutralForegroundOnBrand;
+  const footerBg = tableStyle.footerBackground || undefined;
+  const footerFg = tableStyle.footerBackground
+    ? contrastTextForHex(tableStyle.footerBackground)
+    : undefined;
 
   return (
     <div className={styles.root} style={maxHeight ? { flex: '0 0 auto' } : undefined}>
@@ -801,7 +824,7 @@ export function DataTable<T extends { id: string }>({
         >
           <div
             className={styles.headerRow}
-            style={{ minWidth: '100%', width: `${totalContentWidth}px`, backgroundColor: tableStyle.headerBackground || tokens.colorBrandBackground, fontSize: `${tableStyle.headerFontSize}px`, fontWeight: tableStyle.headerBold ? 700 : 400, fontStyle: tableStyle.headerItalic ? 'italic' : 'normal' }}
+            style={{ minWidth: '100%', width: `${totalContentWidth}px`, backgroundColor: headerBg, color: headerFg, fontSize: `${tableStyle.headerFontSize}px`, fontWeight: tableStyle.headerBold ? 700 : 400, fontStyle: tableStyle.headerItalic ? 'italic' : 'normal' }}
           >
             {enableSelection && (
               <div
@@ -812,7 +835,8 @@ export function DataTable<T extends { id: string }>({
                   position: pinnedOffsets.size > 0 ? 'sticky' : 'relative',
                   left: pinnedOffsets.size > 0 ? 0 : undefined,
                   zIndex: pinnedOffsets.size > 0 ? 7 : undefined,
-                  backgroundColor: tableStyle.headerBackground || tokens.colorBrandBackground,
+                  backgroundColor: headerBg,
+                  color: headerFg,
                 }}
               >
                 <Tooltip content={selectAllLabel} relationship="label">
@@ -846,7 +870,11 @@ export function DataTable<T extends { id: string }>({
                       position: isPinned ? 'sticky' : 'relative',
                       left: isPinned ? pinLeft : undefined,
                       zIndex: isPinned ? 7 : undefined,
-                      backgroundColor: tableStyle.headerBackground || tokens.colorBrandBackground, fontSize: `${tableStyle.headerFontSize}px`, fontWeight: tableStyle.headerBold ? 700 : 400, fontStyle: tableStyle.headerItalic ? 'italic' : 'normal',
+                      backgroundColor: headerBg,
+                      color: headerFg,
+                      fontSize: `${tableStyle.headerFontSize}px`,
+                      fontWeight: tableStyle.headerBold ? 700 : 400,
+                      fontStyle: tableStyle.headerItalic ? 'italic' : 'normal',
                       boxShadow: isLastPinned ? '2px 0 6px -2px rgba(0,0,0,0.18)' : undefined,
                     }}
                   >
@@ -886,7 +914,11 @@ export function DataTable<T extends { id: string }>({
                   position: 'sticky',
                   right: 0,
                   marginLeft: 'auto',
-                  backgroundColor: tableStyle.headerBackground || tokens.colorBrandBackground, fontSize: `${tableStyle.headerFontSize}px`, fontWeight: tableStyle.headerBold ? 700 : 400, fontStyle: tableStyle.headerItalic ? 'italic' : 'normal',
+                  backgroundColor: headerBg,
+                  color: headerFg,
+                  fontSize: `${tableStyle.headerFontSize}px`,
+                  fontWeight: tableStyle.headerBold ? 700 : 400,
+                  fontStyle: tableStyle.headerItalic ? 'italic' : 'normal',
                   borderLeftWidth: '1px',
                   borderLeftStyle: 'solid',
                   borderLeftColor: tokens.colorNeutralStroke2,
@@ -1137,9 +1169,23 @@ export function DataTable<T extends { id: string }>({
             if (el.scrollLeft !== prev) e.preventDefault();
           }}
           title="Deslice la rueda del mouse aquí para mover la tabla horizontalmente"
-          style={{ backgroundColor: tableStyle.footerBackground || undefined, fontSize: `${tableStyle.footerFontSize}px`, fontWeight: tableStyle.footerBold ? 700 : 400, fontStyle: tableStyle.footerItalic ? 'italic' : 'normal' }}
+          style={{
+            backgroundColor: footerBg,
+            color: footerFg,
+            fontSize: `${tableStyle.footerFontSize}px`,
+            fontWeight: tableStyle.footerBold ? 700 : 400,
+            fontStyle: tableStyle.footerItalic ? 'italic' : 'normal',
+          }}
         >
-          <span style={{ color: tokens.colorNeutralForeground2, display: 'inline-flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+          <span
+            style={{
+              color: footerFg ?? tokens.colorNeutralForeground2,
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '8px',
+              flexWrap: 'wrap',
+            }}
+          >
             {tableStyle.showFooterCount && (
               <span>
                 Mostrando <strong className="tabular-nums">{filteredRows.length}</strong> de{' '}
@@ -1151,7 +1197,13 @@ export function DataTable<T extends { id: string }>({
           </span>
           {tableStyle.showFooterTotal && footerTotalValue && (
             <span>
-              <span style={{ color: tokens.colorNeutralForeground3, marginRight: '8px' }}>
+              <span
+                style={{
+                  color: footerFg ?? tokens.colorNeutralForeground3,
+                  opacity: footerFg ? 0.85 : 1,
+                  marginRight: '8px',
+                }}
+              >
                 {footerTotalLabel}:
               </span>
               <strong className="mono-num">{footerTotalValue}</strong>

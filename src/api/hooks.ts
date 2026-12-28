@@ -13,6 +13,7 @@ import type {
   SystemUiSettings,
   VacationPlan,
   VacationRecord,
+  WorkHistoryPeriod,
   WorkerExtraProfile,
   WorkerQuery,
   WorkerRecord,
@@ -43,6 +44,7 @@ export const qk = {
   vacacionPlanes: (year?: number) => ['vacacion-planes', year ?? 'all'] as const,
   workerExtraProfiles: ['worker-extra-profiles'] as const,
   reportTemplates: ['report-templates'] as const,
+  workHistory: (ci: string) => ['work-history', ci] as const,
 };
 
 export function useMonthsQuery() {
@@ -430,3 +432,40 @@ export function useDeleteReportTemplateMutation() {
     },
   });
 }
+
+export function useWorkHistorySummaryQuery(ci: string) {
+  const cleanCi = ci.trim();
+  return useQuery({
+    queryKey: qk.workHistory(cleanCi),
+    queryFn: () => dataAdapter.getWorkHistorySummary(cleanCi),
+    enabled: /^\d{11}$/.test(cleanCi),
+  });
+}
+
+export function useSaveWorkHistoryMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (period: WorkHistoryPeriod) => dataAdapter.saveWorkHistoryPeriod(period),
+    onSuccess: (data) => {
+      qc.setQueryData(qk.workHistory(data.ci), data);
+      qc.invalidateQueries({ queryKey: ['workers'] });
+      qc.invalidateQueries({ queryKey: ['audit'] });
+      qc.invalidateQueries({ queryKey: ['dashboard-summary'] });
+    },
+  });
+}
+
+export function useDeleteWorkHistoryMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, ci }: { id: string; ci: string }) =>
+      dataAdapter.deleteWorkHistoryPeriod(id, ci),
+    onSuccess: (data) => {
+      qc.setQueryData(qk.workHistory(data.ci), data);
+      qc.invalidateQueries({ queryKey: ['workers'] });
+      qc.invalidateQueries({ queryKey: ['audit'] });
+      qc.invalidateQueries({ queryKey: ['dashboard-summary'] });
+    },
+  });
+}
+

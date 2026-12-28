@@ -3,6 +3,7 @@ import { useForm, Controller } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import {
+  Badge,
   Button,
   Combobox,
   Dialog,
@@ -19,10 +20,23 @@ import {
   Switch,
   Text,
   Textarea,
+  Tooltip,
   tokens,
 } from '@fluentui/react-components';
-import { AddRegular, SaveRegular } from '@fluentui/react-icons';
-import type { CatalogItem, SalaryScale, SchemaColumn, WorkerRecord } from '../api/types';
+import { AddRegular, DeleteRegular, EditRegular, SaveRegular } from '@fluentui/react-icons';
+import { computePreviewRes17BonusCents } from '../api/adapter';
+import {
+  useDeleteWorkHistoryMutation,
+  useSaveWorkHistoryMutation,
+  useWorkHistorySummaryQuery,
+} from '../api/hooks';
+import type {
+  CatalogItem,
+  SalaryScale,
+  SchemaColumn,
+  WorkHistoryPeriod,
+  WorkerRecord,
+} from '../api/types';
 import { formatCubanCents, isValidCi11, normalizeCi11, parseCubanMoneyToCents } from '../utils/format';
 import { AvatarCropModal } from './AvatarCropModal';
 
@@ -87,6 +101,40 @@ const useStyles = makeStyles({
     border: `1px solid ${tokens.colorBrandStroke2}`,
     marginTop: '8px',
   },
+  historyCard: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '12px',
+    padding: '12px',
+    borderRadius: '8px',
+    backgroundColor: tokens.colorNeutralBackground2,
+    border: `1px solid ${tokens.colorNeutralStroke2}`,
+    marginBottom: '12px',
+  },
+  historySummaryBar: {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: '8px',
+  },
+  historyPeriodRow: {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: '8px',
+    padding: '8px 12px',
+    borderRadius: '6px',
+    backgroundColor: tokens.colorNeutralBackground1,
+    border: `1px solid ${tokens.colorNeutralStroke2}`,
+    flexWrap: 'wrap',
+  },
+  historyFormGrid: {
+    display: 'grid',
+    gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))',
+    gap: '8px',
+    alignItems: 'end',
+  },
 });
 
 const workerSchema = z
@@ -101,7 +149,7 @@ const workerSchema = z
     categoria: z.string().min(1, 'Seleccione categoría.'),
     grupo: z.string().min(1, 'Seleccione la escala salarial.'),
     estamento: z.string().min(1, 'Seleccione Área.'),
-    vinculo: z.enum(['Plantilla', 'Pluriempleo', 'Contrato Determinado', 'Misión']),
+    vinculo: z.string().trim().min(1, 'Seleccione situación laboral.'),
     cargo: z.string().min(2, 'Seleccione o escriba cargo.'),
     plazaOcupada: z.boolean(),
     enMision: z.boolean(),
@@ -184,6 +232,12 @@ export function WorkerModal({
   const [saving, setSaving] = useState(false);
   const [photoData, setPhotoData] = useState<string | null>(null);
   const [photoCropOpen, setPhotoCropOpen] = useState(false);
+  const [editingPeriodId, setEditingPeriodId] = useState<string>('');
+  const [histInicio, setHistInicio] = useState('');
+  const [histFin, setHistFin] = useState('');
+  const [histEntidad, setHistEntidad] = useState('');
+  const [histCargo, setHistCargo] = useState('');
+  const [histError, setHistError] = useState<string | null>(null);
 
   const moneyColumns = useMemo(
     () =>
@@ -235,6 +289,12 @@ export function WorkerModal({
     setPhotoData(initialWorker?.photoData ?? null);
     setMoneyErrors({});
     setDynamicErrors({});
+    setEditingPeriodId('');
+    setHistInicio('');
+    setHistFin('');
+    setHistEntidad('');
+    setHistCargo('');
+    setHistError(null);
     if (initialWorker) {
       reset({
         nombre: initialWorker.nombre,
@@ -318,6 +378,24 @@ export function WorkerModal({
 
   const selectedGrupo = watch('grupo');
   const plazaOcupada = watch('plazaOcupada');
+  const watchedCi = watch('ci');
+  const watchedVinculo = watch('vinculo');
+  const watchedCategoria = watch('categoria');
+  const watchedEstamento = watch('estamento');
+  const cleanWatchedCi = plazaOcupada && isValidCi11(watchedCi) ? normalizeCi11(watchedCi) : '';
+  const { data: workHistorySummary } = useWorkHistorySummaryQuery(cleanWatchedCi);
+  const saveWorkHistory = useSaveWorkHistoryMutation();
+  const deleteWorkHistory = useDeleteWorkHistoryMutation();
+
+  useEffect(() => {
+    if (!open || !workHistorySummary || workHistorySummary.periods.length === 0) return;
+    setDynamicInputs((prev) =>
+      prev.antig_anios === workHistorySummary.formattedYearsMonths
+        ? prev
+        : { ...prev, antig_anios: workHistorySummary.formattedYearsMonths }
+    );
+  }, [open, workHistorySummary]);
+
   const idTarjetaText = watch('idTarjetaText');
   const idTarjetaNum = /^\d+$/.test(idTarjetaText.trim()) ? Number(idTarjetaText.trim()) : null;
   const idTarjetaOwner =
@@ -345,8 +423,125 @@ export function WorkerModal({
         .map((c) => [c.code.trim().toUpperCase(), c] as const)
     ).values()
   );
-  const plazaOpts = catalogs.filter((c) => c.catalogKey === 'plazas' && c.active);
+  const vinculoOpts = useMemo(() => {
+    const seen = new Set<string>();
+    const list: string[] = [];
+    const defaults = [
+      'Plantilla',
+      'Pluriempleo',
+      'Contrato Determinado',
+      'Misión',
+      'Prestación Económica',
+      'Prestación Social',
+      'Subsidio',
+      'Peritaje',
+      'Licencia sin Sueldo',
+    ];
+    for (const c of catalogs.filter((x) => x.catalogKey === 'vinculos' && x.active)) {
+      const lbl = c.label.trim();
+      if (lbl && !seen.has(lbl.toLowerCase())) {
+        seen.add(lbl.toLowerCase());
+        list.push(lbl);
+      }
+    }
+    for (const lbl of defaults) {
+      if (!seen.has(lbl.toLowerCase())) {
+        seen.add(lbl.toLowerCase());
+        list.push(lbl);
+      }
+    }
+    return list;
+  }, [catalogs]);
   const cargoOpts = catalogs.filter((c) => c.catalogKey === 'cargos' && c.active);
+
+  const suggestedBonusCents = useMemo(() => {
+    if (!workHistorySummary || workHistorySummary.periods.length === 0) return null;
+    const draft: WorkerRecord = {
+      id: initialWorker?.id ?? '',
+      monthId,
+      rowOrder: 0,
+      idTarjeta: null,
+      nombre: '',
+      ci: cleanWatchedCi,
+      plaza: 'Plantilla',
+      categoria: watchedCategoria,
+      grupo: selectedGrupo,
+      estamento: watchedEstamento,
+      vinculo: watchedVinculo,
+      cargo: '',
+      plazaOcupada,
+      enMision: false,
+      esCuadro: false,
+      certificadoMedico: false,
+      licenciaMaternidad: false,
+      excelTotalCents: null,
+      fields: {},
+      calculatedTotalCents: 0,
+      updatedAt: '',
+    };
+    return computePreviewRes17BonusCents(draft, workHistorySummary.totalYears);
+  }, [
+    workHistorySummary,
+    initialWorker?.id,
+    monthId,
+    cleanWatchedCi,
+    watchedCategoria,
+    selectedGrupo,
+    watchedEstamento,
+    watchedVinculo,
+    plazaOcupada,
+  ]);
+
+  const manualAntigParsed = parseCubanMoneyToCents((moneyInputs.antiguedad ?? '').trim() || '0');
+  const manualAntigCents = manualAntigParsed.ok ? manualAntigParsed.cents : 0;
+  const hasAntigDiff =
+    suggestedBonusCents !== null && manualAntigParsed.ok && suggestedBonusCents !== manualAntigCents;
+
+  const handleSavePeriod = async () => {
+    setHistError(null);
+    if (!cleanWatchedCi) {
+      setHistError('Ingrese un carné de 11 dígitos antes de registrar períodos.');
+      return;
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(histInicio.trim())) {
+      setHistError('Seleccione una fecha de inicio válida.');
+      return;
+    }
+    const cleanFin = histFin.trim() || null;
+    if (cleanFin) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(cleanFin)) {
+        setHistError('La fecha de fin debe tener un formato válido.');
+        return;
+      }
+      if (cleanFin < histInicio.trim()) {
+        setHistError('La fecha de fin no puede ser anterior a la fecha de inicio.');
+        return;
+      }
+    }
+    if (histEntidad.trim().length < 2) {
+      setHistError('Escriba el nombre de la entidad o centro laboral.');
+      return;
+    }
+    const payload: WorkHistoryPeriod = {
+      id: editingPeriodId,
+      ci: cleanWatchedCi,
+      fechaInicio: histInicio.trim(),
+      fechaFin: cleanFin,
+      entidad: histEntidad.trim(),
+      cargo: histCargo.trim(),
+    };
+    try {
+      const summary = await saveWorkHistory.mutateAsync(payload);
+      setDynamicInputs((prev) => ({ ...prev, antig_anios: summary.formattedYearsMonths }));
+      setEditingPeriodId('');
+      setHistInicio('');
+      setHistFin('');
+      setHistEntidad('');
+      setHistCargo('');
+    } catch (err) {
+      setHistError(err instanceof Error ? err.message : 'No se pudo guardar el período laboral.');
+    }
+  };
 
   const onSubmit = async (vals: WorkerFormValues) => {
     setFormError(null);
@@ -362,11 +557,12 @@ export function WorkerModal({
         (w) =>
           w.ci === cleanCi &&
           (w.plaza || 'Plantilla').trim().toLowerCase() === cleanPlaza.toLowerCase() &&
+          w.estamento.trim().toLowerCase() === vals.estamento.trim().toLowerCase() &&
           w.id !== initialWorker?.id
       );
       if (dup) {
         setFormError(
-          `Ya existe el CI ${cleanCi} en la plaza "${cleanPlaza}" (${dup.nombre}). Para pluriempleo cambie el nombre de plaza.`
+          `Ya existe el CI ${cleanCi} en la plaza "${cleanPlaza}" del área "${vals.estamento}" (${dup.nombre}). Para pluriempleo elija otra área.`
         );
         return;
       }
@@ -409,7 +605,14 @@ export function WorkerModal({
       }
       if (col.fieldType === 'integer') {
         if (!/^-?\d+$/.test(raw)) nextDynErrors[col.key] = 'Ingrese un número entero.';
-        else nextFields[col.key] = Number.parseInt(raw, 10);
+        else {
+          const parsedInt = Number.parseInt(raw, 10);
+          if (col.key === 'vac_acumuladas' && parsedInt < 0) {
+            nextDynErrors[col.key] = 'Debe ser un entero mayor o igual que 0.';
+          } else {
+            nextFields[col.key] = parsedInt;
+          }
+        }
       } else if (col.fieldType === 'decimal_percent') {
         const num = Number(raw.replace(',', '.'));
         if (!Number.isFinite(num)) nextDynErrors[col.key] = 'Ingrese un número decimal válido.';
@@ -718,10 +921,11 @@ export function WorkerModal({
                           }
                         }}
                       >
-                        <Option value="Plantilla">Plantilla</Option>
-                        <Option value="Pluriempleo">Pluriempleo</Option>
-                        <Option value="Contrato Determinado">Contrato Determinado</Option>
-                        <Option value="Misión">Misión</Option>
+                        {vinculoOpts.map((v) => (
+                          <Option key={v} value={v}>
+                            {v}
+                          </Option>
+                        ))}
                       </Combobox>
                     </div>
                   )}
@@ -800,14 +1004,11 @@ export function WorkerModal({
                         value={field.value}
                         onOptionSelect={(_, d) => d.optionValue && field.onChange(d.optionValue)}
                         onInput={(e) => field.onChange((e.target as HTMLInputElement).value)}
-                        placeholder="Seleccione la plaza"
+                        placeholder="Ej.: Plantilla o Pluriempleo"
                         style={{ maxWidth: '240px' }}
                       >
-                        {plazaOpts.map((o) => (
-                          <Option key={o.id} value={o.label}>{o.label}</Option>
-                        ))}
-                        {plazaOpts.length === 0 && <Option value="Plantilla">Plantilla</Option>}
-                        {plazaOpts.length === 0 && <Option value="Pluriempleo">Pluriempleo</Option>}
+                        <Option value="Plantilla">Plantilla</Option>
+                        <Option value="Pluriempleo">Pluriempleo</Option>
                       </Combobox>
                       {errors.plaza && <span className={styles.fieldErr}>{errors.plaza.message}</span>}
                     </div>
@@ -930,10 +1131,217 @@ export function WorkerModal({
                 ))}
               </div>
 
+              <Text size={200} weight="semibold" className={styles.sectionTitle}>
+                4 · Historial laboral y antigüedad (Resolución 17/2026)
+              </Text>
+              <div className={styles.historyCard}>
+                {!cleanWatchedCi ? (
+                  <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
+                    Ingrese un carné de identidad válido de 11 dígitos en una plaza cubierta para consultar o registrar períodos laborales y calcular automáticamente los años y meses acumulados.
+                  </Text>
+                ) : (
+                  <>
+                    <div className={styles.historySummaryBar}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                        <Text size={200} weight="semibold">
+                          Total acumulado:
+                        </Text>
+                        <Tooltip
+                          content={workHistorySummary?.tooltip ?? 'Sin períodos laborales registrados'}
+                          relationship="description"
+                        >
+                          <Badge appearance="tint" color="brand" className="mono-num">
+                            {workHistorySummary?.formattedYearsMonths ?? '0.00'} (años.meses)
+                          </Badge>
+                        </Tooltip>
+                        {suggestedBonusCents !== null && (
+                          <Badge appearance="tint" color={hasAntigDiff ? 'warning' : 'success'}>
+                            Bonificación calculada: {formatCubanCents(suggestedBonusCents, true)}
+                          </Badge>
+                        )}
+                      </div>
+
+                      {hasAntigDiff && suggestedBonusCents !== null && (
+                        <Button
+                          type="button"
+                          size="small"
+                          appearance="outline"
+                          onClick={() =>
+                            setMoneyInputs((prev) => ({
+                              ...prev,
+                              antiguedad:
+                                suggestedBonusCents === 0 ? '' : formatCubanCents(suggestedBonusCents),
+                            }))
+                          }
+                        >
+                          Aplicar cálculo sugerido
+                        </Button>
+                      )}
+                    </div>
+
+                    {hasAntigDiff && (
+                      <MessageBar intent="warning">
+                        <MessageBarBody>
+                          El monto ingresado en Antigüedad difiere de la bonificación calculada para este cargo y vínculo. Se conservará su valor manual al guardar y la diferencia quedará señalada en Auditoría.
+                        </MessageBarBody>
+                      </MessageBar>
+                    )}
+
+                    {(workHistorySummary?.periods.length ?? 0) > 0 && (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                        {workHistorySummary!.periods.map((p) => (
+                          <div key={p.id} className={styles.historyPeriodRow}>
+                            <div style={{ minWidth: 0, flex: 1 }}>
+                              <Text size={200} weight="semibold" style={{ display: 'block' }}>
+                                {p.entidad}
+                              </Text>
+                              <Text size={100} style={{ color: tokens.colorNeutralForeground3 }}>
+                                <span className="mono-num">
+                                  {p.fechaInicio} → {p.fechaFin ? p.fechaFin : 'Continúa actualmente'}
+                                </span>
+                                {p.cargo ? ` · ${p.cargo}` : ''}
+                              </Text>
+                            </div>
+                            <div style={{ display: 'flex', gap: '4px' }}>
+                              <Button
+                                type="button"
+                                size="small"
+                                appearance="subtle"
+                                icon={<EditRegular />}
+                                aria-label={`Editar período en ${p.entidad}`}
+                                onClick={() => {
+                                  setEditingPeriodId(p.id);
+                                  setHistInicio(p.fechaInicio);
+                                  setHistFin(p.fechaFin ?? '');
+                                  setHistEntidad(p.entidad);
+                                  setHistCargo(p.cargo);
+                                  setHistError(null);
+                                }}
+                              />
+                              <Button
+                                type="button"
+                                size="small"
+                                appearance="subtle"
+                                icon={<DeleteRegular />}
+                                aria-label={`Eliminar período en ${p.entidad}`}
+                                onClick={async () => {
+                                  try {
+                                    const res = await deleteWorkHistory.mutateAsync({
+                                      id: p.id,
+                                      ci: cleanWatchedCi,
+                                    });
+                                    setDynamicInputs((prev) => ({
+                                      ...prev,
+                                      antig_anios: res.formattedYearsMonths,
+                                    }));
+                                  } catch (err) {
+                                    setHistError(
+                                      err instanceof Error
+                                        ? err.message
+                                        : 'No se pudo eliminar el período.'
+                                    );
+                                  }
+                                }}
+                              />
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {histError && (
+                      <MessageBar intent="error">
+                        <MessageBarBody>{histError}</MessageBarBody>
+                      </MessageBar>
+                    )}
+
+                    <div className={styles.historyFormGrid}>
+                      <div>
+                        <Text size={100} style={{ display: 'block', marginBottom: '4px' }}>
+                          Fecha de inicio *
+                        </Text>
+                        <Input
+                          size="small"
+                          type="date"
+                          value={histInicio}
+                          onChange={(_, d) => setHistInicio(d.value)}
+                          style={{ width: '100%' }}
+                        />
+                      </div>
+                      <div>
+                        <Text size={100} style={{ display: 'block', marginBottom: '4px' }}>
+                          Fecha de fin (vacío si continúa)
+                        </Text>
+                        <Input
+                          size="small"
+                          type="date"
+                          value={histFin}
+                          onChange={(_, d) => setHistFin(d.value)}
+                          style={{ width: '100%' }}
+                        />
+                      </div>
+                      <div>
+                        <Text size={100} style={{ display: 'block', marginBottom: '4px' }}>
+                          Entidad / centro *
+                        </Text>
+                        <Input
+                          size="small"
+                          value={histEntidad}
+                          onChange={(_, d) => setHistEntidad(d.value)}
+                          placeholder="Ej.: Policlínico Norte"
+                          style={{ width: '100%' }}
+                        />
+                      </div>
+                      <div>
+                        <Text size={100} style={{ display: 'block', marginBottom: '4px' }}>
+                          Cargo desempeñado
+                        </Text>
+                        <Input
+                          size="small"
+                          value={histCargo}
+                          onChange={(_, d) => setHistCargo(d.value)}
+                          placeholder="Opcional"
+                          style={{ width: '100%' }}
+                        />
+                      </div>
+                      <div style={{ display: 'flex', gap: '4px' }}>
+                        <Button
+                          type="button"
+                          size="small"
+                          appearance="secondary"
+                          icon={<AddRegular />}
+                          disabled={saveWorkHistory.isPending}
+                          onClick={handleSavePeriod}
+                        >
+                          {editingPeriodId ? 'Actualizar' : 'Añadir período'}
+                        </Button>
+                        {editingPeriodId && (
+                          <Button
+                            type="button"
+                            size="small"
+                            appearance="subtle"
+                            onClick={() => {
+                              setEditingPeriodId('');
+                              setHistInicio('');
+                              setHistFin('');
+                              setHistEntidad('');
+                              setHistCargo('');
+                              setHistError(null);
+                            }}
+                          >
+                            Cancelar
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+                  </>
+                )}
+              </div>
+
               {extraColumns.length > 0 && (
                 <>
                   <Text size={200} weight="semibold" className={styles.sectionTitle}>
-                    Otros datos
+                    5 · Otros datos
                   </Text>
                   <div className={styles.twoColCompact}>
                     {extraColumns.map((col) => {
@@ -1024,6 +1432,39 @@ export function WorkerModal({
                           </div>
                         );
                       }
+                      if (col.key === 'antig_anios') {
+                        const hasHistory = Boolean(
+                          workHistorySummary && workHistorySummary.periods.length > 0
+                        );
+                        return (
+                          <div key={col.key} className={styles.hRow}>
+                            <span className={styles.hLabel}>{col.label}</span>
+                            <Tooltip
+                              content={
+                                workHistorySummary?.tooltip ??
+                                'Formato años.meses (se calcula automáticamente al agregar historial laboral)'
+                              }
+                              relationship="description"
+                            >
+                              <Input
+                                size="small"
+                                readOnly={hasHistory}
+                                className="mono-num"
+                                placeholder="0.00"
+                                value={
+                                  hasHistory
+                                    ? workHistorySummary!.formattedYearsMonths
+                                    : String(dynamicInputs[col.key] ?? '')
+                                }
+                                onChange={(_, d) => {
+                                  if (hasHistory) return;
+                                  setDynamicInputs((prev) => ({ ...prev, [col.key]: d.value }));
+                                }}
+                              />
+                            </Tooltip>
+                          </div>
+                        );
+                      }
                       return (
                         <div key={col.key} className={styles.hRow}>
                           <span className={styles.hLabel}>
@@ -1033,6 +1474,7 @@ export function WorkerModal({
                           <Input
                             size="small"
                             type={col.fieldType === 'date' ? 'date' : 'text'}
+                            inputMode={col.fieldType === 'integer' ? 'numeric' : undefined}
                             maxLength={col.fieldType === 'ci11' ? 11 : undefined}
                             className={
                               col.fieldType === 'integer' ||

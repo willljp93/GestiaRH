@@ -123,22 +123,27 @@ const GROUP_BY_OPTIONS = [
 ];
 
 const HEADER_TOOLTIPS: Record<string, string> = {
-  id_tarjeta: 'Número de tarjeta asignado al trabajador en el año',
+  id_tarjeta: 'Identificador numérico anual asignado al trabajador',
   ci: 'Carné de identidad (11 dígitos)',
   categoria: 'Categoría ocupacional (pase el cursor por cada fila para ver el código)',
   grupo: 'Escala salarial (pase el cursor por cada fila para ver el número romano)',
   estamento: 'Área o departamento al que pertenece la plaza',
-  vinculo: 'Situación laboral del trabajador (Plantilla, Pluriempleo, Contrato Determinado, Misión, Cert. médico o Lic. maternidad)',
+  vinculo: 'Situación laboral del trabajador (Plantilla, Pluriempleo, Contrato Determinado, Misión, Prestaciones, Subsidio, Peritaje o Licencia sin Sueldo)',
   sal_escala: 'Salario escala básico mensual en pesos cubanos (CUP)',
   sal_cargo: 'Salario por el cargo desempeñado (CUP)',
-  antiguedad: 'Pago adicional por años de servicio (CUP)',
+  antig_anios: 'Antigüedad acumulada del historial laboral en formato años.meses',
+  antiguedad: 'Bonificación por años de servicio según Resolución 17/2026 MTSS (CUP)',
   cond_lab: 'Pago por condiciones laborales especiales (CUP)',
   pac_hosp: 'Pago por atención directa a pacientes hospitalizados (CUP)',
   nocturnidad: 'Pago adicional por trabajo en horario nocturno (CUP)',
   docencia: 'Pago adicional por labor docente (CUP)',
+  cat_docente: 'Categoría docente A (CUP)',
+  cat_docente_b: 'Categoría docente B (CUP)',
+  cat_docente_c: 'Categoría docente C (CUP)',
   maestria: 'Pago adicional por grado de maestría (CUP)',
   doctorado: 'Pago adicional por grado científico de doctorado (CUP)',
   cat_esp: 'Pago por categoría de especialista o investigador (CUP)',
+  vac_acumuladas: 'Días acumulados de vacaciones (número entero)',
   otros: 'Otros pagos y complementos salariales (CUP)',
   total_calculado: 'Suma total de todos los conceptos salariales del mes (CUP)',
 };
@@ -148,7 +153,6 @@ const ALT_NAME_COLUMNS = [
   { key: 'grupo', label: 'Escala salarial', catalogKey: 'grupos' as const },
   { key: 'vinculo', label: 'Situación laboral', catalogKey: 'vinculos' as const },
   { key: 'cargo', label: 'Cargos', catalogKey: 'cargos' as const },
-  { key: 'plaza', label: 'Plaza', catalogKey: 'plazas' as const },
 ];
 
 const BUILTIN_SITUACIONES = [
@@ -156,9 +160,32 @@ const BUILTIN_SITUACIONES = [
   'Pluriempleo',
   'Contrato Determinado',
   'Misión',
-  'Cert. médico',
-  'Lic. maternidad',
+  'Prestación Económica',
+  'Prestación Social',
+  'Subsidio',
+  'Peritaje',
+  'Licencia sin Sueldo',
 ];
+
+function formatAntigAniosTooltip(raw: unknown): string {
+  const txt = String(raw ?? '').trim();
+  if (!txt || txt === '0' || txt === '0.00') {
+    return '0 años y 0 meses acumulados';
+  }
+  const match = /^(\d+)\.(\d{1,2})$/.exec(txt);
+  if (match) {
+    const years = Number.parseInt(match[1], 10);
+    const months = Number.parseInt(match[2], 10);
+    const yearTxt = years === 1 ? '1 año' : `${years} años`;
+    const monthTxt = months === 1 ? '1 mes' : `${months} meses`;
+    return `${yearTxt} y ${monthTxt} acumulados`;
+  }
+  if (/^\d+$/.test(txt)) {
+    const years = Number.parseInt(txt, 10);
+    return `${years === 1 ? '1 año' : `${years} años`} acumulados`;
+  }
+  return `Antigüedad registrada: ${txt}`;
+}
 
 const INDICATOR_COLOR: Record<
   IndicatorKey,
@@ -263,7 +290,6 @@ export function PlantillaPage() {
         grupo: true,
         vinculo: true,
         cargo: true,
-        plaza: true,
         ...(rawPrefs?.showAltNamesByColumn ?? {}),
       },
       indicatorDisplay: {
@@ -742,7 +768,6 @@ export function PlantillaPage() {
           },
         });
       } else if (col.key === 'plaza') {
-        const useName = prefs.showAltNamesByColumn.plaza !== false;
         baseCols.push({
           id: 'plaza',
           accessorKey: 'plaza',
@@ -752,20 +777,47 @@ export function PlantillaPage() {
             defaultWidth: col.width,
             align: 'left',
           } satisfies DataTableColumnMeta,
-          cell: ({ row }) => {
-            const raw = row.original.plaza || '';
-            const item = catalogLookup.get(`plazas:${raw.trim().toUpperCase()}`);
-            const display = useName
-              ? item?.altName?.trim() || item?.label?.trim() || raw
-              : item?.code?.trim() || raw;
-            const tip = item ? `${item.code ? `${item.code} — ` : ''}${item.label}` : raw;
+          cell: ({ row }) => (
+            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              {row.original.plaza || '—'}
+            </span>
+          ),
+        });
+      } else if (col.key === 'antig_anios') {
+        baseCols.push({
+          id: 'antig_anios',
+          accessorFn: (w) => String(w.fields.antig_anios ?? '0.00'),
+          header: col.label,
+          meta: {
+            label: col.label,
+            defaultWidth: col.width,
+            align: 'center',
+            tooltip: HEADER_TOOLTIPS.antig_anios,
+          } satisfies DataTableColumnMeta,
+          cell: ({ getValue }) => {
+            const raw = String(getValue() ?? '').trim() || '0.00';
             return (
-              <Tooltip content={tip || 'Sin plaza'} relationship="description">
-                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  {display || '—'}
-                </span>
+              <Tooltip content={formatAntigAniosTooltip(raw)} relationship="description">
+                <span className="mono-num">{raw}</span>
               </Tooltip>
             );
+          },
+        });
+      } else if (col.key === 'vac_acumuladas') {
+        baseCols.push({
+          id: 'vac_acumuladas',
+          accessorFn: (w) => Number(w.fields.vac_acumuladas ?? 0),
+          header: col.label,
+          meta: {
+            label: col.label,
+            defaultWidth: col.width,
+            align: 'center',
+            tooltip: HEADER_TOOLTIPS.vac_acumuladas,
+          } satisfies DataTableColumnMeta,
+          cell: ({ getValue }) => {
+            const n = Number(getValue() ?? 0);
+            const clean = Number.isFinite(n) ? Math.trunc(n) : 0;
+            return <span className="mono-num">{clean}</span>;
           },
         });
       } else if (col.key === 'total_calculado') {
@@ -1626,7 +1678,7 @@ export function PlantillaPage() {
       <WorkerCardModal
         open={Boolean(viewingWorker)}
         worker={viewingWorker}
-        institutionName={systemUi?.institutionName || 'Hospital Provincial de Salud'}
+        institutionName={systemUi?.institutionName || 'Gestión Integral de Recursos Humanos'}
         monthLabel={activeMonth ? `${getMonthShortName(activeMonth.period)} · Año ${activeYear}` : undefined}
         catalogs={catalogs}
         schema={schema}

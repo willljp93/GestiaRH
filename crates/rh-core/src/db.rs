@@ -9,7 +9,7 @@ use uuid::Uuid;
 use crate::error::{RhError, RhResult};
 use crate::models::{BackupInfo, RestoreBackupResult, ESTAMENTOS};
 
-pub const CURRENT_SCHEMA_VERSION: i64 = 11;
+pub const CURRENT_SCHEMA_VERSION: i64 = 12;
 
 const CORE_TABLES: &[&str] = &[
     "users",
@@ -54,6 +54,16 @@ pub fn open_database(path: &Path) -> RhResult<Connection> {
          PRAGMA foreign_keys = ON;
          PRAGMA busy_timeout = 5000;",
     )?;
+    let prev_ver: i64 = conn
+        .query_row(
+            "SELECT COALESCE(MAX(version), 0) FROM schema_migrations",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap_or(0);
+    if (2..CURRENT_SCHEMA_VERSION).contains(&prev_ver) && has_table(&conn, "backups_log")? {
+        let _ = create_verified_backup(&conn, path)?;
+    }
     run_migrations(&conn)?;
     Ok(conn)
 }
@@ -1051,6 +1061,885 @@ pub fn run_migrations(conn: &Connection) -> RhResult<()> {
         }
     }
 
+    if current < 12 {
+        migrate_to_v12(conn)?;
+    }
+
+    Ok(())
+}
+
+#[derive(Default)]
+struct MonthMigrationSnapshot {
+    plazas: i64,
+    occupied: i64,
+    vacant: i64,
+    pluriempleo: i64,
+    card_count: i64,
+    card_sum: i64,
+    total_calc_after_drop: i64,
+    sums_by_key: std::collections::BTreeMap<String, i64>,
+}
+
+fn migrate_to_v12(conn: &Connection) -> RhResult<()> {
+    use std::collections::{BTreeMap, HashMap};
+
+    let tx = conn.unchecked_transaction()?;
+
+    // Asegurar tablas referenciadas cuando se migran bases de prueba mínimas.
+    tx.execute_batch(
+        "CREATE TABLE IF NOT EXISTS catalogs (
+            id TEXT PRIMARY KEY,
+            catalog_key TEXT NOT NULL,
+            code TEXT NOT NULL,
+            label TEXT NOT NULL,
+            sort_order INTEGER NOT NULL,
+            active INTEGER NOT NULL DEFAULT 1,
+            description TEXT NOT NULL DEFAULT '',
+            alt_name TEXT NOT NULL DEFAULT '',
+            UNIQUE(catalog_key, label)
+         );
+         CREATE TABLE IF NOT EXISTS salary_scales (
+            grupo TEXT PRIMARY KEY,
+            salario_escala_cents INTEGER NOT NULL,
+            description TEXT NOT NULL DEFAULT '',
+            sort_order INTEGER NOT NULL,
+            effective_from TEXT
+         );",
+    )?;
+
+    // 1. Instantánea antes de migrar (mes por mes) si existen trabajadores.
+    let mut pre_snapshots: BTreeMap<String, MonthMigrationSnapshot> = BTreeMap::new();
+    let mut surviving_money_keys: HashSet<String> = HashSet::new();
+    let mut summing_money_keys: HashSet<String> = HashSet::new();
+    if has_table(&tx, "schema_columns")? {
+        let mut s_stmt = tx.prepare(
+            "SELECT key, sums_to_total FROM schema_columns
+             WHERE field_type = 'money' AND key != 'g_elec'",
+        )?;
+        for row in s_stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))? {
+            let (k, sums) = row?;
+            if sums != 0 {
+                summing_money_keys.insert(k.clone());
+            }
+            surviving_money_keys.insert(k);
+        }
+    }
+    // Incluir nuevas columnas monetarias docentes si aún no existían.
+    for new_k in ["cat_docente_b", "cat_docente_c"] {
+        surviving_money_keys.insert(new_k.to_string());
+        summing_money_keys.insert(new_k.to_string());
+    }
+
+    if has_table(&tx, "workers")? {
+        let mut m_stmt = tx.prepare("SELECT month_id FROM months")?;
+        for row in m_stmt.query_map([], |r| r.get::<_, String>(0))? {
+            pre_snapshots.entry(row?).or_default();
+        }
+        drop(m_stmt);
+
+        let mut w_stmt = tx.prepare(
+            "SELECT month_id, plaza_ocupada, vinculo, id_tarjeta,
+                    calculated_total_cents, fields_json
+             FROM workers",
+        )?;
+        for row in w_stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, i64>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, Option<i64>>(3)?,
+                r.get::<_, i64>(4)?,
+                r.get::<_, String>(5)?,
+            ))
+        })? {
+            let (mid, occ, vinc, card, calc_cents, fjson) = row?;
+            let entry = pre_snapshots.entry(mid).or_default();
+            entry.plazas += 1;
+            if occ != 0 {
+                entry.occupied += 1;
+            } else {
+                entry.vacant += 1;
+            }
+            if vinc == "Pluriempleo" {
+                entry.pluriempleo += 1;
+            }
+            if let Some(c) = card {
+                entry.card_count += 1;
+                entry.card_sum += c;
+            }
+            let map: BTreeMap<String, serde_json::Value> =
+                serde_json::from_str(&fjson).unwrap_or_default();
+            let g_elec_cents = map
+                .get("g_elec")
+                .and_then(|v| v.as_i64())
+                .unwrap_or(0);
+            entry.total_calc_after_drop += calc_cents - g_elec_cents;
+            for k in &surviving_money_keys {
+                if let Some(cents) = map.get(k).and_then(|v| v.as_i64()) {
+                    *entry.sums_by_key.entry(k.clone()).or_insert(0) += cents;
+                }
+            }
+        }
+    }
+
+    // 2. Actualizar nombre de institución predeterminado en ajustes visuales.
+    if has_table(&tx, "app_state")? {
+        if let Ok(raw) = tx.query_row(
+            "SELECT value FROM app_state WHERE key = 'system_ui_settings'",
+            [],
+            |r| r.get::<_, String>(0),
+        ) {
+            if let Ok(mut val) = serde_json::from_str::<serde_json::Value>(&raw) {
+                if let Some(obj) = val.as_object_mut() {
+                    let is_legacy = obj
+                        .get("institutionName")
+                        .and_then(|v| v.as_str())
+                        .is_some_and(|s| {
+                            s.trim().is_empty()
+                                || s.trim().eq_ignore_ascii_case("Plantilla Hospitalaria")
+                        });
+                    if is_legacy {
+                        obj.insert(
+                            "institutionName".to_string(),
+                            serde_json::json!("Gestión Integral de Recursos Humanos"),
+                        );
+                        let updated_raw = serde_json::to_string(&val)?;
+                        tx.execute(
+                            "UPDATE app_state SET value = ?1 WHERE key = 'system_ui_settings'",
+                            params![updated_raw],
+                        )?;
+                    }
+                }
+            }
+        }
+    }
+
+    // 3. Catálogos v12: eliminar 'plazas', asegurar Cargos activos, descripciones y 5 situaciones.
+    tx.execute("DELETE FROM catalogs WHERE catalog_key = 'plazas'", [])?;
+    tx.execute(
+        "UPDATE catalogs SET active = 1 WHERE catalog_key = 'cargos'",
+        [],
+    )?;
+    for (label, desc) in [
+        ("Plantilla", "Personal propio en plantilla aprobada"),
+        ("Pluriempleo", "Segunda plaza laboral autorizada"),
+        ("Contrato Determinado", "Personal contratado por tiempo determinado"),
+        ("Misión", "Personal en colaboración internacional"),
+        ("Prestación Económica", "Personal acogido a prestación económica"),
+        ("Prestación Social", "Personal acogido a prestación social"),
+        ("Subsidio", "Personal acogido a subsidio salarial"),
+        ("Peritaje", "Personal en proceso de peritaje médico"),
+        ("Licencia sin Sueldo", "Personal con licencia sin sueldo"),
+    ] {
+        tx.execute(
+            "UPDATE catalogs
+             SET description = CASE WHEN trim(description) = '' THEN ?1 ELSE description END
+             WHERE catalog_key = 'vinculos' AND label = ?2",
+            params![desc, label],
+        )?;
+    }
+    for (code, label, desc, ord) in [
+        ("PE", "Prestación Económica", "Personal acogido a prestación económica", 50_i64),
+        ("PS", "Prestación Social", "Personal acogido a prestación social", 60_i64),
+        ("SB", "Subsidio", "Personal acogido a subsidio salarial", 70_i64),
+        ("PJ", "Peritaje", "Personal en proceso de peritaje médico", 80_i64),
+        ("LS", "Licencia sin Sueldo", "Personal con licencia sin sueldo", 90_i64),
+    ] {
+        let id = format!("vin-{code}");
+        tx.execute(
+            "INSERT OR IGNORE INTO catalogs (
+                id, catalog_key, code, label, sort_order, active, description
+             ) VALUES (?1, 'vinculos', ?2, ?3, ?4, 1, ?5)",
+            params![id, code, label, ord, desc],
+        )?;
+    }
+    for (idx, est) in ESTAMENTOS.iter().enumerate() {
+        let est_id = format!("est-{idx}");
+        let est_code = format!("E{}", idx + 1);
+        let sort_order = (idx as i64 + 1) * 10;
+        let desc = format!("Área organizativa {est}");
+        tx.execute(
+            "INSERT OR IGNORE INTO catalogs (
+                id, catalog_key, code, label, sort_order, active, description
+             ) VALUES (?1, 'estamentos', ?2, ?3, ?4, 1, ?5)",
+            params![est_id, est_code, est, sort_order, desc],
+        )?;
+        tx.execute(
+            "UPDATE catalogs
+             SET description = CASE WHEN trim(description) = '' THEN ?1 ELSE description END
+             WHERE catalog_key = 'estamentos' AND label = ?2",
+            params![desc, est],
+        )?;
+    }
+
+    // 4. Escala salarial única Grupos 1..32 (I..XXXII) sincronizada con catálogo 'grupos'.
+    let mut scale_presets: HashMap<&str, (i64, &str)> = HashMap::new();
+    for (g, cents, desc) in [
+        ("IV", 245_000_i64, "Servicios básicos"),
+        ("VI", 281_000, "Operarios generales"),
+        ("VIII", 311_000, "Operarios calificados"),
+        ("X", 341_000, "Auxiliares y soporte"),
+        ("XI", 361_000, "Técnicos nivel medio"),
+        ("XII", 381_000, "Enfermería técnica / Admin"),
+        ("XIV", 421_000, "Tecnólogos de la salud"),
+        ("XV", 441_000, "Lic. Enfermería / Especialistas"),
+        ("XVII", 481_000, "Médicos / Estomatólogos"),
+        ("XIX", 531_000, "Especialistas II grado"),
+        ("XXI", 581_000, "Cuadros de dirección"),
+        ("XXV", 671_000, "Alta dirección hospitalaria"),
+    ] {
+        scale_presets.insert(g, (cents, desc));
+    }
+    for (idx, roman) in crate::ci::ROMAN_GROUPS_1_TO_32.iter().enumerate() {
+        let num = idx + 1;
+        let sort_order = (num as i64) * 10;
+        let (default_cents, default_desc) = scale_presets
+            .get(roman)
+            .copied()
+            .unwrap_or((0_i64, ""));
+        let scale_desc = if default_desc.is_empty() {
+            format!("Grupo salarial {num}")
+        } else {
+            default_desc.to_string()
+        };
+        tx.execute(
+            "INSERT OR IGNORE INTO salary_scales (
+                grupo, salario_escala_cents, description, sort_order
+             ) VALUES (?1, ?2, ?3, ?4)",
+            params![roman, default_cents, scale_desc, sort_order],
+        )?;
+        tx.execute(
+            "UPDATE salary_scales SET sort_order = ?1 WHERE grupo = ?2",
+            params![sort_order, roman],
+        )?;
+
+        let gid = format!("grp-{roman}");
+        let alt = format!("Grupo {num}");
+        let cat_desc = format!("Escala salarial {roman} (Grupo {num})");
+        tx.execute(
+            "INSERT OR IGNORE INTO catalogs (
+                id, catalog_key, code, label, sort_order, active, description, alt_name
+             ) VALUES (?1, 'grupos', ?2, ?2, ?3, 1, ?4, ?5)",
+            params![gid, roman, sort_order, cat_desc, alt],
+        )?;
+        tx.execute(
+            "UPDATE catalogs
+             SET sort_order = ?1,
+                 alt_name = CASE WHEN trim(alt_name) = '' THEN ?2 ELSE alt_name END,
+                 description = CASE WHEN trim(description) = '' THEN ?3 ELSE description END
+             WHERE catalog_key = 'grupos' AND upper(trim(code)) = ?4",
+            params![sort_order, alt, cat_desc, roman],
+        )?;
+    }
+
+    // Deduplicar códigos dentro del mismo catalog_key antes del índice único tipo+código.
+    {
+        let mut c_stmt = tx.prepare(
+            "SELECT rowid, catalog_key, code FROM catalogs ORDER BY catalog_key ASC, sort_order ASC, rowid ASC",
+        )?;
+        let c_rows = c_stmt
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                ))
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        drop(c_stmt);
+
+        let mut seen_codes: HashSet<(String, String)> = HashSet::new();
+        for (rowid, ckey, code) in c_rows {
+            let trimmed = code.trim();
+            let base = if trimmed.is_empty() {
+                format!("C{rowid}")
+            } else {
+                trimmed.to_string()
+            };
+            let mut candidate = base.clone();
+            if !seen_codes.insert((ckey.clone(), candidate.clone())) {
+                let mut suffix = 2_usize;
+                loop {
+                    let next = format!("{base}-{suffix}");
+                    if seen_codes.insert((ckey.clone(), next.clone())) {
+                        candidate = next;
+                        break;
+                    }
+                    suffix += 1;
+                }
+            }
+            if candidate != code {
+                tx.execute(
+                    "UPDATE catalogs SET code = ?1 WHERE rowid = ?2",
+                    params![candidate, rowid],
+                )?;
+            }
+        }
+    }
+    tx.execute_batch(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_catalogs_key_code
+         ON catalogs(catalog_key, code);",
+    )?;
+
+    // 5. Esquema fijo v12: renombres, nuevas columnas, antig_anios años.meses y eliminar G. ELEC.
+    if has_table(&tx, "schema_columns")? {
+        tx.execute("DELETE FROM schema_columns WHERE key = 'g_elec'", [])?;
+
+        let renames = [
+            ("id_tarjeta", "ID", 1_i64),
+            ("nombre", "Nombre y apellidos", 1),
+            ("categoria", "Categoría", 1),
+            ("grupo", "Grupo Salarial", 1),
+            ("estamento", "Área", 1),
+            ("antig_1", "Cond. esp. 1", 1),
+            ("antig_2", "Cond. esp. 2", 1),
+            ("antig_3", "Cond. esp. GB", 1),
+            ("antig_4", "Cond. esp. 3", 1),
+            ("cond_laborables", "Cond. Lab", 1),
+            ("pac_hosp", "Pac. Hosp.", 1),
+            ("cond_especiales", "Cond. Esp", 1),
+            ("ptes_hosp_x", "Cond. esp. P. Hosp.", 1),
+            ("cat_docente", "Cat. Docente A", 1),
+        ];
+        for (k, lbl, locked) in renames {
+            tx.execute(
+                "UPDATE schema_columns SET label = ?1, locked_base = ?2 WHERE key = ?3",
+                params![lbl, locked, k],
+            )?;
+        }
+        tx.execute(
+            "UPDATE schema_columns
+             SET field_type = 'text',
+                 format = 'años.meses',
+                 note = 'Antigüedad acumulada desde historial laboral (años.meses)',
+                 locked_base = 1
+             WHERE key = 'antig_anios'",
+            [],
+        )?;
+        tx.execute(
+            "UPDATE schema_columns
+             SET locked_base = 1
+             WHERE key IN (
+                 'ci', 'cargo', 'vinculo', 'plaza', 'sal_escala', 'antiguedad',
+                 'sium', 'maestria', 'as_doc', 'c_espc', 'guayabo',
+                 'es_cuadro', 'certificado_medico', 'licencia_maternidad', 'total_calculado'
+             )",
+            [],
+        )?;
+        tx.execute(
+            "UPDATE schema_columns
+             SET note = 'Grupo escala salarial I–XXXII'
+             WHERE key = 'grupo'",
+            [],
+        )?;
+
+        let new_cols = [
+            BaseColumnSeed {
+                key: "cat_docente_b",
+                label: "Cat. Docente B",
+                field_type: "money",
+                note: "Categoría docente B",
+                sort_order: 172,
+                visible: 1,
+                sums_to_total: 1,
+                excel_col: None,
+                required: 0,
+                unique_in_month: 0,
+                catalog_key: None,
+                width: 120,
+                exportable: 1,
+                locked_base: 1,
+            },
+            BaseColumnSeed {
+                key: "cat_docente_c",
+                label: "Cat. Docente C",
+                field_type: "money",
+                note: "Categoría docente C",
+                sort_order: 174,
+                visible: 1,
+                sums_to_total: 1,
+                excel_col: None,
+                required: 0,
+                unique_in_month: 0,
+                catalog_key: None,
+                width: 120,
+                exportable: 1,
+                locked_base: 1,
+            },
+            BaseColumnSeed {
+                key: "vac_acumuladas",
+                label: "Vac. Acumuladas",
+                field_type: "integer",
+                note: "Días enteros de vacaciones acumuladas",
+                sort_order: 256,
+                visible: 1,
+                sums_to_total: 0,
+                excel_col: None,
+                required: 0,
+                unique_in_month: 0,
+                catalog_key: None,
+                width: 120,
+                exportable: 1,
+                locked_base: 1,
+            },
+        ];
+        for col in new_cols {
+            let fmt = if col.key == "vac_acumuladas" {
+                Some("0")
+            } else {
+                None
+            };
+            tx.execute(
+                "INSERT OR IGNORE INTO schema_columns (
+                    key, label, field_type, note, sort_order, visible, sums_to_total,
+                    excel_col, required, unique_in_month, catalog_key, format, width,
+                    exportable, locked_base
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+                params![
+                    col.key,
+                    col.label,
+                    col.field_type,
+                    col.note,
+                    col.sort_order,
+                    col.visible,
+                    col.sums_to_total,
+                    col.excel_col,
+                    col.required,
+                    col.unique_in_month,
+                    col.catalog_key,
+                    fmt,
+                    col.width,
+                    col.exportable,
+                    col.locked_base
+                ],
+            )?;
+        }
+    }
+
+    if has_table(&tx, "dashboard_widgets")? {
+        tx.execute(
+            "UPDATE dashboard_widgets
+             SET subtitle = 'Grupo 1 al 32'
+             WHERE id = 'chart-grp' AND subtitle = 'Grupo 4 al 25'",
+            [],
+        )?;
+    }
+
+    // 6. Reconstruir workers con FKs reales a catálogos y escala, mover importes a worker_amounts
+    //    y crear historial laboral por persona.
+    tx.execute_batch(
+        "CREATE TABLE IF NOT EXISTS worker_work_history (
+            id TEXT PRIMARY KEY,
+            ci TEXT NOT NULL,
+            fecha_inicio TEXT NOT NULL,
+            fecha_fin TEXT,
+            entidad TEXT NOT NULL DEFAULT '',
+            cargo TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+         );
+         CREATE INDEX IF NOT EXISTS idx_work_history_ci
+         ON worker_work_history(ci, fecha_inicio);",
+    )?;
+
+    if has_table(&tx, "workers")? {
+        // Leer catálogos y escalas en mapas para enlazar FKs manteniendo foto histórica en texto.
+        let mut area_ids: HashMap<String, String> = HashMap::new();
+        let mut cat_ids: HashMap<String, String> = HashMap::new();
+        let mut vin_ids: HashMap<String, String> = HashMap::new();
+        let mut cargo_ids: HashMap<String, String> = HashMap::new();
+        let mut c_stmt = tx.prepare("SELECT id, catalog_key, code, label FROM catalogs")?;
+        for row in c_stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+            ))
+        })? {
+            let (id, ckey, code, label) = row?;
+            let lc_lbl = label.trim().to_lowercase();
+            let lc_code = code.trim().to_lowercase();
+            match ckey.as_str() {
+                "estamentos" => {
+                    area_ids.insert(lc_lbl, id.clone());
+                    area_ids.entry(lc_code).or_insert(id);
+                }
+                "categorias" => {
+                    cat_ids.insert(lc_lbl, id.clone());
+                    cat_ids.entry(lc_code).or_insert(id);
+                }
+                "vinculos" => {
+                    vin_ids.insert(lc_lbl, id.clone());
+                    vin_ids.entry(lc_code).or_insert(id);
+                }
+                "cargos" => {
+                    cargo_ids.insert(lc_lbl, id.clone());
+                    cargo_ids.entry(lc_code).or_insert(id);
+                }
+                _ => {}
+            }
+        }
+        drop(c_stmt);
+
+        let mut scale_keys: HashSet<String> = HashSet::new();
+        let mut sc_stmt = tx.prepare("SELECT grupo FROM salary_scales")?;
+        for row in sc_stmt.query_map([], |r| r.get::<_, String>(0))? {
+            scale_keys.insert(row?);
+        }
+        drop(sc_stmt);
+
+        let has_dir = has_column(&tx, "workers", "direccion")?;
+        let has_m1 = has_column(&tx, "workers", "movil_1")?;
+        let has_m2 = has_column(&tx, "workers", "movil_2")?;
+        let has_tf = has_column(&tx, "workers", "telefono_fijo")?;
+        let has_photo = has_column(&tx, "workers", "photo_data")?;
+
+        let extra_select = format!(
+            "{}, {}, {}, {}, {}",
+            if has_dir { "direccion" } else { "''" },
+            if has_m1 { "movil_1" } else { "''" },
+            if has_m2 { "movil_2" } else { "''" },
+            if has_tf { "telefono_fijo" } else { "''" },
+            if has_photo { "photo_data" } else { "NULL" }
+        );
+
+        let select_workers_sql = format!(
+            "SELECT id, month_id, row_order, id_tarjeta, estamento, nombre, categoria, grupo,
+                    ci, plaza, cargo, vinculo, plaza_ocupada, en_mision, es_cuadro,
+                    certificado_medico, licencia_maternidad, excel_total_cents, fields_json,
+                    calculated_total_cents, updated_at, {extra_select}
+             FROM workers"
+        );
+        struct LegacyWorkerRow {
+            id: String,
+            month_id: String,
+            row_order: i64,
+            id_tarjeta: Option<i64>,
+            estamento: String,
+            nombre: String,
+            categoria: String,
+            grupo: String,
+            ci: String,
+            plaza: String,
+            cargo: String,
+            vinculo: String,
+            plaza_ocupada: i64,
+            en_mision: i64,
+            es_cuadro: i64,
+            certificado_medico: i64,
+            licencia_maternidad: i64,
+            excel_total_cents: Option<i64>,
+            fields_json: String,
+            calculated_total_cents: i64,
+            updated_at: String,
+            direccion: String,
+            movil_1: String,
+            movil_2: String,
+            telefono_fijo: String,
+            photo_data: Option<String>,
+        }
+        let mut lw_stmt = tx.prepare(&select_workers_sql)?;
+        let legacy_rows = lw_stmt
+            .query_map([], |r| {
+                Ok(LegacyWorkerRow {
+                    id: r.get(0)?,
+                    month_id: r.get(1)?,
+                    row_order: r.get(2)?,
+                    id_tarjeta: r.get(3)?,
+                    estamento: r.get(4)?,
+                    nombre: r.get(5)?,
+                    categoria: r.get(6)?,
+                    grupo: r.get(7)?,
+                    ci: r.get(8)?,
+                    plaza: r.get(9)?,
+                    cargo: r.get(10)?,
+                    vinculo: r.get(11)?,
+                    plaza_ocupada: r.get(12)?,
+                    en_mision: r.get(13)?,
+                    es_cuadro: r.get(14)?,
+                    certificado_medico: r.get(15)?,
+                    licencia_maternidad: r.get(16)?,
+                    excel_total_cents: r.get(17)?,
+                    fields_json: r.get(18)?,
+                    calculated_total_cents: r.get(19)?,
+                    updated_at: r.get(20)?,
+                    direccion: r.get(21)?,
+                    movil_1: r.get(22)?,
+                    movil_2: r.get(23)?,
+                    telefono_fijo: r.get(24)?,
+                    photo_data: r.get(25)?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        drop(lw_stmt);
+
+        tx.execute_batch(
+            "CREATE TABLE workers_v12 (
+                id TEXT PRIMARY KEY,
+                month_id TEXT NOT NULL,
+                row_order INTEGER NOT NULL DEFAULT 0,
+                id_tarjeta INTEGER,
+                estamento TEXT NOT NULL,
+                nombre TEXT NOT NULL,
+                categoria TEXT NOT NULL DEFAULT '',
+                grupo TEXT NOT NULL DEFAULT '',
+                ci TEXT NOT NULL,
+                plaza TEXT NOT NULL DEFAULT 'Plantilla',
+                cargo TEXT NOT NULL DEFAULT '',
+                vinculo TEXT NOT NULL DEFAULT 'Plantilla',
+                plaza_ocupada INTEGER NOT NULL DEFAULT 1,
+                en_mision INTEGER NOT NULL DEFAULT 0,
+                es_cuadro INTEGER NOT NULL DEFAULT 0,
+                certificado_medico INTEGER NOT NULL DEFAULT 0,
+                licencia_maternidad INTEGER NOT NULL DEFAULT 0,
+                excel_total_cents INTEGER,
+                fields_json TEXT NOT NULL DEFAULT '{}',
+                calculated_total_cents INTEGER NOT NULL DEFAULT 0,
+                updated_at TEXT NOT NULL,
+                direccion TEXT NOT NULL DEFAULT '',
+                movil_1 TEXT NOT NULL DEFAULT '',
+                movil_2 TEXT NOT NULL DEFAULT '',
+                telefono_fijo TEXT NOT NULL DEFAULT '',
+                photo_data TEXT,
+                area_catalog_id TEXT REFERENCES catalogs(id) ON UPDATE CASCADE ON DELETE SET NULL,
+                categoria_catalog_id TEXT REFERENCES catalogs(id) ON UPDATE CASCADE ON DELETE SET NULL,
+                vinculo_catalog_id TEXT REFERENCES catalogs(id) ON UPDATE CASCADE ON DELETE SET NULL,
+                cargo_catalog_id TEXT REFERENCES catalogs(id) ON UPDATE CASCADE ON DELETE SET NULL,
+                grupo_scale_id TEXT REFERENCES salary_scales(grupo) ON UPDATE CASCADE ON DELETE SET NULL,
+                FOREIGN KEY(month_id) REFERENCES months(month_id) ON DELETE CASCADE
+             );",
+        )?;
+
+        let mut extracted_amounts: Vec<(String, String, i64)> = Vec::new();
+        for w in legacy_rows {
+            let mut map: BTreeMap<String, serde_json::Value> =
+                serde_json::from_str(&w.fields_json).unwrap_or_default();
+            let g_elec_cents = map.remove("g_elec").and_then(|v| v.as_i64()).unwrap_or(0);
+
+            for key in &surviving_money_keys {
+                if let Some(val) = map.remove(key) {
+                    if let Some(cents) = val.as_i64() {
+                        extracted_amounts.push((w.id.clone(), key.clone(), cents));
+                    }
+                }
+            }
+
+            let new_calc = w.calculated_total_cents - g_elec_cents;
+            let clean_fields_json = serde_json::to_string(&map)?;
+
+            let area_fk = area_ids.get(&w.estamento.trim().to_lowercase()).cloned();
+            let cat_fk = cat_ids.get(&w.categoria.trim().to_lowercase()).cloned();
+            let vin_fk = vin_ids.get(&w.vinculo.trim().to_lowercase()).cloned();
+            let cargo_fk = cargo_ids.get(&w.cargo.trim().to_lowercase()).cloned();
+            let grupo_upper = w.grupo.trim().to_uppercase();
+            let grupo_fk = scale_keys.contains(&grupo_upper).then_some(grupo_upper);
+
+            tx.execute(
+                "INSERT INTO workers_v12 (
+                    id, month_id, row_order, id_tarjeta, estamento, nombre, categoria, grupo,
+                    ci, plaza, cargo, vinculo, plaza_ocupada, en_mision, es_cuadro,
+                    certificado_medico, licencia_maternidad, excel_total_cents, fields_json,
+                    calculated_total_cents, updated_at, direccion, movil_1, movil_2,
+                    telefono_fijo, photo_data, area_catalog_id, categoria_catalog_id,
+                    vinculo_catalog_id, cargo_catalog_id, grupo_scale_id
+                 ) VALUES (
+                    ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
+                    ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31
+                 )",
+                params![
+                    w.id,
+                    w.month_id,
+                    w.row_order,
+                    w.id_tarjeta,
+                    w.estamento,
+                    w.nombre,
+                    w.categoria,
+                    w.grupo,
+                    w.ci,
+                    w.plaza,
+                    w.cargo,
+                    w.vinculo,
+                    w.plaza_ocupada,
+                    w.en_mision,
+                    w.es_cuadro,
+                    w.certificado_medico,
+                    w.licencia_maternidad,
+                    w.excel_total_cents,
+                    clean_fields_json,
+                    new_calc,
+                    w.updated_at,
+                    w.direccion,
+                    w.movil_1,
+                    w.movil_2,
+                    w.telefono_fijo,
+                    w.photo_data,
+                    area_fk,
+                    cat_fk,
+                    vin_fk,
+                    cargo_fk,
+                    grupo_fk
+                ],
+            )?;
+        }
+
+        tx.execute_batch(
+            "DROP TABLE workers;
+             ALTER TABLE workers_v12 RENAME TO workers;
+             CREATE INDEX IF NOT EXISTS idx_workers_month ON workers(month_id);
+             CREATE INDEX IF NOT EXISTS idx_workers_ci ON workers(ci);
+             CREATE UNIQUE INDEX IF NOT EXISTS idx_workers_month_ci_plaza_area
+             ON workers(month_id, ci, plaza, estamento) WHERE trim(ci) <> '';
+             CREATE INDEX IF NOT EXISTS idx_workers_card_id ON workers(id_tarjeta);
+             CREATE UNIQUE INDEX IF NOT EXISTS idx_workers_month_card_id
+             ON workers(month_id, id_tarjeta) WHERE id_tarjeta IS NOT NULL;
+             CREATE INDEX IF NOT EXISTS idx_workers_month_estamento
+             ON workers(month_id, estamento);
+             CREATE INDEX IF NOT EXISTS idx_workers_month_vinculo
+             ON workers(month_id, vinculo);
+             CREATE INDEX IF NOT EXISTS idx_workers_month_categoria
+             ON workers(month_id, categoria);",
+        )?;
+
+        tx.execute_batch(
+            "CREATE TABLE IF NOT EXISTS worker_amounts (
+                worker_id TEXT NOT NULL,
+                column_key TEXT NOT NULL,
+                amount_cents INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (worker_id, column_key),
+                FOREIGN KEY (worker_id) REFERENCES workers(id) ON DELETE CASCADE,
+                FOREIGN KEY (column_key) REFERENCES schema_columns(key)
+                    ON UPDATE CASCADE ON DELETE CASCADE
+             );
+             CREATE INDEX IF NOT EXISTS idx_worker_amounts_col
+             ON worker_amounts(column_key);",
+        )?;
+
+        for (wid, col_key, cents) in extracted_amounts {
+            tx.execute(
+                "INSERT OR REPLACE INTO worker_amounts (worker_id, column_key, amount_cents)
+                 VALUES (?1, ?2, ?3)",
+                params![wid, col_key, cents],
+            )?;
+        }
+    }
+
+    if has_table(&tx, "audit_items")? {
+        tx.execute_batch(
+            "CREATE INDEX IF NOT EXISTS idx_audit_month_status
+             ON audit_items(month_id, status);",
+        )?;
+    }
+
+    // 7. Verificación estricta dentro de la misma transacción: claves foráneas e invariantes mes a mes.
+    {
+        let mut fk_stmt = tx.prepare("PRAGMA foreign_key_check;")?;
+        if fk_stmt.query_map([], |_| Ok(()))?.next().is_some() {
+            return Err(RhError::BackupFailed(
+                "La migración v12 detectó inconsistencia de claves foráneas y revirtió los cambios."
+                    .into(),
+            ));
+        }
+    }
+
+    if has_table(&tx, "workers")? {
+        let mut post_snapshots: BTreeMap<String, MonthMigrationSnapshot> = BTreeMap::new();
+        for mid in pre_snapshots.keys() {
+            post_snapshots.insert(mid.clone(), MonthMigrationSnapshot::default());
+        }
+        let mut pw_stmt = tx.prepare(
+            "SELECT month_id, plaza_ocupada, vinculo, id_tarjeta, calculated_total_cents
+             FROM workers",
+        )?;
+        for row in pw_stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, i64>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, Option<i64>>(3)?,
+                r.get::<_, i64>(4)?,
+            ))
+        })? {
+            let (mid, occ, vinc, card, calc_cents) = row?;
+            let entry = post_snapshots.entry(mid).or_default();
+            entry.plazas += 1;
+            if occ != 0 {
+                entry.occupied += 1;
+            } else {
+                entry.vacant += 1;
+            }
+            if vinc == "Pluriempleo" {
+                entry.pluriempleo += 1;
+            }
+            if let Some(c) = card {
+                entry.card_count += 1;
+                entry.card_sum += c;
+            }
+            entry.total_calc_after_drop += calc_cents;
+        }
+        drop(pw_stmt);
+
+        let mut pa_stmt = tx.prepare(
+            "SELECT w.month_id, wa.column_key, SUM(wa.amount_cents)
+             FROM worker_amounts wa
+             INNER JOIN workers w ON w.id = wa.worker_id
+             GROUP BY w.month_id, wa.column_key",
+        )?;
+        for row in pa_stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, i64>(2)?,
+            ))
+        })? {
+            let (mid, k, sum) = row?;
+            let entry = post_snapshots.entry(mid).or_default();
+            entry.sums_by_key.insert(k, sum);
+        }
+        drop(pa_stmt);
+
+        if pre_snapshots.len() != post_snapshots.len() {
+            return Err(RhError::BackupFailed(
+                "Migración v12 abortada: discrepancia en cantidad de meses.".into(),
+            ));
+        }
+        for (mid, pre) in &pre_snapshots {
+            let post = post_snapshots.get(mid).ok_or_else(|| {
+                RhError::BackupFailed(format!(
+                    "Migración v12 abortada: falta mes '{mid}' tras migrar."
+                ))
+            })?;
+            if pre.plazas != post.plazas
+                || pre.occupied != post.occupied
+                || pre.vacant != post.vacant
+                || pre.pluriempleo != post.pluriempleo
+                || pre.card_count != post.card_count
+                || pre.card_sum != post.card_sum
+                || pre.total_calc_after_drop != post.total_calc_after_drop
+            {
+                return Err(RhError::BackupFailed(format!(
+                    "Migración v12 abortada en mes '{mid}': discrepancia en totales o conteos."
+                )));
+            }
+            for (k, &pre_sum) in &pre.sums_by_key {
+                let post_sum = post.sums_by_key.get(k).copied().unwrap_or(0);
+                if pre_sum != post_sum {
+                    return Err(RhError::BackupFailed(format!(
+                        "Migración v12 abortada en mes '{mid}' concepto '{k}': antes {pre_sum}, después {post_sum}."
+                    )));
+                }
+            }
+        }
+    }
+
+    let description =
+        "GestiaRH v12: FKs a catálogos/escala, worker_amounts, historial laboral, Res. 17/2026 y verificación mes a mes";
+    let applied_at = Utc::now().to_rfc3339();
+    tx.execute(
+        "INSERT INTO schema_migrations (version, description, applied_at) VALUES (?1, ?2, ?3)",
+        params![12_i64, description, applied_at],
+    )?;
+    tx.commit()?;
     Ok(())
 }
 
@@ -1058,7 +1947,7 @@ fn seed_v4_schema_columns(conn: &Connection) -> RhResult<()> {
     let v4_cols = [
         BaseColumnSeed {
             key: "id_tarjeta",
-            label: "ID Tarjeta",
+            label: "ID",
             field_type: "integer",
             note: "Consecutivo numérico anual de tarjeta RRHH",
             sort_order: 5,
@@ -1178,28 +2067,39 @@ fn seed_v2_metadata(conn: &Connection) -> RhResult<()> {
         [],
     )?;
 
-    // Escalas salariales de referencia estructural (grupos romanos editables por Admin;
+    // Escalas salariales de referencia estructural (grupos 1 al 32 editables por Admin;
     // nunca incluye datos personales).
-    let scales = [
-        ("IV", 245_000, "Servicios básicos", 10),
-        ("VI", 281_000, "Operarios generales", 20),
-        ("VIII", 311_000, "Operarios calificados", 30),
-        ("X", 341_000, "Auxiliares y soporte", 40),
-        ("XI", 361_000, "Técnicos nivel medio", 50),
-        ("XII", 381_000, "Enfermería técnica / Admin", 60),
-        ("XIV", 421_000, "Tecnólogos de la salud", 70),
-        ("XV", 441_000, "Lic. Enfermería / Especialistas", 80),
-        ("XVII", 481_000, "Médicos / Estomatólogos", 90),
-        ("XIX", 531_000, "Especialistas II grado", 100),
-        ("XXI", 581_000, "Cuadros de dirección", 110),
-        ("XXV", 671_000, "Alta dirección hospitalaria", 120),
-    ];
-    for (grupo, cents, desc, ord) in scales {
+    let mut presets: HashMap<&str, (i64, &str)> = HashMap::new();
+    for (g, cents, desc) in [
+        ("IV", 245_000_i64, "Servicios básicos"),
+        ("VI", 281_000, "Operarios generales"),
+        ("VIII", 311_000, "Operarios calificados"),
+        ("X", 341_000, "Auxiliares y soporte"),
+        ("XI", 361_000, "Técnicos nivel medio"),
+        ("XII", 381_000, "Enfermería técnica / Admin"),
+        ("XIV", 421_000, "Tecnólogos de la salud"),
+        ("XV", 441_000, "Lic. Enfermería / Especialistas"),
+        ("XVII", 481_000, "Médicos / Estomatólogos"),
+        ("XIX", 531_000, "Especialistas II grado"),
+        ("XXI", 581_000, "Cuadros de dirección"),
+        ("XXV", 671_000, "Alta dirección hospitalaria"),
+    ] {
+        presets.insert(g, (cents, desc));
+    }
+    for (idx, grupo) in crate::ci::ROMAN_GROUPS_1_TO_32.iter().enumerate() {
+        let num = idx + 1;
+        let ord = (num as i64) * 10;
+        let (cents, desc) = presets.get(grupo).copied().unwrap_or((0_i64, ""));
+        let desc_final = if desc.is_empty() {
+            format!("Grupo salarial {num}")
+        } else {
+            desc.to_string()
+        };
         conn.execute(
             "INSERT OR IGNORE INTO salary_scales (
                 grupo, salario_escala_cents, description, sort_order
              ) VALUES (?1, ?2, ?3, ?4)",
-            params![grupo, cents, desc, ord],
+            params![grupo, cents, desc_final, ord],
         )?;
     }
 
@@ -1303,7 +2203,7 @@ fn seed_v2_metadata(conn: &Connection) -> RhResult<()> {
                 "chart-grp",
                 "chart",
                 "Masa salarial por escala salarial",
-                "Grupo 4 al 25",
+                "Grupo 1 al 32",
                 "sum",
                 "total_calculado",
                 Some("grupo"),
@@ -1349,7 +2249,7 @@ fn seed_default_schema_and_catalogs(conn: &Connection) -> RhResult<()> {
         },
         BaseColumnSeed {
             key: "categoria",
-            label: "Cat.",
+            label: "Categoría",
             field_type: "catalog",
             note: "Categoría ocupacional (C,T,S,O,A)",
             sort_order: 20,
@@ -1359,15 +2259,15 @@ fn seed_default_schema_and_catalogs(conn: &Connection) -> RhResult<()> {
             required: 1,
             unique_in_month: 0,
             catalog_key: Some("categorias"),
-            width: 72,
+            width: 90,
             exportable: 1,
             locked_base: 1,
         },
         BaseColumnSeed {
             key: "grupo",
-            label: "Grupo",
+            label: "Grupo Salarial",
             field_type: "catalog",
-            note: "Grupo escala romana IV–XXV",
+            note: "Grupo escala salarial I–XXXII",
             sort_order: 30,
             visible: 1,
             sums_to_total: 0,
@@ -1375,7 +2275,7 @@ fn seed_default_schema_and_catalogs(conn: &Connection) -> RhResult<()> {
             required: 1,
             unique_in_month: 0,
             catalog_key: Some("grupos"),
-            width: 80,
+            width: 110,
             exportable: 1,
             locked_base: 1,
         },
@@ -1431,7 +2331,7 @@ fn seed_default_schema_and_catalogs(conn: &Connection) -> RhResult<()> {
             key: "vinculo",
             label: "Situación laboral",
             field_type: "catalog",
-            note: "Plantilla / Pluriempleo / Contrato Determinado",
+            note: "Plantilla, Pluriempleo, Contrato Determinado, Misión y prestaciones",
             sort_order: 58,
             visible: 1,
             sums_to_total: 0,
@@ -1439,7 +2339,7 @@ fn seed_default_schema_and_catalogs(conn: &Connection) -> RhResult<()> {
             required: 1,
             unique_in_month: 0,
             catalog_key: Some("vinculos"),
-            width: 150,
+            width: 155,
             exportable: 1,
             locked_base: 1,
         },
@@ -1462,8 +2362,8 @@ fn seed_default_schema_and_catalogs(conn: &Connection) -> RhResult<()> {
         BaseColumnSeed {
             key: "antig_anios",
             label: "Antig. años",
-            field_type: "integer",
-            note: "Columna G Excel (oculta por defecto)",
+            field_type: "text",
+            note: "Antigüedad calculada desde historial laboral (años.meses)",
             sort_order: 70,
             visible: 0,
             sums_to_total: 0,
@@ -1471,7 +2371,7 @@ fn seed_default_schema_and_catalogs(conn: &Connection) -> RhResult<()> {
             required: 0,
             unique_in_month: 0,
             catalog_key: None,
-            width: 95,
+            width: 100,
             exportable: 1,
             locked_base: 1,
         },
@@ -1493,9 +2393,9 @@ fn seed_default_schema_and_catalogs(conn: &Connection) -> RhResult<()> {
         },
         BaseColumnSeed {
             key: "antig_1",
-            label: "Antigüedad 1",
+            label: "Cond. esp. 1",
             field_type: "money",
-            note: "Columna I sin encabezado (renombrable)",
+            note: "Condición especial 1 (columna I)",
             sort_order: 90,
             visible: 1,
             sums_to_total: 1,
@@ -1503,15 +2403,15 @@ fn seed_default_schema_and_catalogs(conn: &Connection) -> RhResult<()> {
             required: 0,
             unique_in_month: 0,
             catalog_key: None,
-            width: 110,
+            width: 115,
             exportable: 1,
             locked_base: 1,
         },
         BaseColumnSeed {
             key: "antig_2",
-            label: "Antigüedad 2",
+            label: "Cond. esp. 2",
             field_type: "money",
-            note: "Columna J sin encabezado (renombrable)",
+            note: "Condición especial 2 (columna J)",
             sort_order: 100,
             visible: 1,
             sums_to_total: 1,
@@ -1519,15 +2419,15 @@ fn seed_default_schema_and_catalogs(conn: &Connection) -> RhResult<()> {
             required: 0,
             unique_in_month: 0,
             catalog_key: None,
-            width: 110,
+            width: 115,
             exportable: 1,
             locked_base: 1,
         },
         BaseColumnSeed {
             key: "antig_3",
-            label: "Antigüedad 3",
+            label: "Cond. esp. GB",
             field_type: "money",
-            note: "Columna K sin encabezado (renombrable)",
+            note: "Condición especial GB (columna K)",
             sort_order: 110,
             visible: 1,
             sums_to_total: 1,
@@ -1535,15 +2435,15 @@ fn seed_default_schema_and_catalogs(conn: &Connection) -> RhResult<()> {
             required: 0,
             unique_in_month: 0,
             catalog_key: None,
-            width: 110,
+            width: 120,
             exportable: 1,
             locked_base: 1,
         },
         BaseColumnSeed {
             key: "antig_4",
-            label: "Antigüedad 4",
+            label: "Cond. esp. 3",
             field_type: "money",
-            note: "Columna L sin encabezado (renombrable)",
+            note: "Condición especial 3 (columna L)",
             sort_order: 120,
             visible: 1,
             sums_to_total: 1,
@@ -1551,13 +2451,13 @@ fn seed_default_schema_and_catalogs(conn: &Connection) -> RhResult<()> {
             required: 0,
             unique_in_month: 0,
             catalog_key: None,
-            width: 110,
+            width: 115,
             exportable: 1,
             locked_base: 1,
         },
         BaseColumnSeed {
             key: "cond_laborables",
-            label: "Cond. Laborables",
+            label: "Cond. Lab",
             field_type: "money",
             note: "Columna M Excel",
             sort_order: 130,
@@ -1567,13 +2467,13 @@ fn seed_default_schema_and_catalogs(conn: &Connection) -> RhResult<()> {
             required: 0,
             unique_in_month: 0,
             catalog_key: None,
-            width: 125,
+            width: 115,
             exportable: 1,
             locked_base: 1,
         },
         BaseColumnSeed {
             key: "cond_especiales",
-            label: "Cond. Especiales",
+            label: "Cond. Esp",
             field_type: "money",
             note: "Columna N Excel",
             sort_order: 140,
@@ -1583,7 +2483,7 @@ fn seed_default_schema_and_catalogs(conn: &Connection) -> RhResult<()> {
             required: 0,
             unique_in_month: 0,
             catalog_key: None,
-            width: 125,
+            width: 115,
             exportable: 1,
             locked_base: 1,
         },
@@ -1621,7 +2521,7 @@ fn seed_default_schema_and_catalogs(conn: &Connection) -> RhResult<()> {
         },
         BaseColumnSeed {
             key: "cat_docente",
-            label: "Cat. Docente",
+            label: "Cat. Docente A",
             field_type: "money",
             note: "Columna Q Excel",
             sort_order: 170,
@@ -1631,7 +2531,7 @@ fn seed_default_schema_and_catalogs(conn: &Connection) -> RhResult<()> {
             required: 0,
             unique_in_month: 0,
             catalog_key: None,
-            width: 110,
+            width: 120,
             exportable: 1,
             locked_base: 1,
         },
@@ -1639,7 +2539,7 @@ fn seed_default_schema_and_catalogs(conn: &Connection) -> RhResult<()> {
             key: "prov_r",
             label: "Provisional R",
             field_type: "money",
-            note: "Columna R sin encabezado fijo (puede renombrarla u ocultarla)",
+            note: "Columna R sin encabezado fijo",
             sort_order: 180,
             visible: 1,
             sums_to_total: 1,
@@ -1655,7 +2555,7 @@ fn seed_default_schema_and_catalogs(conn: &Connection) -> RhResult<()> {
             key: "prov_s",
             label: "Provisional S",
             field_type: "money",
-            note: "Columna S sin encabezado fijo (puede renombrarla u ocultarla)",
+            note: "Columna S sin encabezado fijo",
             sort_order: 190,
             visible: 1,
             sums_to_total: 1,
@@ -1685,7 +2585,7 @@ fn seed_default_schema_and_catalogs(conn: &Connection) -> RhResult<()> {
         },
         BaseColumnSeed {
             key: "pac_hosp",
-            label: "Pac. Hospitalizados",
+            label: "Pac. Hosp.",
             field_type: "money",
             note: "Columna U Excel",
             sort_order: 210,
@@ -1695,7 +2595,7 @@ fn seed_default_schema_and_catalogs(conn: &Connection) -> RhResult<()> {
             required: 0,
             unique_in_month: 0,
             catalog_key: None,
-            width: 130,
+            width: 115,
             exportable: 1,
             locked_base: 1,
         },
@@ -1716,24 +2616,8 @@ fn seed_default_schema_and_catalogs(conn: &Connection) -> RhResult<()> {
             locked_base: 1,
         },
         BaseColumnSeed {
-            key: "g_elec",
-            label: "G. ELEC",
-            field_type: "money",
-            note: "Columna W Excel (oculta, suma al total)",
-            sort_order: 230,
-            visible: 0,
-            sums_to_total: 1,
-            excel_col: Some("W"),
-            required: 0,
-            unique_in_month: 0,
-            catalog_key: None,
-            width: 105,
-            exportable: 1,
-            locked_base: 1,
-        },
-        BaseColumnSeed {
             key: "ptes_hosp_x",
-            label: "Ptes. Hosp (X)",
+            label: "Cond. esp. P. Hosp.",
             field_type: "money",
             note: "Columna X Excel (oculta, suma al total)",
             sort_order: 240,
@@ -1743,7 +2627,7 @@ fn seed_default_schema_and_catalogs(conn: &Connection) -> RhResult<()> {
             required: 0,
             unique_in_month: 0,
             catalog_key: None,
-            width: 115,
+            width: 135,
             exportable: 1,
             locked_base: 1,
         },
@@ -1810,10 +2694,11 @@ fn seed_default_schema_and_catalogs(conn: &Connection) -> RhResult<()> {
         let est_id = format!("est-{idx}");
         let est_code = format!("E{}", idx + 1);
         let sort_order = (idx as i64 + 1) * 10;
+        let desc = format!("Área organizativa {est}");
         conn.execute(
-            "INSERT OR IGNORE INTO catalogs (id, catalog_key, code, label, sort_order, active)
-             VALUES (?1, 'estamentos', ?2, ?3, ?4, 1)",
-            params![est_id, est_code, est, sort_order],
+            "INSERT OR IGNORE INTO catalogs (id, catalog_key, code, label, sort_order, active, description)
+             VALUES (?1, 'estamentos', ?2, ?3, ?4, 1, ?5)",
+            params![est_id, est_code, est, sort_order, desc],
         )?;
     }
 
@@ -1851,11 +2736,32 @@ fn seed_default_schema_and_catalogs(conn: &Connection) -> RhResult<()> {
         )?;
     }
 
-    for (idx, (code, label)) in [
-        ("PL", "Plantilla"),
-        ("PM", "Pluriempleo"),
-        ("CD", "Contrato Determinado"),
-        ("MI", "Misión"),
+    for (idx, (code, label, desc)) in [
+        ("PL", "Plantilla", "Personal propio en plantilla aprobada"),
+        ("PM", "Pluriempleo", "Segunda plaza laboral autorizada"),
+        (
+            "CD",
+            "Contrato Determinado",
+            "Personal contratado por tiempo determinado",
+        ),
+        ("MI", "Misión", "Personal en colaboración internacional"),
+        (
+            "PE",
+            "Prestación Económica",
+            "Personal acogido a prestación económica",
+        ),
+        (
+            "PS",
+            "Prestación Social",
+            "Personal acogido a prestación social",
+        ),
+        ("SB", "Subsidio", "Personal acogido a subsidio salarial"),
+        ("PJ", "Peritaje", "Personal en proceso de peritaje médico"),
+        (
+            "LS",
+            "Licencia sin Sueldo",
+            "Personal con licencia sin sueldo",
+        ),
     ]
     .iter()
     .enumerate()
@@ -1863,27 +2769,9 @@ fn seed_default_schema_and_catalogs(conn: &Connection) -> RhResult<()> {
         let id = format!("vin-{code}");
         let ord = (idx as i64 + 1) * 10;
         conn.execute(
-            "INSERT OR IGNORE INTO catalogs (id, catalog_key, code, label, sort_order, active)
-             VALUES (?1, 'vinculos', ?2, ?3, ?4, 1)",
-            params![id, code, label, ord],
-        )?;
-    }
-
-    for (idx, (code, label)) in [
-        ("PL", "Plantilla"),
-        ("PM", "Pluriempleo"),
-        ("CD", "Contrato Determinado"),
-        ("RES", "Reserva"),
-    ]
-    .iter()
-    .enumerate()
-    {
-        let id = format!("plz-{code}");
-        let ord = (idx as i64 + 1) * 10;
-        conn.execute(
-            "INSERT OR IGNORE INTO catalogs (id, catalog_key, code, label, sort_order, active)
-             VALUES (?1, 'plazas', ?2, ?3, ?4, 1)",
-            params![id, code, label, ord],
+            "INSERT OR IGNORE INTO catalogs (id, catalog_key, code, label, sort_order, active, description)
+             VALUES (?1, 'vinculos', ?2, ?3, ?4, 1, ?5)",
+            params![id, code, label, ord, desc],
         )?;
     }
 
@@ -1936,6 +2824,22 @@ fn verify_backup_schema_and_fks(conn: &Connection) -> RhResult<()> {
                     "Falta la columna obligatoria '{col}' en la tabla '{table}' del respaldo."
                 );
                 return Err(RhError::BackupFailed(msg));
+            }
+        }
+    }
+
+    if version >= 12 {
+        for (table, cols) in [
+            ("worker_amounts", &["worker_id", "column_key", "amount_cents"][..]),
+            ("worker_work_history", &["id", "ci", "fecha_inicio"][..]),
+        ] {
+            for col in cols {
+                if !has_column(conn, table, col)? {
+                    let msg = format!(
+                        "Falta la columna obligatoria '{col}' en la tabla '{table}' del respaldo."
+                    );
+                    return Err(RhError::BackupFailed(msg));
+                }
             }
         }
     }

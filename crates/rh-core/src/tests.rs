@@ -1,10 +1,14 @@
 use calamine::Data;
-use rusqlite::Connection;
+use chrono::NaiveDate;
+use rusqlite::{params, Connection};
 use std::collections::BTreeMap;
 use std::fs;
 use uuid::Uuid;
 
-use crate::audit::{audit_month_workers, save_audit_items, update_audit_status};
+use crate::audit::{
+    audit_month_workers, compute_res17_antiguedad_cents, compute_work_history_summary_as_of,
+    list_audit_items, save_audit_items, update_audit_status,
+};
 use crate::auth::{
     admin_reset_user_password, admin_save_user, bootstrap_admin, change_password,
     clear_user_notifications, get_system_ui_settings, list_auth_audit_logs, list_login_profiles,
@@ -29,17 +33,18 @@ use crate::models::{
     AdminUserSaveInput, ApprovedPosition, AuditItem, AuditSeverity, AuditStatus, CatalogItem,
     DashboardFilter, DashboardWidget, ExportScope, FieldType, ImportExecutionOptions,
     ImportSheetMapping, Role, SalaryScale, SchemaColumn, SystemUiSettings, WindowStateConfig,
-    WorkerQuery, WorkerRecord, ESTAMENTOS,
+    WorkHistoryPeriod, WorkerQuery, WorkerRecord, ESTAMENTOS,
 };
 use crate::money::MoneyCents;
 use crate::service::{
     apply_salary_scales_to_open_months, clear_month_with_backup, compare_months,
     compute_dashboard_summary, copy_month, create_empty_month, delete_catalog_item,
-    delete_month_with_backup, delete_schema_column, delete_workers,
-    get_approved_positions_overview, get_catalogs, get_schema, get_window_state,
-    list_workers_paginated, parse_worker_fields_json, resequence_card_ids_for_year,
-    reset_database_with_backup, save_approved_position, save_catalog_item, save_dashboard_widgets,
-    save_salary_scale, save_schema_column, save_window_state, save_worker, set_month_closed,
+    delete_month_with_backup, delete_schema_column, delete_work_history_period, delete_workers,
+    get_approved_positions_overview, get_catalogs, get_salary_scales, get_schema,
+    get_window_state, get_work_history_summary, list_workers_paginated, load_month_workers,
+    parse_worker_fields_json, resequence_card_ids_for_year, reset_database_with_backup,
+    save_approved_position, save_catalog_item, save_dashboard_widgets, save_salary_scale,
+    save_schema_column, save_window_state, save_work_history_period, save_worker, set_month_closed,
 };
 use rust_xlsxwriter::Workbook;
 
@@ -840,8 +845,8 @@ fn worker_edit_preserves_untouched_fields_and_validates_types() {
         Some("2025-01-20")
     );
     assert_eq!(
-        res.fields.get("antig_anios").and_then(|v| v.as_i64()),
-        Some(11)
+        res.fields.get("antig_anios").and_then(|v| v.as_str()),
+        Some("11")
     );
 
     // Fecha inválida debe rechazarse
@@ -3112,4 +3117,407 @@ fn test_v11_legacy_index_repair_resequence_and_copy_month_contacts() {
     assert_eq!(copied[0].direccion, "Calle Real #22");
     assert_eq!(copied[1].direccion, "Calle Real #22");
     assert_ne!(copied[0].id_tarjeta, copied[1].id_tarjeta);
+}
+
+#[test]
+fn test_v12_migration_optimizations_fks_and_invariants() {
+    let tmp_dir = std::env::temp_dir().join(format!("rh_v12_{}", Uuid::new_v4()));
+    fs::create_dir_all(&tmp_dir).unwrap();
+    let db_path = tmp_dir.join("v12.sqlite");
+
+    // 1. Inicializar una base, degradarla a esquema tipo v11 con datos heredados
+    //    y reabrir mediante open_database para probar respaldo previo + migración v12.
+    {
+        let mut conn = open_database(&db_path).unwrap();
+        let admin = bootstrap_admin(&mut conn, "adm_v12", "Admin V12", "ClaveSegura2025")
+            .unwrap()
+            .session
+            .user;
+        save_system_ui_settings(
+            &conn,
+            &admin,
+            SystemUiSettings {
+                login_picker_enabled: true,
+                show_avatars_in_login: true,
+                institution_name: "Plantilla Hospitalaria".into(),
+            },
+        )
+        .unwrap();
+
+        let m = create_empty_month(&conn, &admin, "2026-01", "Enero 2026").unwrap();
+        let mut w = sample_worker(
+            "w-v12-1",
+            &m.month_id,
+            "89010112345",
+            "Plantilla",
+            "Plantilla",
+        );
+        w.fields.insert("sal_escala".into(), serde_json::json!(441_000));
+        w.fields.insert("sium".into(), serde_json::json!(0));
+        save_worker(&mut conn, &admin, w).unwrap();
+
+        // Simular estado v11 antes de v12: restaurar g_elec, plazas y schema_migrations=11.
+        conn.execute_batch(
+            "DROP TABLE IF EXISTS worker_amounts;
+             DROP TABLE IF EXISTS worker_work_history;
+             DELETE FROM schema_migrations WHERE version >= 12;
+             INSERT OR IGNORE INTO schema_columns (
+                 key, label, field_type, note, sort_order, visible, sums_to_total,
+                 excel_col, required, unique_in_month, catalog_key, width,
+                 exportable, locked_base
+             ) VALUES (
+                 'g_elec', 'G. ELEC', 'money', 'Legacy', 230, 0, 1,
+                 'W', 0, 0, NULL, 100, 1, 1
+             );
+             INSERT OR IGNORE INTO catalogs (
+                 id, catalog_key, code, label, sort_order, active, description, alt_name
+             ) VALUES ('plz-1', 'plazas', 'PLZ', 'Plantilla', 10, 1, '', '');
+             CREATE TABLE workers_legacy (
+                 id TEXT PRIMARY KEY,
+                 month_id TEXT NOT NULL,
+                 row_order INTEGER NOT NULL DEFAULT 0,
+                 id_tarjeta INTEGER,
+                 estamento TEXT NOT NULL,
+                 nombre TEXT NOT NULL,
+                 categoria TEXT NOT NULL DEFAULT '',
+                 grupo TEXT NOT NULL DEFAULT '',
+                 ci TEXT NOT NULL,
+                 plaza TEXT NOT NULL DEFAULT 'Plantilla',
+                 cargo TEXT NOT NULL DEFAULT '',
+                 vinculo TEXT NOT NULL DEFAULT 'Plantilla',
+                 plaza_ocupada INTEGER NOT NULL DEFAULT 1,
+                 en_mision INTEGER NOT NULL DEFAULT 0,
+                 es_cuadro INTEGER NOT NULL DEFAULT 0,
+                 certificado_medico INTEGER NOT NULL DEFAULT 0,
+                 licencia_maternidad INTEGER NOT NULL DEFAULT 0,
+                 excel_total_cents INTEGER,
+                 fields_json TEXT NOT NULL DEFAULT '{}',
+                 calculated_total_cents INTEGER NOT NULL DEFAULT 0,
+                 updated_at TEXT NOT NULL,
+                 direccion TEXT NOT NULL DEFAULT '',
+                 movil_1 TEXT NOT NULL DEFAULT '',
+                 movil_2 TEXT NOT NULL DEFAULT '',
+                 telefono_fijo TEXT NOT NULL DEFAULT '',
+                 photo_data TEXT
+             );
+             INSERT INTO workers_legacy
+             SELECT id, month_id, row_order, id_tarjeta, estamento, nombre, categoria, grupo,
+                    ci, plaza, cargo, vinculo, plaza_ocupada, en_mision, es_cuadro,
+                    certificado_medico, licencia_maternidad, excel_total_cents,
+                    '{\"sal_escala\":441000,\"g_elec\":10000}',
+                    451000, updated_at, direccion, movil_1, movil_2, telefono_fijo, photo_data
+             FROM workers;
+             DROP TABLE workers;
+             ALTER TABLE workers_legacy RENAME TO workers;",
+        )
+        .unwrap();
+    }
+
+    let conn = open_database(&db_path).unwrap();
+    let ver: i64 = conn
+        .query_row(
+            "SELECT MAX(version) FROM schema_migrations",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(ver, CURRENT_SCHEMA_VERSION);
+    assert!(!list_backups(&conn).unwrap().is_empty());
+
+    let ui = get_system_ui_settings(&conn).unwrap();
+    assert_eq!(ui.institution_name, "Gestión Integral de Recursos Humanos");
+
+    let schema = get_schema(&conn).unwrap();
+    assert!(!schema.iter().any(|c| c.key == "g_elec"));
+    assert!(schema.iter().any(|c| c.key == "cat_docente_b"));
+    assert!(schema.iter().any(|c| c.key == "cat_docente_c"));
+    assert!(schema.iter().any(|c| c.key == "vac_acumuladas"));
+    let antig_col = schema.iter().find(|c| c.key == "antig_anios").unwrap();
+    assert_eq!(antig_col.field_type, FieldType::Text);
+    assert_eq!(antig_col.format.as_deref(), Some("años.meses"));
+
+    let catalogs = get_catalogs(&conn).unwrap();
+    assert!(!catalogs.iter().any(|c| c.catalog_key == "plazas"));
+    for req_vin in [
+        "Prestación Económica",
+        "Prestación Social",
+        "Subsidio",
+        "Peritaje",
+        "Licencia sin Sueldo",
+    ] {
+        assert!(
+            catalogs
+                .iter()
+                .any(|c| c.catalog_key == "vinculos" && c.label == req_vin),
+            "Falta situación laboral '{req_vin}'"
+        );
+    }
+
+    let scales = get_salary_scales(&conn).unwrap();
+    assert_eq!(scales.len(), 32);
+    assert_eq!(scales[0].grupo, "I");
+    assert_eq!(scales[31].grupo, "XXXII");
+
+    // Verificar importes fuera de fields_json en worker_amounts, FKs y total descontado G. ELEC.
+    let (fields_json, calc_cents, area_fk, grp_fk): (
+        String,
+        i64,
+        Option<String>,
+        Option<String>,
+    ) = conn
+        .query_row(
+            "SELECT fields_json, calculated_total_cents, area_catalog_id, grupo_scale_id
+             FROM workers WHERE id = 'w-v12-1'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .unwrap();
+    assert_eq!(calc_cents, 441_000);
+    assert!(!fields_json.contains("sal_escala"));
+    assert!(!fields_json.contains("g_elec"));
+    assert!(area_fk.is_some());
+    assert_eq!(grp_fk.as_deref(), Some("XV"));
+
+    let amount_cents: i64 = conn
+        .query_row(
+            "SELECT amount_cents FROM worker_amounts
+             WHERE worker_id = 'w-v12-1' AND column_key = 'sal_escala'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(amount_cents, 441_000);
+
+    for idx_name in [
+        "idx_catalogs_key_code",
+        "idx_workers_month_estamento",
+        "idx_workers_month_vinculo",
+        "idx_workers_month_categoria",
+        "idx_audit_month_status",
+    ] {
+        let cnt: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = ?1",
+                params![idx_name],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(cnt, 1, "Falta índice '{idx_name}'");
+    }
+
+    let mut fk_stmt = conn.prepare("PRAGMA foreign_key_check;").unwrap();
+    assert!(fk_stmt.query_map([], |_| Ok(())).unwrap().next().is_none());
+
+    drop(fk_stmt);
+    drop(conn);
+    let _ = fs::remove_dir_all(&tmp_dir);
+}
+
+#[test]
+fn test_work_history_interval_merging_and_open_month_sync() {
+    let as_of = NaiveDate::from_ymd_opt(2026, 6, 1).unwrap();
+    let overlapping = vec![
+        WorkHistoryPeriod {
+            id: "wh-1".into(),
+            ci: "85050512345".into(),
+            fecha_inicio: "2015-01-01".into(),
+            fecha_fin: Some("2020-06-30".into()),
+            entidad: "Policlínico Sur".into(),
+            cargo: "Médico".into(),
+            created_at: String::new(),
+            updated_at: String::new(),
+        },
+        WorkHistoryPeriod {
+            id: "wh-2".into(),
+            ci: "85050512345".into(),
+            fecha_inicio: "2019-07-01".into(),
+            fecha_fin: Some("2025-12-31".into()),
+            entidad: "Hospital Docente".into(),
+            cargo: "Especialista".into(),
+            created_at: String::new(),
+            updated_at: String::new(),
+        },
+    ];
+    let merged = compute_work_history_summary_as_of("85050512345", &overlapping, as_of).unwrap();
+    assert_eq!(merged.total_years, 11);
+    assert_eq!(merged.total_months, 0);
+    assert_eq!(merged.formatted_years_months, "11.00");
+
+    let mut conn = Connection::open_in_memory().unwrap();
+    run_migrations(&conn).unwrap();
+    let admin = bootstrap_admin(&mut conn, "adm_wh", "Admin WH", "ClaveSegura2025")
+        .unwrap()
+        .session
+        .user;
+
+    let m_closed = create_empty_month(&conn, &admin, "2026-01", "Enero 2026").unwrap();
+    let mut w_closed = sample_worker(
+        "wh-w1",
+        &m_closed.month_id,
+        "85050512345",
+        "Plantilla",
+        "Plantilla",
+    );
+    w_closed
+        .fields
+        .insert("antig_anios".into(), serde_json::json!("3.00"));
+    save_worker(&mut conn, &admin, w_closed).unwrap();
+    set_month_closed(&conn, &admin, &m_closed.month_id, true).unwrap();
+
+    let m_open = create_empty_month(&conn, &admin, "2026-02", "Febrero 2026").unwrap();
+    let w_open = sample_worker(
+        "wh-w2",
+        &m_open.month_id,
+        "85050512345",
+        "Plantilla",
+        "Plantilla",
+    );
+    save_worker(&mut conn, &admin, w_open).unwrap();
+
+    // Fecha de fin anterior al inicio debe rechazarse.
+    let bad_period = WorkHistoryPeriod {
+        id: String::new(),
+        ci: "85050512345".into(),
+        fecha_inicio: "2020-05-10".into(),
+        fecha_fin: Some("2020-05-01".into()),
+        entidad: "Centro Inválido".into(),
+        cargo: String::new(),
+        created_at: String::new(),
+        updated_at: String::new(),
+    };
+    assert!(matches!(
+        save_work_history_period(&mut conn, &admin, bad_period),
+        Err(RhError::Validation(_))
+    ));
+
+    // Guardar periodo activo sin fecha_fin actualiza el mes abierto sin alterar el cerrado.
+    let active_period = WorkHistoryPeriod {
+        id: "wh-live".into(),
+        ci: "85050512345".into(),
+        fecha_inicio: "2010-01-01".into(),
+        fecha_fin: None,
+        entidad: "Hospital Provincial".into(),
+        cargo: "Médico".into(),
+        created_at: String::new(),
+        updated_at: String::new(),
+    };
+    let summary = save_work_history_period(&mut conn, &admin, active_period).unwrap();
+    assert!(summary.total_years >= 15);
+    assert_eq!(get_work_history_summary(&conn, "85050512345").unwrap().periods.len(), 1);
+
+    let open_workers = load_month_workers(&conn, &m_open.month_id).unwrap();
+    assert_eq!(
+        open_workers[0].fields.get("antig_anios").and_then(|v| v.as_str()),
+        Some(summary.formatted_years_months.as_str())
+    );
+    let closed_workers = load_month_workers(&conn, &m_closed.month_id).unwrap();
+    assert_eq!(
+        closed_workers[0].fields.get("antig_anios").and_then(|v| v.as_str()),
+        Some("3.00")
+    );
+
+    let after_del =
+        delete_work_history_period(&mut conn, &admin, "wh-live", "85050512345").unwrap();
+    assert!(after_del.periods.is_empty());
+}
+
+#[test]
+fn test_res17_2026_antiguedad_tiers_and_manual_override_audit() {
+    let mut salud = sample_worker("r17-1", "m1", "85010112345", "Plantilla", "Plantilla");
+    salud.categoria = "T".into();
+    assert_eq!(compute_res17_antiguedad_cents(&salud, 4), 0);
+    assert_eq!(compute_res17_antiguedad_cents(&salud, 5), 100_000);
+    assert_eq!(compute_res17_antiguedad_cents(&salud, 10), 140_000);
+    assert_eq!(compute_res17_antiguedad_cents(&salud, 15), 180_000);
+    assert_eq!(compute_res17_antiguedad_cents(&salud, 20), 220_000);
+    assert_eq!(compute_res17_antiguedad_cents(&salud, 25), 260_000);
+    assert_eq!(compute_res17_antiguedad_cents(&salud, 30), 300_000);
+    assert_eq!(compute_res17_antiguedad_cents(&salud, 32), 340_000);
+    assert_eq!(compute_res17_antiguedad_cents(&salud, 34), 380_000);
+
+    let mut op = salud.clone();
+    op.categoria = "O".into();
+    assert_eq!(compute_res17_antiguedad_cents(&op, 4), 0);
+    assert_eq!(compute_res17_antiguedad_cents(&op, 5), 50_000);
+    assert_eq!(compute_res17_antiguedad_cents(&op, 10), 70_000);
+    assert_eq!(compute_res17_antiguedad_cents(&op, 15), 90_000);
+    assert_eq!(compute_res17_antiguedad_cents(&op, 20), 110_000);
+    assert_eq!(compute_res17_antiguedad_cents(&op, 25), 130_000);
+    assert_eq!(compute_res17_antiguedad_cents(&op, 30), 150_000);
+    assert_eq!(compute_res17_antiguedad_cents(&op, 32), 170_000);
+
+    let mut oficina = salud.clone();
+    oficina.categoria = "A".into();
+    assert_eq!(compute_res17_antiguedad_cents(&oficina, 20), 0);
+
+    let non_propios = [
+        "Pluriempleo",
+        "Contrato Determinado",
+        "Misión",
+        "Prestación Económica",
+    ];
+    for non_propio in non_propios {
+        let mut np = salud.clone();
+        np.vinculo = non_propio.into();
+        assert_eq!(compute_res17_antiguedad_cents(&np, 20), 0);
+    }
+
+    let mut vacante = salud.clone();
+    vacante.plaza_ocupada = false;
+    assert_eq!(compute_res17_antiguedad_cents(&vacante, 20), 0);
+
+    // Edición manual conservada sin sobrescribir y marcada en auditoría.
+    let mut conn = Connection::open_in_memory().unwrap();
+    run_migrations(&conn).unwrap();
+    let admin = bootstrap_admin(&mut conn, "adm_r17", "Admin R17", "ClaveSegura2025")
+        .unwrap()
+        .session
+        .user;
+    let m = create_empty_month(&conn, &admin, "2026-03", "Marzo 2026").unwrap();
+
+    save_work_history_period(
+        &mut conn,
+        &admin,
+        WorkHistoryPeriod {
+            id: "wh-r17".into(),
+            ci: "85010112345".into(),
+            fecha_inicio: "2010-01-01".into(),
+            fecha_fin: Some("2020-06-01".into()),
+            entidad: "Policlínico Este".into(),
+            cargo: "Médico".into(),
+            created_at: String::new(),
+            updated_at: String::new(),
+        },
+    )
+    .unwrap();
+
+    let mut w = sample_worker("r17-w", &m.month_id, "85010112345", "Plantilla", "Plantilla");
+    w.fields.insert("antiguedad".into(), serde_json::json!(90_000));
+    let saved = save_worker(&mut conn, &admin, w).unwrap();
+    assert_eq!(
+        saved.fields.get("antiguedad").and_then(|v| v.as_i64()),
+        Some(90_000)
+    );
+
+    let items = list_audit_items(&conn, Some(&m.month_id)).unwrap();
+    let mismatch = items
+        .iter()
+        .find(|a| a.kind == "antiguedad_mismatch" && a.status == AuditStatus::Open)
+        .expect("Debe existir hallazgo antiguedad_mismatch");
+    assert_eq!(mismatch.suggested_value.as_deref(), Some("1.400,00"));
+
+    let applied = update_audit_status(
+        &mut conn,
+        &admin,
+        &[mismatch.id.clone()],
+        AuditStatus::Applied,
+    )
+    .unwrap();
+    assert_eq!(applied.applied_count, 1);
+
+    let refreshed = load_month_workers(&conn, &m.month_id).unwrap();
+    assert_eq!(
+        refreshed[0].fields.get("antiguedad").and_then(|v| v.as_i64()),
+        Some(140_000)
+    );
 }

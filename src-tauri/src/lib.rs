@@ -30,7 +30,8 @@ use rh_core::models::{
     ImportSummary, LoginUserProfile, MonthRecord, PasswordResetResult, ReportTemplate,
     RestoreBackupResult, Role, SalaryScale, SchemaColumn, SessionInfo, SheetPreview,
     SystemUiSettings, UserAccount, UserNotification, VacationPlan, VacationRecord,
-    WindowStateConfig, WorkerExtraProfile, WorkerPageResult, WorkerQuery, WorkerRecord,
+    WindowStateConfig, WorkHistoryPeriod, WorkHistorySummary, WorkerExtraProfile,
+    WorkerPageResult, WorkerQuery, WorkerRecord,
 };
 use rh_core::pdf::build_report_pdf;
 use rh_core::service::{
@@ -38,14 +39,14 @@ use rh_core::service::{
     compare_months_from_db, compute_dashboard_summary, copy_month, create_empty_month,
     delete_approved_position, delete_catalog_item, delete_month_with_backup,
     delete_report_template, delete_schema_column, delete_vacacion, delete_vacacion_plan,
-    delete_workers, get_approved_positions_overview, get_catalog_usage, get_catalogs,
-    get_dashboard_widgets, get_salary_scales, get_schema, get_window_state,
-    list_approved_positions, list_months, list_report_templates, list_vacacion_planes,
-    list_vacaciones, list_worker_extra_profiles, list_workers_paginated,
-    resequence_card_ids_for_year, reset_database_with_backup, save_approved_position,
-    save_catalog_item, save_dashboard_widgets, save_report_template, save_salary_scale,
-    save_schema_column, save_vacacion, save_vacacion_plan, save_window_state, save_worker,
-    save_worker_extra_profile, set_month_closed,
+    delete_work_history_period, delete_workers, get_approved_positions_overview,
+    get_catalog_usage, get_catalogs, get_dashboard_widgets, get_salary_scales, get_schema,
+    get_window_state, get_work_history_summary, list_approved_positions, list_months,
+    list_report_templates, list_vacacion_planes, list_vacaciones, list_worker_extra_profiles,
+    list_workers_paginated, resequence_card_ids_for_year, reset_database_with_backup,
+    save_approved_position, save_catalog_item, save_dashboard_widgets, save_report_template,
+    save_salary_scale, save_schema_column, save_vacacion, save_vacacion_plan, save_window_state,
+    save_work_history_period, save_worker, save_worker_extra_profile, set_month_closed,
 };
 use rusqlite::Connection;
 use tauri::{Manager, PhysicalPosition, PhysicalSize, Position, Size, State, WindowEvent};
@@ -401,6 +402,40 @@ async fn cmd_delete_month(
     })
     .await
     .map_err(join_err)?
+}
+
+#[tauri::command]
+fn cmd_get_work_history_summary(
+    state: State<'_, AppState>,
+    ci: String,
+    token: Option<String>,
+) -> Result<WorkHistorySummary, ErrorPayload> {
+    let conn = lock_conn(&state)?;
+    let _actor = require_session(&conn, token)?;
+    get_work_history_summary(&conn, &ci).map_err(map_err)
+}
+
+#[tauri::command]
+fn cmd_save_work_history_period(
+    state: State<'_, AppState>,
+    period: WorkHistoryPeriod,
+    token: Option<String>,
+) -> Result<WorkHistorySummary, ErrorPayload> {
+    let mut conn = lock_conn(&state)?;
+    let actor = require_session(&conn, token)?;
+    save_work_history_period(&mut conn, &actor, period).map_err(map_err)
+}
+
+#[tauri::command]
+fn cmd_delete_work_history_period(
+    state: State<'_, AppState>,
+    id: String,
+    ci: String,
+    token: Option<String>,
+) -> Result<WorkHistorySummary, ErrorPayload> {
+    let mut conn = lock_conn(&state)?;
+    let actor = require_session(&conn, token)?;
+    delete_work_history_period(&mut conn, &actor, &id, &ci).map_err(map_err)
 }
 
 #[tauri::command]
@@ -1404,6 +1439,9 @@ pub fn run() {
             cmd_delete_vacacion_plan,
             cmd_list_worker_extra_profiles,
             cmd_save_worker_extra_profile,
+            cmd_get_work_history_summary,
+            cmd_save_work_history_period,
+            cmd_delete_work_history_period,
             cmd_list_report_templates,
             cmd_save_report_template,
             cmd_delete_report_template,

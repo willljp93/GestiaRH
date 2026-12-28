@@ -18,6 +18,7 @@ import {
   DEFAULT_SALARY_SCALES,
   DEFAULT_SCHEMA_COLUMNS,
   DEFAULT_SYSTEM_UI_SETTINGS,
+  DEFAULT_WORK_HISTORY,
 } from './mockData';
 import type {
   AdminUserSaveInput,
@@ -62,6 +63,8 @@ import type {
   SystemUiSettings,
   UserAccount,
   UserNotification,
+  WorkHistoryPeriod,
+  WorkHistorySummary,
   WorkerPageResult,
   WorkerQuery,
   WorkerRecord,
@@ -73,7 +76,7 @@ import { useAppStore } from '../store/useAppStore';
 export const IS_TAURI_RUNTIME =
   typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 
-const STORAGE_KEY = 'rh_salud_preview_state_v4';
+const STORAGE_KEY = 'rh_salud_preview_state_v5';
 
 interface PreviewDatabase {
   users: UserAccount[];
@@ -87,6 +90,7 @@ interface PreviewDatabase {
   auditItems: AuditItem[];
   dashboardWidgets: DashboardWidget[];
   backups: BackupInfo[];
+  workHistory: WorkHistoryPeriod[];
 }
 
 interface TauriErrorShape {
@@ -153,6 +157,7 @@ function createFreshPreviewDb(): PreviewDatabase {
     auditItems: buildInitialAuditItems(workersByMonth),
     dashboardWidgets: structuredClone(DEFAULT_DASHBOARD_WIDGETS),
     backups: [],
+    workHistory: structuredClone(DEFAULT_WORK_HISTORY),
   };
 }
 
@@ -337,6 +342,158 @@ function computePreviewGroupSummaries(workers: WorkerRecord[], groupBy: string):
     }
     return a.label.localeCompare(b.label, 'es');
   });
+}
+
+function parseIsoDateUtc(raw: string | null | undefined): number | null {
+  const s = (raw ?? '').trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return null;
+  const [y, m, d] = s.split('-').map((n) => Number.parseInt(n, 10));
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  if (
+    dt.getUTCFullYear() !== y ||
+    dt.getUTCMonth() !== m - 1 ||
+    dt.getUTCDate() !== d
+  ) {
+    return null;
+  }
+  return dt.getTime();
+}
+
+function todayIsoDate(): string {
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+export function computePreviewWorkHistorySummary(
+  ci: string,
+  periods: WorkHistoryPeriod[],
+  asOfIso = todayIsoDate()
+): WorkHistorySummary {
+  const cleanCi = ci.trim();
+  const scoped = periods
+    .filter((p) => p.ci === cleanCi)
+    .sort((a, b) => a.fechaInicio.localeCompare(b.fechaInicio));
+  const asOfMs = parseIsoDateUtc(asOfIso) ?? Date.now();
+  const intervals: Array<[number, number]> = [];
+  for (const p of scoped) {
+    const startMs = parseIsoDateUtc(p.fechaInicio);
+    const endMs = p.fechaFin?.trim() ? parseIsoDateUtc(p.fechaFin) : asOfMs;
+    if (startMs === null || endMs === null || endMs < startMs) continue;
+    intervals.push([startMs, Math.min(endMs, asOfMs)]);
+  }
+  intervals.sort((a, b) => a[0] - b[0]);
+  const merged: Array<[number, number]> = [];
+  for (const [s, e] of intervals) {
+    if (merged.length === 0) {
+      merged.push([s, e]);
+    } else {
+      const last = merged[merged.length - 1];
+      if (s <= last[1] + 86400000) {
+        last[1] = Math.max(last[1], e);
+      } else {
+        merged.push([s, e]);
+      }
+    }
+  }
+  let totalMonthsSum = 0;
+  for (const [sMs, eMs] of merged) {
+    const s = new Date(sMs);
+    const eInclusive = new Date(eMs + 86400000);
+    let m =
+      (eInclusive.getUTCFullYear() - s.getUTCFullYear()) * 12 +
+      (eInclusive.getUTCMonth() - s.getUTCMonth());
+    if (eInclusive.getUTCDate() < s.getUTCDate()) {
+      m = Math.max(0, m - 1);
+    }
+    const anchor = new Date(Date.UTC(s.getUTCFullYear(), s.getUTCMonth() + m, s.getUTCDate()));
+    const remDays = Math.max(0, Math.round((eInclusive.getTime() - anchor.getTime()) / 86400000));
+    totalMonthsSum += m + Math.floor(remDays / 30);
+  }
+  const totalYears = Math.floor(totalMonthsSum / 12);
+  const totalMonths = totalMonthsSum % 12;
+  const formattedYearsMonths = `${totalYears}.${String(totalMonths).padStart(2, '0')}`;
+  const yearTxt = totalYears === 1 ? '1 año' : `${totalYears} años`;
+  const monthTxt = totalMonths === 1 ? '1 mes' : `${totalMonths} meses`;
+  const tooltip =
+    scoped.length === 0
+      ? 'Sin períodos laborales registrados'
+      : `${yearTxt} y ${monthTxt} acumulados (${scoped.length} período(s) en historial)`;
+  return {
+    ci: cleanCi,
+    periods: scoped,
+    totalYears,
+    totalMonths,
+    formattedYearsMonths,
+    tooltip,
+  };
+}
+
+export function computePreviewRes17BonusCents(worker: WorkerRecord, years: number): number {
+  if (!worker.plazaOcupada) return 0;
+  const vinc = worker.vinculo.trim().toLowerCase();
+  const isPropio =
+    vinc === 'plantilla' ||
+    vinc === 'misión' ||
+    vinc === 'mision' ||
+    vinc.includes('prestación') ||
+    vinc.includes('prestacion') ||
+    vinc === 'subsidio' ||
+    vinc === 'peritaje' ||
+    vinc.includes('licencia sin sueldo') ||
+    vinc.includes('cert');
+  if (!isPropio) return 0;
+  const cat = worker.categoria.trim().toUpperCase();
+  const area = worker.estamento.trim().toLowerCase();
+  if (cat === 'A' || area.includes('administrativ') || area.includes('oficina')) {
+    return 0;
+  }
+  const isOpServ =
+    cat === 'O' || cat === 'S' || area.includes('operario') || area.includes('servicio');
+  if (years < 5) return 0;
+  const step = Math.min(5, Math.floor((years - 5) / 5));
+  const extraSteps = years >= 30 ? Math.floor((years - 30) / 2) : 0;
+  if (isOpServ) {
+    const baseCup = [500, 700, 900, 1100, 1300, 1500][step] ?? 1500;
+    return (baseCup + extraSteps * 200) * 100;
+  }
+  const baseCup = [1000, 1400, 1800, 2200, 2600, 3000][step] ?? 3000;
+  return (baseCup + extraSteps * 400) * 100;
+}
+
+function syncPreviewAntigAuditForWorker(
+  db: PreviewDatabase,
+  worker: WorkerRecord
+): void {
+  db.auditItems = db.auditItems.filter(
+    (a) => !(a.workerId === worker.id && a.kind === 'antiguedad_mismatch')
+  );
+  if (!worker.plazaOcupada || !worker.ci.trim()) return;
+  const summary = computePreviewWorkHistorySummary(worker.ci, db.workHistory);
+  worker.fields.antig_anios = summary.formattedYearsMonths;
+  if (summary.periods.length === 0) return;
+  const expectedCents = computePreviewRes17BonusCents(worker, summary.totalYears);
+  const actualCents =
+    typeof worker.fields.antiguedad === 'number' ? Math.round(worker.fields.antiguedad) : 0;
+  if (expectedCents !== actualCents) {
+    db.auditItems.unshift({
+      id: `aud-antig-${worker.id}`,
+      monthId: worker.monthId,
+      workerId: worker.id,
+      workerName: worker.nombre,
+      ci: worker.ci,
+      kind: 'antiguedad_mismatch',
+      severity: 'warning',
+      message: `Antigüedad manual (${(actualCents / 100).toFixed(2)} CUP) difiere de Res. 17/2026 MTSS (${(expectedCents / 100).toFixed(2)} CUP para ${summary.formattedYearsMonths} años).`,
+      fieldKey: 'antiguedad',
+      currentValue: `${(actualCents / 100).toFixed(2)}`,
+      suggestedValue: `${(expectedCents / 100).toFixed(2)}`,
+      status: 'open',
+      createdAt: new Date().toISOString(),
+    });
+  }
 }
 
 export const dataAdapter = {
@@ -873,17 +1030,26 @@ export const dataAdapter = {
       nextCardId = maxCid + 1;
     }
 
-    const calculatedTotalCents = computeWorkerTotalCents(worker.fields, db.schema);
+    const cleanFields = { ...worker.fields };
+    delete cleanFields.g_elec;
     const saved: WorkerRecord = {
       ...worker,
       ci: cleanCi,
       idTarjeta: nextCardId,
       nombre: worker.plazaOcupada ? worker.nombre.trim() : worker.nombre.trim() || 'Vacante',
       plaza: cleanPlaza,
+      fields: cleanFields,
       id: worker.id || uid('w'),
-      calculatedTotalCents,
+      calculatedTotalCents: 0,
       updatedAt: new Date().toISOString(),
     };
+    if (cleanCi && saved.plazaOcupada) {
+      const summary = computePreviewWorkHistorySummary(cleanCi, db.workHistory);
+      saved.fields.antig_anios = summary.formattedYearsMonths;
+    } else if (!saved.plazaOcupada) {
+      saved.fields.antig_anios = '0.00';
+    }
+    saved.calculatedTotalCents = computeWorkerTotalCents(saved.fields, db.schema);
 
     const idx = list.findIndex((w) => w.id === saved.id);
     if (idx >= 0) {
@@ -893,6 +1059,7 @@ export const dataAdapter = {
       list.push(saved);
     }
     db.workersByMonth[worker.monthId] = list;
+    syncPreviewAntigAuditForWorker(db, saved);
     // En vista previa, sincroniza foto y contacto entre meses para el mismo carné.
     if (cleanCi && (saved.plazaOcupada || saved.vinculo === 'Pluriempleo')) {
       for (const rows of Object.values(db.workersByMonth)) {
@@ -1226,10 +1393,12 @@ export const dataAdapter = {
       throw new Error('«Cuadros» ya no es un Área; se registra con el indicador Sí/No en cada trabajador.');
     }
     const idx = db.catalogs.findIndex((c) => c.id === item.id);
+    const cleanCatalogItem: CatalogItem =
+      item.catalogKey === 'cargos' ? { ...item, active: true } : item;
     if (idx >= 0) {
       const prev = db.catalogs[idx];
-      const nextLabel = item.label.trim();
-      const nextCode = item.code.trim();
+      const nextLabel = cleanCatalogItem.label.trim();
+      const nextCode = cleanCatalogItem.code.trim();
       const labelChanged = prev.label !== nextLabel;
       const codeChanged = prev.code !== nextCode;
       if (labelChanged || codeChanged) {
@@ -1274,9 +1443,14 @@ export const dataAdapter = {
           }
         }
       }
-      db.catalogs[idx] = { ...item, code: nextCode, label: nextLabel };
+      db.catalogs[idx] = { ...cleanCatalogItem, code: nextCode, label: nextLabel };
     } else {
-      db.catalogs.push({ ...item, id: uid('cat'), code: item.code.trim(), label: item.label.trim() });
+      db.catalogs.push({
+        ...cleanCatalogItem,
+        id: uid('cat'),
+        code: cleanCatalogItem.code.trim(),
+        label: cleanCatalogItem.label.trim(),
+      });
     }
     savePreviewDb(db);
     return db.catalogs;
@@ -1300,9 +1474,7 @@ export const dataAdapter = {
             ? 'grupo'
             : target.catalogKey === 'vinculos'
               ? 'vinculo'
-              : target.catalogKey === 'plazas'
-                ? 'plaza'
-                : 'cargo';
+              : 'cargo';
     const workersCount = Object.values(db.workersByMonth)
       .flat()
       .filter((w) => w[colField] === target.label || (target.code && w[colField] === target.code)).length;
@@ -1440,6 +1612,18 @@ export const dataAdapter = {
         item.status = 'applied';
         appliedCount++;
         outcomes.push({ id, status: 'applied', reason: 'Grupo actualizado.' });
+      } else if (item.fieldKey === 'antiguedad' && item.suggestedValue && item.suggestedValue.trim()) {
+        const parsedCup = Number.parseFloat(item.suggestedValue.trim().replace(',', '.'));
+        if (Number.isFinite(parsedCup) && parsedCup >= 0) {
+          w.fields.antiguedad = Math.round(parsedCup * 100);
+          w.calculatedTotalCents = computeWorkerTotalCents(w.fields, db.schema);
+          item.status = 'applied';
+          appliedCount++;
+          outcomes.push({ id, status: 'applied', reason: 'Bonificación de antigüedad aplicada.' });
+        } else {
+          notAppliedCount++;
+          outcomes.push({ id, status: 'not_applied', reason: 'Valor sugerido inválido.' });
+        }
       } else if (item.fieldKey === 'total_calculado') {
         w.excelTotalCents = w.calculatedTotalCents;
         item.status = 'applied';
@@ -2350,4 +2534,82 @@ export const dataAdapter = {
     localStorage.setItem('rh_salud_preview_report_templates', JSON.stringify(next));
     return next;
   },
+
+  // --- Historial laboral por persona ---
+  async getWorkHistorySummary(ci: string): Promise<WorkHistorySummary> {
+    if (IS_TAURI_RUNTIME) {
+      return tauriInvoke<WorkHistorySummary>('cmd_get_work_history_summary', { ci });
+    }
+    const db = loadPreviewDb();
+    return computePreviewWorkHistorySummary(ci, db.workHistory);
+  },
+
+  async saveWorkHistoryPeriod(period: WorkHistoryPeriod): Promise<WorkHistorySummary> {
+    if (IS_TAURI_RUNTIME) {
+      return tauriInvoke<WorkHistorySummary>('cmd_save_work_history_period', { period });
+    }
+    const cleanCi = period.ci.trim();
+    if (!isValidCi11(cleanCi)) {
+      throw new Error('Debe indicar un CI válido de 11 dígitos para guardar historial laboral.');
+    }
+    const startMs = parseIsoDateUtc(period.fechaInicio);
+    if (startMs === null) {
+      throw new Error('La fecha de inicio debe tener un formato válido (AAAA-MM-DD).');
+    }
+    const cleanFin = period.fechaFin?.trim() || null;
+    if (cleanFin) {
+      const endMs = parseIsoDateUtc(cleanFin);
+      if (endMs === null || endMs < startMs) {
+        throw new Error('La fecha de fin debe ser válida y posterior o igual a la de inicio.');
+      }
+    }
+    if (!period.entidad.trim()) {
+      throw new Error('Debe escribir el nombre de la entidad o centro laboral.');
+    }
+    const db = loadPreviewDb();
+    const now = new Date().toISOString();
+    const saved: WorkHistoryPeriod = {
+      ...period,
+      id: period.id.trim() || uid('wh'),
+      ci: cleanCi,
+      fechaInicio: period.fechaInicio.trim(),
+      fechaFin: cleanFin,
+      entidad: period.entidad.trim(),
+      cargo: period.cargo.trim(),
+      createdAt: period.createdAt ?? now,
+      updatedAt: now,
+    };
+    const idx = db.workHistory.findIndex((p) => p.id === saved.id);
+    if (idx >= 0) db.workHistory[idx] = saved;
+    else db.workHistory.push(saved);
+
+    for (const m of db.months.filter((m) => !m.closed)) {
+      for (const w of db.workersByMonth[m.monthId] ?? []) {
+        if (w.ci === cleanCi && w.plazaOcupada) {
+          syncPreviewAntigAuditForWorker(db, w);
+        }
+      }
+    }
+    savePreviewDb(db);
+    return computePreviewWorkHistorySummary(cleanCi, db.workHistory);
+  },
+
+  async deleteWorkHistoryPeriod(id: string, ci: string): Promise<WorkHistorySummary> {
+    if (IS_TAURI_RUNTIME) {
+      return tauriInvoke<WorkHistorySummary>('cmd_delete_work_history_period', { id, ci });
+    }
+    const db = loadPreviewDb();
+    db.workHistory = db.workHistory.filter((p) => p.id !== id);
+    const cleanCi = ci.trim();
+    for (const m of db.months.filter((m) => !m.closed)) {
+      for (const w of db.workersByMonth[m.monthId] ?? []) {
+        if (w.ci === cleanCi && w.plazaOcupada) {
+          syncPreviewAntigAuditForWorker(db, w);
+        }
+      }
+    }
+    savePreviewDb(db);
+    return computePreviewWorkHistorySummary(cleanCi, db.workHistory);
+  },
 };
+

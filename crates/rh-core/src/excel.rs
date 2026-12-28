@@ -7,7 +7,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use uuid::Uuid;
 
-use crate::audit::{audit_month_workers, save_audit_items};
+use crate::audit::{audit_month_workers, evaluate_worker_antiguedad_audit, save_audit_items};
 use crate::auth::{record_auth_audit, require_admin, require_can_export};
 use crate::ci::{normalize_grupo, validate_period, Ci11};
 use crate::db::{create_verified_backup, sha256_hex};
@@ -16,10 +16,13 @@ use crate::models::{
     AuditItem, AuditSeverity, AuditStatus, CatalogItem, ExcelDetectedColumn, ExcelDiffSummary,
     ExcelPreviewWorker, ExcelScaleDiff, ExcelScaleValueCount, ExcelSheetAnalysis, ExportScope,
     FieldType, ImportExecutionOptions, ImportSheetMapping, ImportSummary, MonthRecord,
-    SchemaColumn, SheetPreview, UserAccount, WorkerRecord, ESTAMENTOS,
+    SchemaColumn, SheetPreview, UserAccount, WorkHistoryPeriod, WorkerRecord, ESTAMENTOS,
 };
 use crate::money::MoneyCents;
-use crate::service::{get_catalogs, get_schema, list_months, load_month_workers};
+use crate::service::{
+    get_catalogs, get_schema, list_months, load_month_workers, load_work_history_periods,
+    resolve_worker_fk_ids, split_money_and_dynamic_fields, upsert_worker_amounts_tx,
+};
 
 pub const MAX_EXCEL_FILE_BYTES: u64 = 25 * 1024 * 1024;
 pub const MAX_EXCEL_SHEETS: usize = 20;
@@ -101,7 +104,6 @@ pub const MONEY_COLUMN_MAP: &[(usize, &str)] = &[
     (19, "as_doc"),
     (20, "pac_hosp"),
     (21, "c_espc"),
-    (22, "g_elec"),
     (23, "ptes_hosp_x"),
     (24, "guayabo"),
 ];
@@ -558,16 +560,16 @@ fn default_schema() -> Vec<SchemaColumn> {
 
 fn match_header_alias(norm: &str) -> Option<&'static str> {
     match norm {
-        "id tarjeta" | "id_tarjeta" | "tarjeta" | "no tarjeta" | "no. tarjeta" => {
+        "id" | "id tarjeta" | "id_tarjeta" | "tarjeta" | "no tarjeta" | "no. tarjeta" => {
             Some("id_tarjeta")
         }
         "nombre y apellidos" | "nombre" | "apellidos y nombre" => Some("nombre"),
         "cat." | "cat" | "categoria" => Some("categoria"),
-        "grupo" | "grupo escala" => Some("grupo"),
+        "grupo" | "grupo escala" | "grupo salarial" => Some("grupo"),
         "ci" | "carnet" | "carnet de identidad" => Some("ci"),
         "cargo actual" | "cargo" => Some("cargo"),
         "area" | "estamento" => Some("estamento"),
-        "vinculo" => Some("vinculo"),
+        "vinculo" | "situacion laboral" => Some("vinculo"),
         "plaza" => Some("plaza"),
         "cuadro" | "es cuadro" | "es_cuadro" => Some("es_cuadro"),
         "cert. medico" | "certificado medico" | "cert_medico" | "certificado_medico" => {
@@ -584,29 +586,57 @@ fn match_header_alias(norm: &str) -> Option<&'static str> {
         "sal. escala" | "sal escala" | "salario escala" | "sal_escala" => Some("sal_escala"),
         "antig. anos" | "antig anos" | "antiguedad anos" | "antig_anios" => Some("antig_anios"),
         "antiguedad" | "antig" => Some("antiguedad"),
-        "antiguedad 1" | "antig 1" | "antig_1" => Some("antig_1"),
-        "antiguedad 2" | "antig 2" | "antig_2" => Some("antig_2"),
-        "antiguedad 3" | "antig 3" | "antig_3" => Some("antig_3"),
-        "antiguedad 4" | "antig 4" | "antig_4" => Some("antig_4"),
-        "cond. laborables" | "cond laborables" | "condiciones laborables" | "cond_laborables" => {
-            Some("cond_laborables")
+        "antiguedad 1" | "antig 1" | "antig_1" | "cond. esp. 1" | "cond esp 1" => Some("antig_1"),
+        "antiguedad 2" | "antig 2" | "antig_2" | "cond. esp. 2" | "cond esp 2" => Some("antig_2"),
+        "antiguedad 3" | "antig 3" | "antig_3" | "cond. esp. gb" | "cond esp gb" => {
+            Some("antig_3")
         }
-        "cond. especiales" | "cond especiales" | "condiciones especiales" | "cond_especiales" => {
-            Some("cond_especiales")
-        }
+        "antiguedad 4" | "antig 4" | "antig_4" | "cond. esp. 3" | "cond esp 3" => Some("antig_4"),
+        "cond. laborables"
+        | "cond laborables"
+        | "condiciones laborables"
+        | "cond. lab"
+        | "cond lab"
+        | "cond_laborables" => Some("cond_laborables"),
+        "cond. especiales"
+        | "cond especiales"
+        | "condiciones especiales"
+        | "cond. esp"
+        | "cond esp"
+        | "cond_especiales" => Some("cond_especiales"),
         "sium" => Some("sium"),
         "maestria" => Some("maestria"),
-        "cat. docente" | "cat docente" | "categoria docente" | "cat_docente" => Some("cat_docente"),
+        "cat. docente"
+        | "cat docente"
+        | "cat. docente a"
+        | "cat docente a"
+        | "categoria docente"
+        | "cat_docente" => Some("cat_docente"),
+        "cat. docente b" | "cat docente b" | "cat_docente_b" => Some("cat_docente_b"),
+        "cat. docente c" | "cat docente c" | "cat_docente_c" => Some("cat_docente_c"),
         "provisional r" | "prov r" | "prov_r" => Some("prov_r"),
         "provisional s" | "prov s" | "prov_s" => Some("prov_s"),
         "a.s. doc" | "as doc" | "a s doc" | "as_doc" => Some("as_doc"),
-        "pac. hospitalizados" | "pac hospitalizados" | "pacientes hospitalizados" | "pac_hosp" => {
-            Some("pac_hosp")
-        }
+        "pac. hospitalizados"
+        | "pac hospitalizados"
+        | "pacientes hospitalizados"
+        | "pac. hosp."
+        | "pac. hosp"
+        | "pac hosp"
+        | "pac_hosp" => Some("pac_hosp"),
         "c. espc" | "c espc" | "c_espc" => Some("c_espc"),
-        "g. elec" | "g elec" | "g_elec" => Some("g_elec"),
-        "ptes. hosp (x)" | "ptes hosp (x)" | "ptes hosp x" | "ptes_hosp_x" => Some("ptes_hosp_x"),
+        "ptes. hosp (x)"
+        | "ptes hosp (x)"
+        | "ptes hosp x"
+        | "cond. esp. p. hosp."
+        | "cond. esp. p. hosp"
+        | "cond esp p hosp"
+        | "ptes_hosp_x" => Some("ptes_hosp_x"),
         "guayabo" => Some("guayabo"),
+        "vac. acumuladas"
+        | "vac acumuladas"
+        | "vacaciones acumuladas"
+        | "vac_acumuladas" => Some("vac_acumuladas"),
         "total a cobrar" | "total cobrar" | "total calculado" | "total_calculado" | "total" => {
             Some("total_calculado")
         }
@@ -2733,13 +2763,27 @@ fn upsert_catalog_entries_from_workers(
         }
     }
 
-    for (cat_key, code, label) in pairs {
+    for (cat_key, base_code, label) in pairs {
         let exists: i64 = tx.query_row(
             "SELECT COUNT(*) FROM catalogs WHERE catalog_key = ?1 AND lower(label) = lower(?2)",
             params![cat_key, label],
             |r| r.get(0),
         )?;
         if exists == 0 {
+            let mut code = base_code.clone();
+            let mut suffix = 2_usize;
+            loop {
+                let clash: i64 = tx.query_row(
+                    "SELECT COUNT(*) FROM catalogs WHERE catalog_key = ?1 AND code = ?2",
+                    params![cat_key, code],
+                    |r| r.get(0),
+                )?;
+                if clash == 0 {
+                    break;
+                }
+                code = format!("{base_code}-{suffix}");
+                suffix += 1;
+            }
             let id = format!("cat-{}", Uuid::new_v4());
             tx.execute(
                 "INSERT OR IGNORE INTO catalogs (id, catalog_key, code, label, sort_order, active)
@@ -3188,6 +3232,26 @@ pub fn import_workbook_with_options_cancelable(
                     combined_audit.push(item);
                 }
             }
+            let today = Utc::now().date_naive();
+            let mut hist_cache: HashMap<String, Vec<WorkHistoryPeriod>> = HashMap::new();
+            for w in &parsed.workers {
+                let ci = w.ci.trim();
+                if ci.is_empty() {
+                    continue;
+                }
+                if !hist_cache.contains_key(ci) {
+                    let periods = load_work_history_periods(&tx, ci)?;
+                    hist_cache.insert(ci.to_string(), periods);
+                }
+                if let Some(periods) = hist_cache.get(ci) {
+                    if let Some(mut item) =
+                        evaluate_worker_antiguedad_audit(&target_month_id, w, periods, today)
+                    {
+                        item.month_id = target_month_id.clone();
+                        combined_audit.push(item);
+                    }
+                }
+            }
             let cat_audit =
                 find_unknown_catalog_items(&target_month_id, &parsed.workers, &catalogs);
             combined_audit.extend(cat_audit);
@@ -3517,15 +3581,22 @@ pub fn import_workbook_with_options_cancelable(
 }
 
 fn insert_worker_row(tx: &Connection, month_id: &str, w: &WorkerRecord, now: &str) -> RhResult<()> {
+    let schema = get_schema(tx)?;
+    let (clean_fields, money_amounts) = split_money_and_dynamic_fields(&schema, &w.fields);
+    let clean_fields_json = serde_json::to_string(&clean_fields)?;
+    let (area_fk, cat_fk, vin_fk, cargo_fk, grupo_fk) = resolve_worker_fk_ids(tx, w)?;
     tx.execute(
         "INSERT INTO workers (
             id, month_id, row_order, id_tarjeta, estamento, nombre, categoria, grupo, ci,
             plaza, cargo, vinculo, plaza_ocupada, en_mision, es_cuadro,
             certificado_medico, licencia_maternidad, excel_total_cents, fields_json,
-            calculated_total_cents, updated_at
+            calculated_total_cents, updated_at,
+            area_catalog_id, categoria_catalog_id, vinculo_catalog_id,
+            cargo_catalog_id, grupo_scale_id
         ) VALUES (
             ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10,
-            ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21
+            ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21,
+            ?22, ?23, ?24, ?25, ?26
         )
         ON CONFLICT(id) DO UPDATE SET
             row_order = excluded.row_order,
@@ -3546,7 +3617,12 @@ fn insert_worker_row(tx: &Connection, month_id: &str, w: &WorkerRecord, now: &st
             excel_total_cents = excluded.excel_total_cents,
             fields_json = excluded.fields_json,
             calculated_total_cents = excluded.calculated_total_cents,
-            updated_at = excluded.updated_at",
+            updated_at = excluded.updated_at,
+            area_catalog_id = excluded.area_catalog_id,
+            categoria_catalog_id = excluded.categoria_catalog_id,
+            vinculo_catalog_id = excluded.vinculo_catalog_id,
+            cargo_catalog_id = excluded.cargo_catalog_id,
+            grupo_scale_id = excluded.grupo_scale_id",
         params![
             w.id,
             month_id,
@@ -3566,11 +3642,17 @@ fn insert_worker_row(tx: &Connection, month_id: &str, w: &WorkerRecord, now: &st
             w.certificado_medico as i64,
             w.licencia_maternidad as i64,
             w.excel_total_cents.map(|m| m.0),
-            serde_json::to_string(&w.fields)?,
+            clean_fields_json,
             w.calculated_total_cents.0,
-            now
+            now,
+            area_fk,
+            cat_fk,
+            vin_fk,
+            cargo_fk,
+            grupo_fk
         ],
     )?;
+    upsert_worker_amounts_tx(tx, &w.id, &money_amounts)?;
     Ok(())
 }
 

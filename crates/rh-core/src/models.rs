@@ -63,7 +63,7 @@ impl Default for SystemUiSettings {
         Self {
             login_picker_enabled: true,
             show_avatars_in_login: true,
-            institution_name: "Plantilla Hospitalaria".to_string(),
+            institution_name: "Gestión Integral de Recursos Humanos".to_string(),
         }
     }
 }
@@ -790,4 +790,34 @@ pub struct ReportTemplate {
     pub created_at: String,
     #[serde(default)]
     pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkHistoryPeriod {
+    pub id: String,
+    pub ci: String,
+    pub fecha_inicio: String,
+    #[serde(default)]
+    pub fecha_fin: Option<String>,
+    #[serde(default)]
+    pub entidad: String,
+    #[serde(default)]
+    pub cargo: String,
+    #[serde(default)]
+    pub created_at: String,
+    #[serde(default)]
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkHistorySummary {
+    pub ci: String,
+    pub years: u32,
+    pub months: u32,
+    pub formatted_years_months: String,
+    pub period_count: usize,
+    pub tooltip: String,
+    pub periods: Vec<WorkHistoryPeriod>,
 }

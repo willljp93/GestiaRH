@@ -11,12 +11,12 @@ import {
   Input,
   makeStyles,
   Option,
+  Slider,
   Switch,
   Text,
   tokens,
 } from '@fluentui/react-components';
 import {
-  ArrowClockwiseRegular,
   CameraRegular,
   CheckmarkRegular,
   ColorRegular,
@@ -117,6 +117,33 @@ const DASHBOARD_PALETTE_OPTIONS: Array<{ value: DashboardColorPreset; label: str
   { value: 'contrast', label: 'Alto contraste' },
 ];
 
+const TABLE_BG_PRESETS: Array<{ value: string; label: string; swatch?: string }> = [
+  { value: '', label: 'Automático del sistema' },
+  { value: '#0e7490', label: 'Verde azulado institucional', swatch: '#0e7490' },
+  { value: '#0f6cbd', label: 'Azul clásico', swatch: '#0f6cbd' },
+  { value: '#1e3a5f', label: 'Azul marino profundo', swatch: '#1e3a5f' },
+  { value: '#166534', label: 'Verde clínico', swatch: '#166534' },
+  { value: '#334155', label: 'Pizarra neutra', swatch: '#334155' },
+  { value: '#1f2937', label: 'Carbón oscuro', swatch: '#1f2937' },
+  { value: '#e8eef2', label: 'Gris hielo suave', swatch: '#e8eef2' },
+  { value: '#eef2f5', label: 'Niebla clara', swatch: '#eef2f5' },
+];
+
+function previewContrastColor(hex: string): string | undefined {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim());
+  if (!m) return undefined;
+  const n = Number.parseInt(m[1], 16);
+  const r = (n >> 16) & 255;
+  const g = (n >> 8) & 255;
+  const b = n & 255;
+  const toLin = (c: number) => {
+    const v = c / 255;
+    return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+  };
+  const lum = 0.2126 * toLin(r) + 0.7152 * toLin(g) + 0.0722 * toLin(b);
+  return lum < 0.35 ? '#ffffff' : '#111827';
+}
+
 export function SettingsPage({ onOpenPasswordDialog }: SettingsPageProps) {
   const styles = useStyles();
   const qc = useQueryClient();
@@ -147,10 +174,8 @@ export function SettingsPage({ onOpenPasswordDialog }: SettingsPageProps) {
   const [sysDraft, setSysDraft] = useState<SystemUiSettings>({
     loginPickerEnabled: true,
     showAvatarsInLogin: true,
-    institutionName: 'Hospital Provincial de Salud',
+    institutionName: 'Gestión Integral de Recursos Humanos',
   });
-  const [reseqYear, setReseqYear] = useState(() => String(new Date().getFullYear()));
-  const [reseqBusy, setReseqBusy] = useState(false);
 
   useEffect(() => {
     if (sysSettings) setSysDraft(sysSettings);
@@ -245,61 +270,11 @@ export function SettingsPage({ onOpenPasswordDialog }: SettingsPageProps) {
                 >
                   Guardar configuración de acceso
                 </Button>
-
-                <Divider vertical style={{ height: '24px' }} />
-
-                <Input
-                  size="small"
-                  type="number"
-                  className="mono-num"
-                  value={reseqYear}
-                  onChange={(_, d) => setReseqYear(d.value)}
-                  style={{ width: '88px' }}
-                  aria-label="Año a reajustar"
-                />
-                <Button
-                  size="small"
-                  appearance="outline"
-                  icon={<ArrowClockwiseRegular />}
-                  disabled={reseqBusy}
-                  onClick={async () => {
-                    const y = Number.parseInt(reseqYear, 10);
-                    if (!Number.isFinite(y) || y < 2000 || y > 2100) {
-                      pushBanner({
-                        intent: 'error',
-                        title: 'Año inválido',
-                        body: 'Indique un año entre 2000 y 2100.',
-                      });
-                      return;
-                    }
-                    setReseqBusy(true);
-                    try {
-                      const updated = await dataAdapter.resequenceCardIds(y);
-                      qc.invalidateQueries({ queryKey: ['workers'] });
-                      qc.invalidateQueries({ queryKey: ['audit'] });
-                      pushBanner({
-                        intent: 'success',
-                        title: `Tarjetas reajustadas (${y})`,
-                        body: `Se renumeraron ${updated} plazas ocupadas de meses abiertos en orden consecutivo.`,
-                      });
-                    } catch (err) {
-                      pushBanner({
-                        intent: 'error',
-                        title: 'No se pudieron reajustar tarjetas',
-                        body: err instanceof Error ? err.message : 'Error reajustando números de tarjeta.',
-                      });
-                    } finally {
-                      setReseqBusy(false);
-                    }
-                  }}
-                >
-                  Reajustar consecutivos del año
-                </Button>
               </div>
             </>
           ) : (
             <Text size={200} style={{ color: tokens.colorNeutralForeground2 }}>
-              Institución activa: <strong>{sysDraft.institutionName}</strong>. Solo el administrador puede cambiar el nombre del centro, el estilo de acceso o la numeración de tarjetas.
+              Institución activa: <strong>{sysDraft.institutionName}</strong>. Solo el administrador puede cambiar el nombre del centro o el estilo de acceso.
             </Text>
           )}
         </Card>
@@ -411,18 +386,98 @@ export function SettingsPage({ onOpenPasswordDialog }: SettingsPageProps) {
           <Text size={200} weight="semibold" style={{ color: tokens.colorNeutralForeground3 }}>
             Encabezado y pie de las tablas
           </Text>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: '12px' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '12px', alignItems: 'center' }}>
             <Field label="Fondo del encabezado">
-              <input type="color" aria-label="Elegir color de fondo del encabezado" value={tableStyle.headerBackground || '#e8eef2'} onChange={(e) => setTableStyle({ headerBackground: e.target.value })} style={{ width: '64px', height: '32px', padding: 0, border: 'none', background: 'transparent', cursor: 'pointer' }} />
+              <Dropdown
+                size="small"
+                aria-label="Fondo del encabezado"
+                value={
+                  TABLE_BG_PRESETS.find(
+                    (p) => p.value.toLowerCase() === (tableStyle.headerBackground || '').toLowerCase()
+                  )?.label ?? 'Automático del sistema'
+                }
+                selectedOptions={[tableStyle.headerBackground || '']}
+                onOptionSelect={(_, d) =>
+                  d.optionValue !== undefined &&
+                  setTableStyle({ headerBackground: d.optionValue })
+                }
+              >
+                {TABLE_BG_PRESETS.map((preset) => (
+                  <Option key={`hdr-${preset.value || 'auto'}`} value={preset.value} text={preset.label}>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+                      <span
+                        style={{
+                          width: '12px',
+                          height: '12px',
+                          borderRadius: '3px',
+                          backgroundColor: preset.swatch ?? accentHex,
+                          border: `1px solid ${tokens.colorNeutralStroke1}`,
+                          display: 'inline-block',
+                          flexShrink: 0,
+                        }}
+                      />
+                      <span>{preset.label}</span>
+                    </span>
+                  </Option>
+                ))}
+              </Dropdown>
             </Field>
-            <Field label="Texto del encabezado (px)">
-              <Input size="small" type="number" min={11} max={18} value={String(tableStyle.headerFontSize)} onChange={(_, d) => setTableStyle({ headerFontSize: Math.min(18, Math.max(11, Number(d.value) || 12)) })} />
+            <Field label={`Texto del encabezado (${tableStyle.headerFontSize} px)`}>
+              <Slider
+                size="small"
+                min={11}
+                max={18}
+                step={1}
+                aria-label="Tamaño de texto del encabezado"
+                value={tableStyle.headerFontSize}
+                onChange={(_, d) => setTableStyle({ headerFontSize: d.value })}
+              />
             </Field>
             <Field label="Fondo del pie">
-              <input type="color" aria-label="Elegir color de fondo del pie" value={tableStyle.footerBackground || '#eef2f5'} onChange={(e) => setTableStyle({ footerBackground: e.target.value })} style={{ width: '64px', height: '32px', padding: 0, border: 'none', background: 'transparent', cursor: 'pointer' }} />
+              <Dropdown
+                size="small"
+                aria-label="Fondo del pie"
+                value={
+                  TABLE_BG_PRESETS.find(
+                    (p) => p.value.toLowerCase() === (tableStyle.footerBackground || '').toLowerCase()
+                  )?.label ?? 'Automático del sistema'
+                }
+                selectedOptions={[tableStyle.footerBackground || '']}
+                onOptionSelect={(_, d) =>
+                  d.optionValue !== undefined &&
+                  setTableStyle({ footerBackground: d.optionValue })
+                }
+              >
+                {TABLE_BG_PRESETS.map((preset) => (
+                  <Option key={`ftr-${preset.value || 'auto'}`} value={preset.value} text={preset.label}>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+                      <span
+                        style={{
+                          width: '12px',
+                          height: '12px',
+                          borderRadius: '3px',
+                          backgroundColor: preset.swatch ?? tokens.colorNeutralBackground2,
+                          border: `1px solid ${tokens.colorNeutralStroke1}`,
+                          display: 'inline-block',
+                          flexShrink: 0,
+                        }}
+                      />
+                      <span>{preset.label}</span>
+                    </span>
+                  </Option>
+                ))}
+              </Dropdown>
             </Field>
-            <Field label="Texto del pie (px)">
-              <Input size="small" type="number" min={11} max={18} value={String(tableStyle.footerFontSize)} onChange={(_, d) => setTableStyle({ footerFontSize: Math.min(18, Math.max(11, Number(d.value) || 13)) })} />
+            <Field label={`Texto del pie (${tableStyle.footerFontSize} px)`}>
+              <Slider
+                size="small"
+                min={11}
+                max={18}
+                step={1}
+                aria-label="Tamaño de texto del pie"
+                value={tableStyle.footerFontSize}
+                onChange={(_, d) => setTableStyle({ footerFontSize: d.value })}
+              />
             </Field>
           </div>
           <div style={{ display: 'flex', gap: '12px 20px', flexWrap: 'wrap' }}>
@@ -450,6 +505,22 @@ export function SettingsPage({ onOpenPasswordDialog }: SettingsPageProps) {
                 Cuadro
               </Badge>
             </div>
+            <div
+              className={styles.miniRow}
+              style={{
+                backgroundColor: tableStyle.headerBackground || tokens.colorBrandBackground,
+                color: tableStyle.headerBackground
+                  ? previewContrastColor(tableStyle.headerBackground)
+                  : tokens.colorNeutralForegroundOnBrand,
+                fontSize: `${tableStyle.headerFontSize}px`,
+                fontWeight: tableStyle.headerBold ? 700 : 400,
+                fontStyle: tableStyle.headerItalic ? 'italic' : 'normal',
+              }}
+            >
+              <span>ID</span>
+              <span>Nombre y apellidos</span>
+              <span style={{ textAlign: 'right' }}>Total</span>
+            </div>
             {[
               { id: '1', name: 'Dra. Elena Ríos', val: '8.450,00' },
               { id: '2', name: 'Dr. Carlos Mena', val: '7.900,00' },
@@ -475,6 +546,26 @@ export function SettingsPage({ onOpenPasswordDialog }: SettingsPageProps) {
                 </span>
               </div>
             ))}
+            {(tableStyle.showFooterCount || tableStyle.showFooterTotal) && (
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  padding: '5px 8px',
+                  borderRadius: '4px',
+                  backgroundColor: tableStyle.footerBackground || tokens.colorNeutralBackground1,
+                  color: tableStyle.footerBackground
+                    ? previewContrastColor(tableStyle.footerBackground)
+                    : tokens.colorNeutralForeground2,
+                  fontSize: `${tableStyle.footerFontSize}px`,
+                  fontWeight: tableStyle.footerBold ? 700 : 400,
+                  fontStyle: tableStyle.footerItalic ? 'italic' : 'normal',
+                }}
+              >
+                <span>{tableStyle.showFooterCount ? 'Mostrando 3 registros' : ''}</span>
+                <span className="mono-num">{tableStyle.showFooterTotal ? '16.350,00 CUP' : ''}</span>
+              </div>
+            )}
           </div>
         </Card>
 
