@@ -3127,12 +3127,19 @@ pub fn save_vacacion(
         (end_date.format("%Y-%m-%d").to_string(), item.dias)
     };
     let estado = item.estado.trim();
-    if !matches!(estado, "Solicitado" | "Aprobado" | "Disfrutado" | "Pospuesto") {
-        return Err(RhError::Validation("Estado de vacaciones no válido.".into()));
+    if !matches!(
+        estado,
+        "Solicitado" | "Aprobado" | "Disfrutado" | "Pospuesto"
+    ) {
+        return Err(RhError::Validation(
+            "Estado de vacaciones no válido.".into(),
+        ));
     }
     if let Some(pnum) = item.periodo_num {
         if !matches!(pnum, 1 | 2) {
-            return Err(RhError::Validation("El periodo enlazado debe ser 1 o 2.".into()));
+            return Err(RhError::Validation(
+                "El periodo enlazado debe ser 1 o 2.".into(),
+            ));
         }
     }
     let plan_id = item
@@ -3328,7 +3335,10 @@ pub fn delete_vacacion_plan(
     year: Option<i64>,
 ) -> RhResult<Vec<VacationPlan>> {
     require_admin(actor)?;
-    conn.execute("DELETE FROM vacaciones_planes WHERE id = ?1", params![id.trim()])?;
+    conn.execute(
+        "DELETE FROM vacaciones_planes WHERE id = ?1",
+        params![id.trim()],
+    )?;
     list_vacacion_planes(conn, year)
 }
 

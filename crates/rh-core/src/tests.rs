@@ -2899,7 +2899,13 @@ fn test_worker_photo_and_contacts_persist_across_months() {
     let m2 = create_empty_month(&conn, &admin, "2026-02", "Febrero 2026").unwrap();
     let sample_photo = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB";
 
-    let mut w_jan = sample_worker("wf-1", &m1.month_id, "87040412345", "Plantilla", "Plantilla");
+    let mut w_jan = sample_worker(
+        "wf-1",
+        &m1.month_id,
+        "87040412345",
+        "Plantilla",
+        "Plantilla",
+    );
     w_jan.direccion = "Calle Ficticia #10".into();
     w_jan.movil_1 = "51112233".into();
     w_jan.movil_2 = "52223344".into();
@@ -2908,7 +2914,13 @@ fn test_worker_photo_and_contacts_persist_across_months() {
     save_worker(&mut conn, &admin, w_jan).unwrap();
 
     // Mes siguiente sin foto ni contactos en la fila del mes: debe heredar del perfil
-    let w_feb = sample_worker("wf-2", &m2.month_id, "87040412345", "Plantilla", "Plantilla");
+    let w_feb = sample_worker(
+        "wf-2",
+        &m2.month_id,
+        "87040412345",
+        "Plantilla",
+        "Plantilla",
+    );
     save_worker(&mut conn, &admin, w_feb).unwrap();
 
     let feb_rows = load_month_workers(&conn, &m2.month_id).unwrap();
@@ -2968,7 +2980,7 @@ fn test_vacation_plan_5_to_7_month_gap_and_flexible_disfrute() {
         nombre: "Rosa Ficticia".into(),
         area: "Médicos".into(),
         fecha_inicio: "2026-03-02".into(), // lunes
-        fecha_fin: "2026-03-15".into(), // 14 días naturales
+        fecha_fin: "2026-03-15".into(),    // 14 días naturales
         dias: 0,
         estado: "Disfrutado".into(),
         motivo: "Periodo real".into(),
