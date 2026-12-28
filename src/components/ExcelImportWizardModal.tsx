@@ -306,6 +306,64 @@ function friendlyTypeLabel(type?: string | null): string {
   return types[type] ?? type;
 }
 
+/** La hoja «Revisar» es de trabajo interno del archivo: no se muestra ni se importa. */
+function isReviewSheet(sheetName: string): boolean {
+  return sheetName.trim().toLowerCase() === 'revisar';
+}
+
+interface GroupedRowWarning {
+  label: string;
+  count: number;
+  rows: number[];
+}
+
+/**
+ * Agrupa los avisos de fila por tipo, sin repetir nombres ni carnés:
+ * cada tipo se dice una vez, con cuántas filas afecta y cuáles son.
+ */
+function groupRowWarnings(errors: string[]): GroupedRowWarning[] {
+  const groups = new Map<string, GroupedRowWarning>();
+  for (const raw of errors) {
+    const rowMatch = raw.match(/^Fila\s+(\d+)\s*:\s*/i);
+    const row = rowMatch ? Number(rowMatch[1]) : null;
+    const body = (rowMatch ? raw.slice(rowMatch[0].length) : raw).trim();
+    let label: string;
+    const invalidMoney = body.match(/monto inválido en '([^']+)'/i);
+    const fieldError = body.match(/^'([^']+)'\s*\((.+)\)\.?$/);
+    if (/duplicad/i.test(body)) {
+      label = 'Carné duplicado en la misma plaza';
+    } else if (invalidMoney) {
+      label = `Monto no válido en «${friendlyFieldLabel(invalidMoney[1])}»`;
+    } else if (fieldError) {
+      const detail = fieldError[2].replace(/\b\d{6,}\b/g, '…').trim();
+      label = `«${fieldError[1]}»: ${detail}`;
+    } else {
+      label = body
+        .replace(/\s*\([^)]*\)\.?$/, '')
+        .replace(/'[^']*'/g, '«…»')
+        .replace(/\b\d{6,}\b/g, '…')
+        .replace(/\.$/, '')
+        .trim();
+      if (!label) label = 'Aviso de lectura';
+    }
+    const group = groups.get(label) ?? { label, count: 0, rows: [] };
+    group.count += 1;
+    if (row !== null && !group.rows.includes(row)) group.rows.push(row);
+    groups.set(label, group);
+  }
+  return Array.from(groups.values()).sort(
+    (a, b) => b.count - a.count || a.label.localeCompare(b.label)
+  );
+}
+
+function formatWarningRows(rows: number[]): string {
+  if (rows.length === 0) return '';
+  const sorted = [...rows].sort((a, b) => a - b);
+  const shown = sorted.slice(0, 6).join(', ');
+  const rest = sorted.length - 6;
+  return ` (fila${sorted.length > 1 ? 's' : ''} ${shown}${rest > 0 ? ` y ${rest} más` : ''})`;
+}
+
 export function ExcelImportWizardModal({
   open,
   onClose,
@@ -330,7 +388,13 @@ export function ExcelImportWizardModal({
     const coreSet = new Set<string>(EXTRA_CORE_OVERRIDE_KEYS.map((k) => k.key));
     const schemaFields = [...schema]
       .sort((a, b) => a.sortOrder - b.sortOrder)
-      .filter((c) => !quickSet.has(c.key) && !coreSet.has(c.key))
+      .filter(
+        (c) =>
+          !quickSet.has(c.key) &&
+          !coreSet.has(c.key) &&
+          c.key !== 'g_elec' &&
+          c.label.trim().toLowerCase().replace(/\s+/g, '') !== 'g.elec'
+      )
       .map((c) => ({ key: c.key, label: `${c.label}${c.excelCol ? ` (${c.excelCol})` : ''}` }));
     return [...EXTRA_CORE_OVERRIDE_KEYS, ...schemaFields];
   }, [schema]);
@@ -390,7 +454,7 @@ export function ExcelImportWizardModal({
             : '';
       const prev = preserveExistingForms ? sheetForms[sh.sheetName] : undefined;
       nextForms[sh.sheetName] = {
-        selected: prev?.selected ?? sh.estimatedWorkers > 0,
+        selected: isReviewSheet(sh.sheetName) ? false : (prev?.selected ?? sh.estimatedWorkers > 0),
         year: prev?.year || (detY && /^\d{4}$/.test(detY) ? detY : defaultYear),
         month: prev?.month || detectedMonthVal,
         replaceExisting: prev?.replaceExisting ?? false,
@@ -403,19 +467,25 @@ export function ExcelImportWizardModal({
       setCuadroDecision('unset');
       const defaults: Record<string, number> = {};
       for (const sh of list) {
+        if (isReviewSheet(sh.sheetName)) continue;
         for (const sd of sh.scaleDiffs ?? []) {
           defaults[sd.grupo] = sd.detectedCents;
         }
       }
       setScaleChoices(defaults);
     }
-    if (list.length > 0 && (!activeSheet || !list.some((s) => s.sheetName === activeSheet))) {
-      setActiveSheet(list[0].sheetName);
+    const firstVisible = list.find((s) => !isReviewSheet(s.sheetName));
+    if (
+      firstVisible &&
+      (!activeSheet || !list.some((s) => s.sheetName === activeSheet && !isReviewSheet(s.sheetName)))
+    ) {
+      setActiveSheet(firstVisible.sheetName);
     }
   };
 
   const overrideValidationError = useMemo(() => {
     for (const sh of analyses) {
+      if (isReviewSheet(sh.sheetName)) continue;
       const form = sheetForms[sh.sheetName];
       if (!form) continue;
       const errMsg = validateSheetOverrides(sh.sheetName, form.columnOverrides);
@@ -491,9 +561,14 @@ export function ExcelImportWizardModal({
     }
   };
 
+  const visibleAnalyses = useMemo(
+    () => analyses.filter((a) => !isReviewSheet(a.sheetName)),
+    [analyses]
+  );
+
   const selectedAnalyses = useMemo(
-    () => analyses.filter((a) => sheetForms[a.sheetName]?.selected),
-    [analyses, sheetForms]
+    () => visibleAnalyses.filter((a) => sheetForms[a.sheetName]?.selected),
+    [visibleAnalyses, sheetForms]
   );
 
   const hasValidPeriods = useMemo(() => {
@@ -512,7 +587,7 @@ export function ExcelImportWizardModal({
   const inspectedSheet =
     selectedAnalyses.find((a) => a.sheetName === activeSheet) ??
     selectedAnalyses[0] ??
-    analyses[0] ??
+    visibleAnalyses[0] ??
     null;
 
   const hasLegacyCuadros = selectedAnalyses.some((s) => s.legacyCuadroRows > 0);
@@ -649,7 +724,7 @@ export function ExcelImportWizardModal({
                   type="button"
                   className={`${styles.stepBtn} ${step === s.num ? styles.stepBtnActive : ''}`}
                   disabled={
-                    (analyses.length === 0 && s.num > 1) ||
+                    (visibleAnalyses.length === 0 && s.num > 1) ||
                     (isAnalysisDirty && s.num > 1) ||
                     (Boolean(overrideValidationError) && s.num > 1) ||
                     (cuadroNeedsDecision && s.num === 5)
@@ -725,36 +800,72 @@ export function ExcelImportWizardModal({
                   )}
                 </div>
 
-                {analyses.length === 0 ? (
+                {visibleAnalyses.length === 0 ? (
                   <Card style={{ padding: '28px', textAlign: 'center' }}>
                     <Text size={400} weight="semibold" style={{ display: 'block' }}>
-                      Seleccione un archivo Excel (.xlsx) para empezar
+                      {analyses.length === 0
+                        ? 'Seleccione un archivo Excel (.xlsx) para empezar'
+                        : 'Este archivo no trae hojas para importar'}
                     </Text>
                     <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
-                      Revisaremos los encabezados, las áreas, las plazas vacantes, el total de la columna Z y las escalas salariales antes de guardar cualquier dato.
+                      {analyses.length === 0
+                        ? 'Revisaremos las áreas, las plazas vacantes, el total de la columna Z y las escalas salariales antes de guardar cualquier dato.'
+                        : 'La única hoja encontrada es «Revisar», que es de trabajo interno y no se importa. Seleccione otro archivo.'}
                     </Text>
-                    <Text
-                      size={100}
-                      style={{
-                        color: tokens.colorNeutralForeground3,
-                        display: 'block',
-                        marginTop: '8px',
-                      }}
-                    >
-                      Límites admitidos: hasta 25 MB, 20.000 filas por hoja, 100 columnas y 20 hojas.
-                    </Text>
+                    {analyses.length === 0 && (
+                      <Text
+                        size={100}
+                        style={{
+                          color: tokens.colorNeutralForeground3,
+                          display: 'block',
+                          marginTop: '8px',
+                        }}
+                      >
+                        Límites admitidos: hasta 25 MB, 20.000 filas por hoja, 100 columnas y 20 hojas.
+                      </Text>
+                    )}
                   </Card>
                 ) : (
-                  analyses.map((sh) => {
+                  visibleAnalyses.map((sh) => {
                     const form = sheetForms[sh.sheetName];
                     const diffMoney = sh.reconciliationDiffCents;
-                    const advOpen = Boolean(showAdvancedMapping[sh.sheetName]);
+                    const detailOpen = Boolean(showAdvancedMapping[sh.sheetName]);
+                    const covered = Math.max(0, sh.estimatedWorkers - sh.vacantCount);
+                    const groupedWarnings = groupRowWarnings(sh.rowErrors);
+                    const detectedLetter = (key: string) =>
+                      sh.detectedColumns.find((dc) => dc.mappedKey === key)?.letter ??
+                      (key === 'total_calculado'
+                        ? sh.detectedColumns.find((dc) => dc.mappedKey === 'excel_total')?.letter
+                        : undefined);
+                    const overrideField = (ov: { key: string; label: string }) => (
+                      <Field key={ov.key} label={ov.label} size="small" style={{ minWidth: 0 }}>
+                        <Input
+                          size="small"
+                          className="mono-num"
+                          style={{ width: '100%', minWidth: 0 }}
+                          placeholder={detectedLetter(ov.key) ?? 'Letra'}
+                          value={form?.columnOverrides?.[ov.key] ?? ''}
+                          onChange={(_, d) =>
+                            setSheetForms((prev) => ({
+                              ...prev,
+                              [sh.sheetName]: {
+                                ...prev[sh.sheetName],
+                                columnOverrides: {
+                                  ...prev[sh.sheetName].columnOverrides,
+                                  [ov.key]: d.value.trim().toUpperCase(),
+                                },
+                              },
+                            }))
+                          }
+                        />
+                      </Field>
+                    );
                     return (
                       <Card key={sh.sheetName} style={{ padding: '14px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
                           <Checkbox
                             checked={Boolean(form?.selected)}
-                            label={`Hoja "${sh.sheetName}" · ${sh.estimatedWorkers} filas (${sh.vacantCount} vacantes · ${sh.cuadrosCount} cuadros)`}
+                            label={`Hoja "${sh.sheetName}"`}
                             onChange={(_, d) =>
                               setSheetForms((prev) => ({
                                 ...prev,
@@ -762,134 +873,90 @@ export function ExcelImportWizardModal({
                               }))
                             }
                           />
-                          <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-                            <Badge appearance="tint" color={diffMoney === 0 ? 'success' : 'warning'}>
-                              {diffMoney === 0
-                                ? 'Total Z coincide exacto'
-                                : `Diferencia en Z: ${formatCubanCents(diffMoney, true)}`}
-                            </Badge>
-                            <Badge appearance="outline">
-                              {sh.separatorsSkipped} encabezados de área omitidos
-                            </Badge>
-                          </div>
-                        </div>
-
-                        <div
-                          style={{
-                            display: 'grid',
-                            gridTemplateColumns: 'repeat(auto-fit, minmax(125px, 1fr))',
-                            gap: '10px',
-                            alignItems: 'end',
-                          }}
-                        >
-                          <Field label="Año (YYYY)" style={{ minWidth: 0 }}>
-                            <Input
-                              size="small"
-                              className="mono-num"
-                              style={{ width: '100%', minWidth: 0 }}
-                              value={form?.year ?? ''}
-                              onChange={(_, d) =>
-                                setSheetForms((prev) => ({
-                                  ...prev,
-                                  [sh.sheetName]: { ...prev[sh.sheetName], year: d.value },
-                                }))
-                              }
-                            />
-                          </Field>
-                          <Field label="Mes (01–12)" style={{ minWidth: 0 }}>
-                            <Input
-                              size="small"
-                              className="mono-num"
-                              style={{ width: '100%', minWidth: 0 }}
-                              value={form?.month ?? ''}
-                              onChange={(_, d) =>
-                                setSheetForms((prev) => ({
-                                  ...prev,
-                                  [sh.sheetName]: { ...prev[sh.sheetName], month: d.value },
-                                }))
-                              }
-                            />
-                          </Field>
-                          {QUICK_OVERRIDE_KEYS.map((ov) => (
-                            <Field key={ov.key} label={`Col. ${ov.label}`} style={{ minWidth: 0 }}>
+                          <div style={{ display: 'flex', gap: '8px', alignItems: 'end' }}>
+                            <Field label="Año" size="small" style={{ width: '84px' }}>
                               <Input
                                 size="small"
                                 className="mono-num"
-                                style={{ width: '100%', minWidth: 0 }}
-                                placeholder="Auto"
-                                value={form?.columnOverrides?.[ov.key] ?? ''}
+                                value={form?.year ?? ''}
                                 onChange={(_, d) =>
                                   setSheetForms((prev) => ({
                                     ...prev,
-                                    [sh.sheetName]: {
-                                      ...prev[sh.sheetName],
-                                      columnOverrides: {
-                                        ...prev[sh.sheetName].columnOverrides,
-                                        [ov.key]: d.value.trim().toUpperCase(),
-                                      },
-                                    },
+                                    [sh.sheetName]: { ...prev[sh.sheetName], year: d.value },
                                   }))
                                 }
                               />
                             </Field>
-                          ))}
+                            <Field label="Mes (01–12)" size="small" style={{ width: '92px' }}>
+                              <Input
+                                size="small"
+                                className="mono-num"
+                                value={form?.month ?? ''}
+                                onChange={(_, d) =>
+                                  setSheetForms((prev) => ({
+                                    ...prev,
+                                    [sh.sheetName]: { ...prev[sh.sheetName], month: d.value },
+                                  }))
+                                }
+                              />
+                            </Field>
+                          </div>
                         </div>
 
-                        {advOpen && (
-                          <div
-                            style={{
-                              display: 'grid',
-                              gridTemplateColumns: 'repeat(auto-fill, minmax(135px, 1fr))',
-                              gap: '8px',
-                              padding: '10px',
-                              borderRadius: '6px',
-                              backgroundColor: tokens.colorNeutralBackground2,
-                              border: `1px solid ${tokens.colorNeutralStroke2}`,
-                            }}
-                          >
-                            {advancedOverrideFields.map((ov) => (
-                              <Field key={ov.key} label={ov.label} size="small" style={{ minWidth: 0 }}>
-                                <Input
-                                  size="small"
-                                  className="mono-num"
-                                  style={{ width: '100%', minWidth: 0 }}
-                                  placeholder="Auto"
-                                  value={form?.columnOverrides?.[ov.key] ?? ''}
-                                  onChange={(_, d) =>
-                                    setSheetForms((prev) => ({
-                                      ...prev,
-                                      [sh.sheetName]: {
-                                        ...prev[sh.sheetName],
-                                        columnOverrides: {
-                                          ...prev[sh.sheetName].columnOverrides,
-                                          [ov.key]: d.value.trim().toUpperCase(),
-                                        },
-                                      },
-                                    }))
-                                  }
-                                />
-                              </Field>
-                            ))}
-                          </div>
+                        <Text size={300}>
+                          Se encontraron <strong>{sh.estimatedWorkers} filas</strong>:{' '}
+                          {covered} plazas cubiertas, {sh.vacantCount} vacantes
+                          {sh.cuadrosCount > 0 ? ` y ${sh.cuadrosCount} dirigentes` : ''}.
+                          {sh.separatorsSkipped > 0
+                            ? ` Los ${sh.separatorsSkipped} encabezados de área no se importan como trabajadores.`
+                            : ''}
+                          {sh.auditWarnings > 0
+                            ? ` Quedan ${sh.auditWarnings} aviso(s) para revisar después de importar.`
+                            : ''}
+                        </Text>
+
+                        <Text size={200} className="mono-num" style={{ color: tokens.colorNeutralForeground2 }}>
+                          Suma calculada: {formatCubanCents(sh.totalCalculatedCents, true)} · Total
+                          escrito en el archivo (columna Z): {formatCubanCents(sh.totalExcelCents, true)}
+                        </Text>
+                        {diffMoney === 0 ? (
+                          <Text size={200} style={{ color: tokens.colorPaletteGreenForeground1 }}>
+                            El total del archivo coincide con la suma calculada.
+                          </Text>
+                        ) : (
+                          <MessageBar intent="warning" layout="multiline">
+                            <MessageBarBody>
+                              La suma calculada es{' '}
+                              <strong>{formatCubanCents(Math.abs(diffMoney), true)}</strong>{' '}
+                              {diffMoney > 0 ? 'mayor' : 'menor'} que el total escrito en la
+                              columna Z. Suele ser un redondeo o una fórmula distinta en el
+                              archivo. Puede continuar; la diferencia quedará señalada para
+                              revisar.
+                            </MessageBarBody>
+                          </MessageBar>
                         )}
 
-                        <div
-                          style={{
-                            display: 'flex',
-                            justifyContent: 'space-between',
-                            alignItems: 'center',
-                            gap: '8px',
-                            flexWrap: 'wrap',
-                          }}
-                        >
-                          <Text size={200} className="mono-num">
-                            Suma calculada: {formatCubanCents(sh.totalCalculatedCents, true)} · Columna Z del Excel:{' '}
-                            {formatCubanCents(sh.totalExcelCents, true)} · Avisos: {sh.auditWarnings}
-                          </Text>
+                        {groupedWarnings.length > 0 && (
+                          <MessageBar intent="warning" layout="multiline">
+                            <MessageBarBody>
+                              <MessageBarTitle>
+                                Avisos de lectura ({sh.rowErrors.length}), agrupados por tipo
+                              </MessageBarTitle>
+                              {groupedWarnings.map((g) => (
+                                <div key={g.label}>
+                                  · {g.label} — {g.count} {g.count === 1 ? 'fila' : 'filas'}
+                                  {formatWarningRows(g.rows)}
+                                </div>
+                              ))}
+                            </MessageBarBody>
+                          </MessageBar>
+                        )}
+
+                        <div>
                           <Button
                             size="small"
                             appearance="subtle"
-                            icon={advOpen ? <ChevronDownRegular /> : <ChevronRightRegular />}
+                            icon={detailOpen ? <ChevronDownRegular /> : <ChevronRightRegular />}
                             onClick={() =>
                               setShowAdvancedMapping((p) => ({
                                 ...p,
@@ -897,52 +964,70 @@ export function ExcelImportWizardModal({
                               }))
                             }
                           >
-                            Mapeo avanzado ({advancedOverrideFields.length})
+                            {detailOpen ? 'Ocultar detalle de columnas' : 'Ver detalle de columnas'}
                           </Button>
                         </div>
 
-                        {diffMoney !== 0 && (
-                          <MessageBar intent="warning" layout="multiline">
-                            <MessageBarBody>
-                              <MessageBarTitle>¿Qué significa la diferencia en la columna Z?</MessageBarTitle>
-                              La suma de los conceptos salariales de cada trabajador ({formatCubanCents(sh.totalCalculatedCents, true)}) no coincide exactamente con el total escrito en la columna Z del Excel ({formatCubanCents(sh.totalExcelCents, true)}), por una diferencia de <strong>{formatCubanCents(diffMoney, true)}</strong>. Esto suele deberse a redondeos de centavos, alguna fórmula distinta o un concepto adicional fuera de las columnas detectadas. Puede continuar y revisar los casos señalados en Auditoría.
-                            </MessageBarBody>
-                          </MessageBar>
-                        )}
-
-                        <Text size={100} style={{ color: tokens.colorNeutralForeground3 }}>
-                          Encabezados de área detectados (no se importan como trabajadores):{' '}
-                          {sh.detectedSeparators.length > 0 ? sh.detectedSeparators.join(', ') : 'Ninguno'}
-                        </Text>
-
-                        {sh.detectedColumns.length > 0 && (
-                          <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-                            {sh.detectedColumns.map((dc) => (
-                              <Badge key={`${dc.letter}-${dc.index}`} appearance="outline">
-                                {dc.letter}: {dc.headerText || '—'}
-                                {dc.mappedKey ? ` → ${friendlyFieldLabel(dc.mappedKey)}` : ''}
-                                {dc.inferredType ? ` (${friendlyTypeLabel(dc.inferredType)})` : ''}
-                              </Badge>
-                            ))}
+                        {detailOpen && (
+                          <div
+                            style={{
+                              display: 'flex',
+                              flexDirection: 'column',
+                              gap: '10px',
+                              padding: '10px',
+                              borderRadius: '6px',
+                              backgroundColor: tokens.colorNeutralBackground2,
+                              border: `1px solid ${tokens.colorNeutralStroke2}`,
+                            }}
+                          >
+                            <Text size={200} style={{ color: tokens.colorNeutralForeground2 }}>
+                              Estas son las columnas encontradas en el archivo. Solo escriba otra
+                              letra si su archivo trae las columnas en otro orden; si lo deja
+                              vacío se usa la columna detectada, que se muestra como guía en
+                              cada campo.
+                            </Text>
+                            {sh.detectedSeparators.length > 0 && (
+                              <Text size={100} style={{ color: tokens.colorNeutralForeground3 }}>
+                                Encabezados de área detectados (no se importan como
+                                trabajadores): {sh.detectedSeparators.join(', ')}
+                              </Text>
+                            )}
+                            {sh.detectedColumns.length > 0 && (
+                              <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                                {sh.detectedColumns.map((dc) => (
+                                  <Badge key={`${dc.letter}-${dc.index}`} appearance="outline">
+                                    {dc.letter}: {dc.headerText || '—'}
+                                    {dc.mappedKey ? ` → ${friendlyFieldLabel(dc.mappedKey)}` : ''}
+                                    {dc.inferredType ? ` (${friendlyTypeLabel(dc.inferredType)})` : ''}
+                                  </Badge>
+                                ))}
+                              </div>
+                            )}
+                            <Text size={100} weight="semibold">
+                              Columnas principales
+                            </Text>
+                            <div
+                              style={{
+                                display: 'grid',
+                                gridTemplateColumns: 'repeat(auto-fill, minmax(135px, 1fr))',
+                                gap: '8px',
+                              }}
+                            >
+                              {QUICK_OVERRIDE_KEYS.map(overrideField)}
+                            </div>
+                            <Text size={100} weight="semibold">
+                              Otras columnas
+                            </Text>
+                            <div
+                              style={{
+                                display: 'grid',
+                                gridTemplateColumns: 'repeat(auto-fill, minmax(135px, 1fr))',
+                                gap: '8px',
+                              }}
+                            >
+                              {advancedOverrideFields.map(overrideField)}
+                            </div>
                           </div>
-                        )}
-
-                        {sh.rowErrors.length > 0 && (
-                          <MessageBar intent="warning" layout="multiline">
-                            <MessageBarBody>
-                              <MessageBarTitle>
-                                {sh.rowErrors.length} advertencia(s) de lectura de fila
-                              </MessageBarTitle>
-                              {sh.rowErrors.slice(0, 6).map((re, idx) => (
-                                <div key={idx} className="mono-num">
-                                  · {re}
-                                </div>
-                              ))}
-                              {sh.rowErrors.length > 6 && (
-                                <div>… y {sh.rowErrors.length - 6} aviso(s) adicional(es).</div>
-                              )}
-                            </MessageBarBody>
-                          </MessageBar>
                         )}
                       </Card>
                     );
@@ -1280,15 +1365,16 @@ export function ExcelImportWizardModal({
                 {selectedAnalyses.some((s) => s.rowErrors.length > 0) && (
                   <MessageBar intent="warning" layout="multiline">
                     <MessageBarBody>
-                      <MessageBarTitle>Avisos de validación en filas seleccionadas</MessageBarTitle>
-                      {selectedAnalyses
-                        .flatMap((s) => s.rowErrors.map((e) => `${s.sheetName}: ${e}`))
-                        .slice(0, 6)
-                        .map((msg, i) => (
-                          <div key={i} className="mono-num">
-                            · {msg}
+                      <MessageBarTitle>Avisos de lectura, agrupados por tipo</MessageBarTitle>
+                      {selectedAnalyses.flatMap((sheet) =>
+                        groupRowWarnings(sheet.rowErrors).map((g) => (
+                          <div key={`${sheet.sheetName}-${g.label}`}>
+                            · {selectedAnalyses.length > 1 ? `${sheet.sheetName}: ` : ''}
+                            {g.label} — {g.count} {g.count === 1 ? 'fila' : 'filas'}
+                            {formatWarningRows(g.rows)}
                           </div>
-                        ))}
+                        ))
+                      )}
                     </MessageBarBody>
                   </MessageBar>
                 )}
@@ -1384,7 +1470,7 @@ export function ExcelImportWizardModal({
                   iconPosition="after"
                   disabled={
                     busy ||
-                    analyses.length === 0 ||
+                    visibleAnalyses.length === 0 ||
                     isAnalysisDirty ||
                     Boolean(overrideValidationError) ||
                     (step === 1 && (!hasValidPeriods || selectedAnalyses.length === 0)) ||

@@ -441,7 +441,7 @@ export const useAppStore = create<AppStoreState>()(
       clearNotifications: () => set({ notifications: [] }),
     }),
     {
-      name: 'rh_salud_ui_prefs_v2',
+      name: 'gestiarh_ui_prefs_v2',
       version: 8,
       migrate: (persistedState: unknown, fromVersion: number) => {
         const st = (persistedState ?? {}) as Partial<AppStoreState>;

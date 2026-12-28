@@ -1,13 +1,17 @@
 [package]
-name = "rh-salud-tauri"
+name = "gestiarh"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 description = "Shell de escritorio Windows 11 Tauri 2 para GestiaRH"
 
 [lib]
-name = "rh_salud_tauri_lib"
+name = "gestiarh_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
+
+[[bin]]
+name = "GestiaRH"
+path = "src/main.rs"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
@@ -16,7 +20,7 @@ tauri-build = { version = "2", features = [] }
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
 tauri-plugin-single-instance = "2"
-rh-core = { path = "../crates/rh-core" }
+gestiarh-core = { path = "../crates/gestiarh-core" }
 serde.workspace = true
 serde_json.workspace = true
 rusqlite.workspace = true

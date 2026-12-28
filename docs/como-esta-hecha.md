@@ -4,15 +4,15 @@
 
 La regla arquitectónica principal es que **JavaScript nunca escribe SQL ni contiene reglas de negocio definitivas**:
 
-1. `crates/rh-core` concentra la validación de dinero en centavos (`i64`), el parser cubano (`4.500` → `450_000` centavos), la validación de `CI` de 11 dígitos, las migraciones versionadas de SQLite, la autenticación con **Argon2id**, el motor de auditoría, el comparativo mensual por `(ci, plaza)`, los cálculos SQL del Dashboard y la importación/exportación real de archivos `.xlsx`.
-2. `src-tauri` actúa como adaptador liviano de Tauri 2: expone más de 40 comandos `#[tauri::command]`, gestiona el estado de la sesión activa (`AppState`), verifica tokens y permisos antes de cada acción y delega en `rh-core`.
-3. Gracias a que `rh-core` no depende de ninguna librería de ventana ni UI, un cliente futuro escrito en **Slint** podrá reutilizar el mismo núcleo sin reescribir la lógica ni las pruebas.
+1. `crates/gestiarh-core` concentra la validación de dinero en centavos (`i64`), el parser cubano (`4.500` → `450_000` centavos), la validación de `CI` de 11 dígitos, las migraciones versionadas de SQLite, la autenticación con **Argon2id**, el motor de auditoría, el comparativo mensual por `(ci, plaza)`, los cálculos SQL del Dashboard y la importación/exportación real de archivos `.xlsx`.
+2. `src-tauri` actúa como adaptador liviano de Tauri 2: expone más de 40 comandos `#[tauri::command]`, gestiona el estado de la sesión activa (`AppState`), verifica tokens y permisos antes de cada acción y delega en `gestiarh-core`.
+3. Gracias a que `gestiarh-core` no depende de ninguna librería de ventana ni UI, un cliente futuro escrito en **Slint** podrá reutilizar el mismo núcleo sin reescribir la lógica ni las pruebas.
 
 ## 2. Integridad financiera, Pluriempleo y auditoría
 
 - Cada importe monetario se guarda en centavos enteros (`i64`) en `worker_amounts` fuera de `fields_json` (desde la migración `v12`), manteniendo claves foráneas opcionales a `catalogs` y `salary_scales` junto a las fotos históricas de nombre en cada mes. Se evita cualquier aritmética en coma flotante dentro del dominio.
-- La unicidad de trabajadores en un mes es compuesta por **`(month_id, ci, plaza, estamento)`** mediante el índice único parcial `idx_workers_month_ci_plaza_area WHERE trim(ci) <> ''` (migración `v11`), permitiendo pluriempleo entre áreas distintas y múltiples plazas vacantes sin CI. La unicidad de `id_tarjeta` se controla por año y la lectura de filas (`load_month_workers`) hace `LEFT JOIN worker_profiles` para heredar foto, dirección y teléfonos entre meses. Todos los campos base permanecen blindados (`locked_base = 1`) y Esquema fijo muestra solo esos campos con candado.
-- Las columnas ocultas o sin encabezado del formato `FEBRERO` (`SIUM`, `A.S. DOC`, `Cond. esp. P. Hosp.`, `I–L`, `R`, `S`, `Cat. Docente B`, `Cat. Docente C`) participan igualmente del cálculo del total mediante el modo posicional (y el modo por encabezados exige cobertura monetaria completa antes de activarse); `G. ELEC` fue retirado completamente. Solo `"X1"` normaliza a `"XI"`; el grupo válido `"X"` se mantiene intacto.
+- La unicidad de trabajadores en un mes es compuesta por **`(month_id, ci, plaza, estamento)`** mediante el índice único parcial `idx_workers_month_ci_plaza_area WHERE trim(ci) <> ''` (migración `v11`), permitiendo pluriempleo entre áreas distintas y múltiples plazas vacantes sin CI. La unicidad de `id_tarjeta` se controla por año y la lectura de filas (`load_month_workers`) hace `LEFT JOIN worker_profiles` para heredar foto, dirección y teléfonos entre meses. El candado del esquema fijo es solo de las columnas base (`locked_base = 1`): Rust rechaza cambiar su estructura o eliminarlas y solo permite orden, visibilidad, ancho y exportación; `Provisional R/S` y las columnas propias se editan completas y una columna nueva nunca nace con candado.
+- Las columnas ocultas o sin encabezado del formato `FEBRERO` (`SIUM`, `A.S. DOC`, `Cond. esp. P. Hosp.`, `I–L`, `R`, `S`, `Cat. Docente B`, `Cat. Docente C`) participan igualmente del cálculo del total mediante el modo posicional (y el modo por encabezados exige cobertura monetaria completa antes de activarse); `G. ELEC` (columna W) fue retirado completamente: no se mapea, no suma, no se ofrece en el mapeo detectado y la importación de esquema no lo recrea. La columna M «Condiciones Laboreables» y la N «Condiciones / Especiales» son dinero aunque la celda traiga texto; el carné se detecta por palabra completa («condiciones» contiene «ci»). Los catálogos se reutilizan por código, etiqueta o nombre alternativo sin acentos ni puntuación (sin duplicados tipo «A-2»), también al dar de alta a mano y al enlazar las claves del trabajador. Solo `"X1"` normaliza a `"XI"`; el grupo válido `"X"` se mantiene intacto.
 - El asistente verifica el `SHA-256` del archivo analizado antes de confirmar (`expected_file_sha256`), ejecuta la importación multi-hoja en una sola transacción con respaldo previo único y conserva en estrategia `merge` los `id_tarjeta`, las vacantes y los hallazgos `applied`/`ignored`.
 - La columna `Z` del Excel jamás se importa como valor fijo; al exportar se emiten fórmulas `=SUM(...)` horizontales/verticales con resultados cacheados y columnas ocultas respetando `!visible`.
 - Todo valor monetario inválido genera un hallazgo en `audit_items` y aparece en `rowErrors` durante la vista previa; nunca se reemplaza silenciosamente por `0`.
@@ -28,7 +28,7 @@ La regla arquitectónica principal es que **JavaScript nunca escribe SQL ni cont
 
 Antes de vaciar un mes, eliminar un mes, reimportar hojas, restaurar un respaldo o restablecer la base completa, `create_verified_backup`:
 
-1. Ejecuta `VACUUM INTO` hacia `%LOCALAPPDATA%\RH Salud Tauri\backups\`.
+1. Ejecuta `VACUUM INTO` hacia `%LOCALAPPDATA%\GestiaRH\backups\`.
 2. Abre la copia y ejecuta `PRAGMA integrity_check;`.
 3. Comprueba que existan todas las tablas centrales y que el `COUNT(*)` de cada una coincida exactamente con la base origen.
 4. Calcula el hash **SHA-256** del respaldo verificado y registra el evento en `backups_log`.
@@ -41,19 +41,19 @@ La restauración guiada (`cmd_restore_backup` en Zona Peligrosa) valida existenc
 - Soporta modo claro, oscuro y seguimiento en vivo del sistema operativo (`prefers-color-scheme`), detección real de acento nativo (`AccentColor`), paletas seleccionables y preferencias visuales aisladas por usuario (`visualPrefsByUser`).
 - Incluye efecto **Mica/Acrylic** en barra lateral, cabecera, modales y notificaciones con interruptor para **Reducir transparencias**.
 - La tabla `DataTable` reutilizable usa `@tanstack/react-table` y virtualización real con `@tanstack/react-virtual`, conectada en Tauri a paginación, ordenación en servidor (`sortBy`/`sortDir`), selección multi-página (`filteredIds`), búsqueda completa y subtotales del mes en SQLite.
-- En CI, el job paralelo `ui-screenshots` ejecuta Playwright sobre la vista previa web con datos 100% ficticios (`mockData.ts`) para generar 24 capturas PNG (en temas oscuro y claro) y subirlas como artefacto `rh-salud-tauri-ui-screenshots` sin alterar comportamiento, seguridad ni datos reales.
+- En CI, el job paralelo `ui-screenshots` ejecuta Playwright sobre la vista previa web con datos 100% ficticios (`mockData.ts`) para generar 24 capturas PNG (en temas oscuro y claro) y subirlas como artefacto `gestiarh-ui-screenshots` sin alterar comportamiento, seguridad ni datos reales.
 
 
 ## 6. Estrategia de despliegue futuro
 
 - **Local** (actual): SQLite embebido en `%LOCALAPPDATA%`.
 - **Principal / Cliente**: nodo principal único con SQLite WAL y clientes autenticados por red local.
-- **SQL externo (PostgreSQL)**: nueva implementación del almacenamiento detrás de los modelos de `rh-core`.
+- **SQL externo (PostgreSQL)**: nueva implementación del almacenamiento detrás de los modelos de `gestiarh-core`.
 
 
 ## GestiaRH: informes, cumpleaños, historial laboral y migraciones v10–v12
 
-- **Generador PDF (`crates/rh-core/src/pdf.rs`)**: codificación WinAnsi con escapes octales (`\ooo`) para emitir archivos ASCII seguros con `xref` exacto conservando `ñ`, acentos y signos españoles (`Cumpleaños · Estomatólogos · años`), banda institucional, tablas con encabezados `TH|`, filas alternas, firmas y paginación `Página X de Y · GestiaRH`.
+- **Generador PDF (`crates/gestiarh-core/src/pdf.rs`)**: codificación WinAnsi con escapes octales (`\ooo`) para emitir archivos ASCII seguros con `xref` exacto conservando `ñ`, acentos y signos españoles (`Cumpleaños · Estomatólogos · años`), banda institucional, tablas con encabezados `TH|`, filas alternas, firmas y paginación `Página X de Y · GestiaRH`.
 - **Historial laboral y Resolución 17/2026 MTSS (`worker_work_history`, `audit.rs`)**: almacena períodos laborales por carné (`fecha_inicio`, `fecha_fin` opcional para vínculos activos, `entidad`, `cargo`), fusiona intervalos solapados/contiguos para calcular `años.meses` en `antig_anios` y evalúa la bonificación correspondiente según tramo y categoría en `compute_res17_antiguedad_cents`, conservando ediciones manuales y emitiendo hallazgos `antiguedad_mismatch` aplicables en **Auditoría**.
 - **Persistencia SQLite (`v9`, `v10`, `v11` y `v12`)**:
   - `report_templates` y columnas `fecha_nacimiento` / `fecha_ingreso` en `worker_profiles`.

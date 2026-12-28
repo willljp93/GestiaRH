@@ -5,7 +5,7 @@ Aplicación de escritorio Windows profesional, no comercial y bajo licencia **MI
 ## Stack cerrado (100% MIT / Apache-2.0)
 
 - **Shell de escritorio**: Tauri 2 (`src-tauri/`)
-- **Núcleo de dominio sin UI**: Rust (`crates/rh-core/`) — reutilizable por un futuro cliente Slint
+- **Núcleo de dominio sin UI**: Rust (`crates/gestiarh-core/`) — reutilizable por un futuro cliente Slint
   - SQLite embebido (`rusqlite` bundled) con `PRAGMA foreign_keys = ON`, modo WAL y migraciones versionadas idempotentes (v1 a v12, incluyendo `worker_profiles`, `worker_work_history`, `worker_amounts`, `report_templates` y relaciones hacia catálogos y escala salarial)
   - Excel lectura real (`calamine`) y escritura real (`rust_xlsxwriter`) con soporte dual (hoja `FEBRERO 2026` con separadores limpios y formato heredado)
   - Autenticación Argon2id, sesiones con expiración (`sessions`), códigos de recuperación de un solo uso con regeneración automática y bitácora `auth_audit_logs`
@@ -21,7 +21,7 @@ Aplicación de escritorio Windows profesional, no comercial y bajo licencia **MI
 ```text
 /src                 Frontend React 19 + Fluent UI v9
 /src-tauri           Comandos IPC Tauri 2, estado de sesión y configuración de bundle Windows
-/crates/rh-core      Crate Rust puro sin UI (dominio, SQLite, Excel, auth, auditoría, respaldos)
+/crates/gestiarh-core      Crate Rust puro sin UI (dominio, SQLite, Excel, auth, auditoría, respaldos)
 /public              Insignia oficial circular (SVG, PNG y vista previa)
 /docs                Documentación en español («cómo está hecha»)
 /.github/workflows   CI/CD en windows-latest con artefactos NSIS y portable
@@ -67,7 +67,7 @@ npx --yes @tauri-apps/cli@2 build -- --locked
 - **Plantilla**: tabla agrupable por área u otro campo, desplazamiento horizontal con la rueda sobre el pie de la tabla, aviso descartable por mes para plazas «Sin clasificar», filtros rápidos ajustados al contenido (incluyendo todas las opciones de **Situación laboral**), columnas actualizadas (`ID`, `Nombre y apellidos`, `Categoría`, `Grupo Salarial`, `Área`, `Cond. esp. *`, `Cat. Docente A/B/C`, `Vac. Acumuladas` y `Antig. años` en formato `años.meses` con detalle emergente), ventana **Configurar vista de tabla** con **Alternar código / nombre** para categorías, escala salarial, situación laboral y cargos, y tarjeta del trabajador exportable como imagen con altura ajustada y foto circular.
 - **Auditoría**: diferencias contra la columna Z, diferencias en bonificación de antigüedad respecto al historial laboral (Resolución 17/2026 MTSS) sin sobrescribir cambios manuales, carnés faltantes o repetidos en la misma plaza y área, números de tarjeta repetidos y valores fuera de catálogo resumidos por valor con su conteo.
 - **Meses**: crear, copiar, cerrar y reabrir meses; los meses cerrados no se editan.
-- **Administración** (solo administrador): catálogos (áreas, categorías `Código | Nombre | Descripción`, **Escala salarial única** grupos 1 al 32 con importe editable, **Situación laboral** con `Descripción` y cargos sin estado) con alta por modal y confirmación detallada al eliminar, esquema fijo solo con campos bloqueados (`G. ELEC` retirado), usuarios, importar/exportar Excel (con **Fusionar** capaz de reparar áreas «Sin clasificar» sin duplicar) y zona peligrosa con copia de seguridad previa y contraseña.
+- **Administración** (solo administrador): catálogos (áreas, categorías `Código | Nombre | Descripción`, **Escala salarial única** grupos 1 al 32 con importe editable, **Situación laboral** con `Descripción` y cargos sin estado) con alta por modal y confirmación detallada al eliminar, esquema fijo con candado solo en las columnas base (estructura protegida; orden, visibilidad, ancho y exportación ajustables) y el resto editable (`Provisional R/S` y columnas propias; `G. ELEC`/columna W retirado), usuarios, importar/exportar Excel (con **Fusionar** capaz de reparar áreas «Sin clasificar» sin duplicar) y zona peligrosa con copia de seguridad previa y contraseña.
 - **Ajustes**: 1. Configuración institucional (`Gestión Integral de Recursos Humanos`), inicio de sesión, tarjetas y colores/tamaños de encabezado y pie de tabla mediante desplegable con «Automático del sistema» y deslizadores; 2. Apariencia y notificaciones; 3. Mi perfil y cuenta.
 
 ## Datos y seguridad
@@ -76,11 +76,11 @@ npx --yes @tauri-apps/cli@2 build -- --locked
 - El dinero se guarda en centavos enteros en `worker_amounts` fuera de `fields_json` y el carné como texto de 11 dígitos; una plaza vacante puede no tener persona ni carné.
 - Cuadro es un marcador de dirigente dentro de un área, no un área. El número de tarjeta es único dentro del año.
 - Se admite **pluriempleo entre áreas distintas**: una misma persona y carné puede ocupar dos plazas en áreas diferentes sin que auditoría lo marque como duplicado erróneo; la nómina suma ambas plazas y Cumpleaños no duplica a la persona.
-- Importar Excel no cambia la estructura fija: mapea las columnas, reconoce separadores de área y de situación laboral, y fusionar no duplica registros ni borra foto, dirección o teléfonos ya guardados.
+- Importar Excel no cambia la estructura fija: mapea las columnas (M «Condiciones Laboreables» es dinero, nunca carné; W «G. ELEC» no se importa), reconoce separadores de área y de situación laboral, reutiliza los catálogos existentes por código, nombre o nombre alternativo sin crear duplicados tipo «A-2», y fusionar no duplica registros ni borra foto, dirección o teléfonos ya guardados.
 
 
 ## GestiaRH: informes y cumpleaños
 
 - **Informes**: lista compacta con bloque plegable desplegable sin recortes para el informe personalizado, modal grande de vista previa (primera página completa con ajuste de texto en cargos largos, Descargar, Imprimir y Cerrar) y PDF con codificación WinAnsi que conserva la `ñ` y los acentos, banda institucional, tablas con filas alternas, paginación y firmas. Plantillas guardadas en la base de datos.
 - **Cumpleaños**: hoy, próximos 3 días, «Total del mes» con desplazamiento interno para mostrar todos los registros sin duplicar personas con pluriempleo, y bloques desplegables claros para Calendario y Sin fecha; avisos en la campanita (con ancho y salto de línea ajustados) el mismo día y 3 días antes, y PDF del mes en tabla `Día | Nombre | Área | Cumple`.
-- **Ejecutables Windows**: artefacto separado `gestiarh-windows-portable` con `GestiaRH (portable).exe` (ejecutable directo y ligero sin instalar), y artefacto `gestiarh-windows-installers` con `GestiaRH (setup).exe` (instalador ligero; descarga WebView2 si falta en el equipo) y `GestiaRH (setup sin internet).exe` (instalador con WebView2 integrado, pensado para equipos sin acceso a internet). El identificador interno (`cu.rhsalud.desktop`) y la carpeta de datos se conservan sin cambios.
+- **Ejecutables Windows**: artefacto separado `gestiarh-windows-portable` con `GestiaRH (portable).exe` (ejecutable directo y ligero sin instalar), y artefacto `gestiarh-windows-installers` con `GestiaRH (setup).exe` (instalador ligero; descarga WebView2 si falta en el equipo) y `GestiaRH (setup sin internet).exe` (instalador con WebView2 integrado, pensado para equipos sin acceso a internet). El identificador interno (`cu.rhsalud.desktop`) se conserva sin cambios; la carpeta de datos es `%LOCALAPPDATA%\GestiaRH\` con `gestiarh.sqlite` y respaldos `gestiarh_backup_*.sqlite`, sin migración desde la carpeta anterior.

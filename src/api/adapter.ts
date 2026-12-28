@@ -1,6 +1,6 @@
 /**
  * Adaptador unificado de datos:
- * - En aplicación de escritorio Windows (Tauri 2): delega 100% vía IPC (`invoke`) en `src-tauri` -> `crates/rh-core` (Rust + SQLite),
+ * - En aplicación de escritorio Windows (Tauri 2): delega 100% vía IPC (`invoke`) en `src-tauri` -> `crates/gestiarh-core` (Rust + SQLite),
  *   sin fallbacks silenciosos ni `localStorage`.
  * - En vista previa web (navegador): utiliza almacén ficticio en `localStorage` exclusivamente para demostración visual.
  */
@@ -76,7 +76,7 @@ import { useAppStore } from '../store/useAppStore';
 export const IS_TAURI_RUNTIME =
   typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 
-const STORAGE_KEY = 'rh_salud_preview_state_v5';
+const STORAGE_KEY = 'gestiarh_preview_state_v5';
 
 interface PreviewDatabase {
   users: UserAccount[];
@@ -198,7 +198,7 @@ function createMockBackup(reason: string): BackupInfo {
   const hex = (h >>> 0).toString(16).padStart(8, '0').repeat(8);
   return {
     id: uid('bkp'),
-    path: `%LOCALAPPDATA%\\RH Salud Tauri\\backups\\rh_salud_backup_${ts}.sqlite`,
+    path: `%LOCALAPPDATA%\\GestiaRH\\backups\\gestiarh_backup_${ts}.sqlite`,
     sha256: hex,
     bytes: 284160,
     integrityOk: true,
@@ -2279,7 +2279,7 @@ export const dataAdapter = {
     const uidKey = useAppStore.getState().sessionUser?.id;
     if (!uidKey) return [];
     try {
-      const raw = localStorage.getItem(`rh_salud_preview_notifs_${uidKey}`);
+      const raw = localStorage.getItem(`gestiarh_preview_notifs_${uidKey}`);
       if (!raw) return [];
       const parsed = JSON.parse(raw);
       return Array.isArray(parsed) ? (parsed as UserNotification[]) : [];
@@ -2316,7 +2316,7 @@ export const dataAdapter = {
       ...current,
     ].slice(0, 60);
     try {
-      localStorage.setItem(`rh_salud_preview_notifs_${uidKey}`, JSON.stringify(next));
+      localStorage.setItem(`gestiarh_preview_notifs_${uidKey}`, JSON.stringify(next));
     } catch {
       // Ignorar cuota de almacenamiento en vista previa web
     }
@@ -2337,7 +2337,7 @@ export const dataAdapter = {
       n.id === notificationId ? { ...n, readAt: n.readAt ?? now } : n
     );
     try {
-      localStorage.setItem(`rh_salud_preview_notifs_${uidKey}`, JSON.stringify(next));
+      localStorage.setItem(`gestiarh_preview_notifs_${uidKey}`, JSON.stringify(next));
     } catch {
       // Ignorar cuota en vista previa web
     }
@@ -2354,7 +2354,7 @@ export const dataAdapter = {
     const now = new Date().toISOString();
     const next = current.map((n) => ({ ...n, readAt: n.readAt ?? now }));
     try {
-      localStorage.setItem(`rh_salud_preview_notifs_${uidKey}`, JSON.stringify(next));
+      localStorage.setItem(`gestiarh_preview_notifs_${uidKey}`, JSON.stringify(next));
     } catch {
       // Ignorar cuota en vista previa web
     }
@@ -2368,7 +2368,7 @@ export const dataAdapter = {
     const uidKey = useAppStore.getState().sessionUser?.id;
     if (!uidKey) return [];
     try {
-      localStorage.removeItem(`rh_salud_preview_notifs_${uidKey}`);
+      localStorage.removeItem(`gestiarh_preview_notifs_${uidKey}`);
     } catch {
       // Ignorar
     }
@@ -2381,7 +2381,7 @@ export const dataAdapter = {
       return tauriInvoke<VacationRecord[]>('cmd_list_vacaciones');
     }
     try {
-      const raw = localStorage.getItem('rh_salud_preview_vacaciones');
+      const raw = localStorage.getItem('gestiarh_preview_vacaciones');
       if (!raw) return [];
       const parsed = JSON.parse(raw);
       return Array.isArray(parsed) ? (parsed as VacationRecord[]) : [];
@@ -2400,7 +2400,7 @@ export const dataAdapter = {
     const idx = list.findIndex((x) => x.id === id);
     const next = idx >= 0 ? list.map((x, i) => (i === idx ? nextRecord : x)) : [...list, nextRecord];
     next.sort((a, b) => a.fechaInicio.localeCompare(b.fechaInicio));
-    localStorage.setItem('rh_salud_preview_vacaciones', JSON.stringify(next));
+    localStorage.setItem('gestiarh_preview_vacaciones', JSON.stringify(next));
     return next;
   },
 
@@ -2409,7 +2409,7 @@ export const dataAdapter = {
       return tauriInvoke<VacationRecord[]>('cmd_delete_vacacion', { id });
     }
     const next = (await this.listVacaciones()).filter((x) => x.id !== id);
-    localStorage.setItem('rh_salud_preview_vacaciones', JSON.stringify(next));
+    localStorage.setItem('gestiarh_preview_vacaciones', JSON.stringify(next));
     return next;
   },
 
@@ -2418,7 +2418,7 @@ export const dataAdapter = {
       return tauriInvoke<VacationPlan[]>('cmd_list_vacacion_planes', { year: year ?? null });
     }
     try {
-      const raw = localStorage.getItem('rh_salud_preview_vacaciones_planes');
+      const raw = localStorage.getItem('gestiarh_preview_vacaciones_planes');
       if (!raw) return [];
       const parsed = JSON.parse(raw);
       const list = Array.isArray(parsed) ? (parsed as VacationPlan[]) : [];
@@ -2453,7 +2453,7 @@ export const dataAdapter = {
     };
     const idx = all.findIndex((p) => p.id === id || (p.year === clean.year && p.ci === clean.ci));
     const next = idx >= 0 ? all.map((p, i) => (i === idx ? clean : p)) : [...all, clean];
-    localStorage.setItem('rh_salud_preview_vacaciones_planes', JSON.stringify(next));
+    localStorage.setItem('gestiarh_preview_vacaciones_planes', JSON.stringify(next));
     return next.filter((p) => p.year === clean.year);
   },
 
@@ -2462,7 +2462,7 @@ export const dataAdapter = {
       return tauriInvoke<VacationPlan[]>('cmd_delete_vacacion_plan', { id, year: year ?? null });
     }
     const next = (await this.listVacacionPlanes()).filter((p) => p.id !== id);
-    localStorage.setItem('rh_salud_preview_vacaciones_planes', JSON.stringify(next));
+    localStorage.setItem('gestiarh_preview_vacaciones_planes', JSON.stringify(next));
     return year ? next.filter((p) => p.year === year) : next;
   },
 
@@ -2471,7 +2471,7 @@ export const dataAdapter = {
       return tauriInvoke<WorkerExtraProfile[]>('cmd_list_worker_extra_profiles');
     }
     try {
-      const raw = localStorage.getItem('rh_salud_preview_worker_extras');
+      const raw = localStorage.getItem('gestiarh_preview_worker_extras');
       if (!raw) return [];
       const parsed = JSON.parse(raw);
       return Array.isArray(parsed) ? (parsed as WorkerExtraProfile[]) : [];
@@ -2495,7 +2495,7 @@ export const dataAdapter = {
           }
         : profile;
     const next = idx >= 0 ? list.map((x, i) => (i === idx ? merged : x)) : [...list, merged];
-    localStorage.setItem('rh_salud_preview_worker_extras', JSON.stringify(next));
+    localStorage.setItem('gestiarh_preview_worker_extras', JSON.stringify(next));
     return next;
   },
 
@@ -2504,7 +2504,7 @@ export const dataAdapter = {
       return tauriInvoke<ReportTemplate[]>('cmd_list_report_templates');
     }
     try {
-      const raw = localStorage.getItem('rh_salud_preview_report_templates');
+      const raw = localStorage.getItem('gestiarh_preview_report_templates');
       if (!raw) return [];
       const parsed = JSON.parse(raw);
       return Array.isArray(parsed) ? (parsed as ReportTemplate[]) : [];
@@ -2522,7 +2522,7 @@ export const dataAdapter = {
     const nextItem: ReportTemplate = { ...item, id, updatedAt: new Date().toISOString() };
     const idx = list.findIndex((x) => x.id === id);
     const next = idx >= 0 ? list.map((x, i) => (i === idx ? nextItem : x)) : [...list, nextItem];
-    localStorage.setItem('rh_salud_preview_report_templates', JSON.stringify(next));
+    localStorage.setItem('gestiarh_preview_report_templates', JSON.stringify(next));
     return next;
   },
 
@@ -2531,7 +2531,7 @@ export const dataAdapter = {
       return tauriInvoke<ReportTemplate[]>('cmd_delete_report_template', { id });
     }
     const next = (await this.listReportTemplates()).filter((x) => x.id !== id);
-    localStorage.setItem('rh_salud_preview_report_templates', JSON.stringify(next));
+    localStorage.setItem('gestiarh_preview_report_templates', JSON.stringify(next));
     return next;
   },
 
@@ -2562,9 +2562,6 @@ export const dataAdapter = {
       if (endMs === null || endMs < startMs) {
         throw new Error('La fecha de fin debe ser válida y posterior o igual a la de inicio.');
       }
-    }
-    if (!period.entidad.trim()) {
-      throw new Error('Debe escribir el nombre de la entidad o centro laboral.');
     }
     const db = loadPreviewDb();
     const now = new Date().toISOString();

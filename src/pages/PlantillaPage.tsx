@@ -65,7 +65,7 @@ import {
   useAppStore,
 } from '../store/useAppStore';
 import { formatCubanCents, formatIntegerLocale } from '../utils/format';
-import { romanToInt } from '../utils/roman';
+import { normalizeGrupoLabel, romanToInt } from '../utils/roman';
 
 const useStyles = makeStyles({
   page: {
@@ -126,7 +126,8 @@ const HEADER_TOOLTIPS: Record<string, string> = {
   id_tarjeta: 'Identificador numérico anual asignado al trabajador',
   ci: 'Carné de identidad (11 dígitos)',
   categoria: 'Categoría ocupacional (pase el cursor por cada fila para ver el código)',
-  grupo: 'Escala salarial (pase el cursor por cada fila para ver el número romano)',
+  grupo: 'Grupo de escala salarial en número decimal (pase el cursor por cada fila para ver el romano y el salario)',
+  grupo_romano: 'Grupo de escala salarial en número romano (pase el cursor por cada fila para ver el decimal y el salario)',
   estamento: 'Área o departamento al que pertenece la plaza',
   vinculo: 'Situación laboral del trabajador (Plantilla, Pluriempleo, Contrato Determinado, Misión, Prestaciones, Subsidio, Peritaje o Licencia sin Sueldo)',
   sal_escala: 'Salario escala básico mensual en pesos cubanos (CUP)',
@@ -150,7 +151,6 @@ const HEADER_TOOLTIPS: Record<string, string> = {
 
 const ALT_NAME_COLUMNS = [
   { key: 'categoria', label: 'Categorías', catalogKey: 'categorias' as const },
-  { key: 'grupo', label: 'Escala salarial', catalogKey: 'grupos' as const },
   { key: 'vinculo', label: 'Situación laboral', catalogKey: 'vinculos' as const },
   { key: 'cargo', label: 'Cargos', catalogKey: 'cargos' as const },
 ];
@@ -534,6 +534,15 @@ export function PlantillaPage() {
     return byKeyAndCode;
   }, [catalogs]);
 
+  const scaleByGrupo = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const sc of scales) {
+      const key = normalizeGrupoLabel(sc.grupo);
+      if (key) map.set(key, sc.salarioEscalaCents);
+    }
+    return map;
+  }, [scales]);
+
   const columns = useMemo<DataColumnDef<WorkerRecord>[]>(() => {
     const baseCols: DataColumnDef<WorkerRecord>[] = [];
     const sortedSchema = [...schema].sort((a, b) => a.sortOrder - b.sortOrder);
@@ -699,36 +708,82 @@ export function PlantillaPage() {
           },
         });
       } else if (col.key === 'grupo') {
-        const useName = prefs.showAltNamesByColumn.grupo !== false;
-        baseCols.push({
-          id: 'grupo',
-          accessorKey: 'grupo',
-          header: 'Escala salarial',
-          meta: {
-            label: 'Escala salarial',
-            defaultWidth: Math.max(col.width || 80, 126),
-            align: 'left',
-            tooltip: HEADER_TOOLTIPS.grupo,
-          } satisfies DataTableColumnMeta,
-          cell: ({ row }) => {
-            const code = row.original.grupo || '';
-            const item = catalogLookup.get(`grupos:${code.trim().toUpperCase()}`);
-            const num = romanToInt(code);
-            const fullName = num ? `Grupo ${num}` : item?.altName?.trim() || code;
-            const display = useName ? fullName || '—' : item?.code?.trim() || code || '—';
-            const tooltipParts: string[] = [];
-            if (code) tooltipParts.push(num ? `${fullName} · Romano: ${code}` : code);
-            if (item?.description) tooltipParts.push(item.description);
-            const tooltip = tooltipParts.join(' — ') || 'Sin escala asignada';
-            return (
-              <Tooltip content={tooltip} relationship="description">
-                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  {display}
-                </span>
-              </Tooltip>
-            );
+        const salarioTooltip = (w: WorkerRecord, code: string): string => {
+          const escalaCents = scaleByGrupo.get(normalizeGrupoLabel(code));
+          const plantillaCents =
+            typeof w.fields.sal_escala === 'number' ? w.fields.sal_escala : 0;
+          const parts: string[] = [];
+          if (escalaCents != null && escalaCents > 0) {
+            parts.push(`Salario escala: ${formatCubanCents(escalaCents, true)}`);
+          }
+          if (plantillaCents > 0 && plantillaCents !== escalaCents) {
+            parts.push(`Salario en plantilla: ${formatCubanCents(plantillaCents, true)}`);
+          }
+          return parts.join(' · ');
+        };
+        baseCols.push(
+          {
+            id: 'grupo',
+            accessorFn: (w) => romanToInt(w.grupo || '') ?? 0,
+            header: 'Grupo',
+            meta: {
+              label: 'Grupo (decimal)',
+              defaultWidth: 76,
+              align: 'center',
+              tooltip: HEADER_TOOLTIPS.grupo,
+            } satisfies DataTableColumnMeta,
+            cell: ({ row }) => {
+              const code = row.original.grupo || '';
+              const num = romanToInt(code);
+              const item = catalogLookup.get(`grupos:${code.trim().toUpperCase()}`);
+              const salario = salarioTooltip(row.original, code);
+              const tooltip =
+                [
+                  code ? `Romano: ${code}` : 'Sin escala asignada',
+                  item?.description || '',
+                  salario,
+                ]
+                  .filter(Boolean)
+                  .join(' — ') || 'Sin escala asignada';
+              return (
+                <Tooltip content={tooltip} relationship="description">
+                  <span className="mono-num">{num ?? (code || '—')}</span>
+                </Tooltip>
+              );
+            },
           },
-        });
+          {
+            id: 'grupo_romano',
+            accessorFn: (w) => w.grupo || '',
+            header: 'Romano',
+            enableSorting: false,
+            meta: {
+              label: 'Grupo (romano)',
+              defaultWidth: 84,
+              align: 'center',
+              tooltip: HEADER_TOOLTIPS.grupo_romano,
+            } satisfies DataTableColumnMeta,
+            cell: ({ row }) => {
+              const code = row.original.grupo || '';
+              const num = romanToInt(code);
+              const item = catalogLookup.get(`grupos:${code.trim().toUpperCase()}`);
+              const salario = salarioTooltip(row.original, code);
+              const tooltip =
+                [
+                  num ? `Grupo ${num}` : code || 'Sin escala asignada',
+                  item?.description || '',
+                  salario,
+                ]
+                  .filter(Boolean)
+                  .join(' — ') || 'Sin escala asignada';
+              return (
+                <Tooltip content={tooltip} relationship="description">
+                  <span className="mono-num">{code || '—'}</span>
+                </Tooltip>
+              );
+            },
+          }
+        );
       } else if (col.key === 'estamento' || col.key === 'vinculo') {
         const displayLabel = col.key === 'estamento' ? 'Área' : 'Situación laboral';
         const catalogKey = col.key === 'estamento' ? 'estamentos' : 'vinculos';
@@ -900,12 +955,36 @@ export function PlantillaPage() {
     }
 
     return baseCols;
-  }, [schema, prefs.cargoMode, prefs.indicatorDisplay, prefs.showAltNamesByColumn, openAuditWorkerIds, catalogLookup]);
+  }, [schema, prefs.cargoMode, prefs.indicatorDisplay, prefs.showAltNamesByColumn, openAuditWorkerIds, catalogLookup, scaleByGrupo]);
+
+  // Antig. años visible por defecto: se quita una sola vez de preferencias
+  // guardadas que la traían oculta; después manda la elección del usuario.
+  useEffect(() => {
+    try {
+      if (localStorage.getItem('gestiarh_antig_anios_visible_v1')) return;
+      localStorage.setItem('gestiarh_antig_anios_visible_v1', '1');
+      const hidden = rawPrefs?.hiddenColumns;
+      if (Array.isArray(hidden) && hidden.includes('antig_anios')) {
+        updateTablePrefs('plantilla', {
+          hiddenColumns: hidden.filter((c) => c !== 'antig_anios'),
+        });
+      }
+    } catch {
+      // Sin almacenamiento local, el defecto del esquema ya la muestra.
+    }
+    // Solo al montar.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const effectiveHiddenColumns = useMemo(() => {
     const schemaDefaultHidden = schema
-      .filter((c) => !c.visible && !INDICATOR_GOVERNED_SCHEMA_KEYS.has(c.key))
-      .map((c) => c.key);
+      .filter(
+        (c) =>
+          !c.visible &&
+          c.key !== 'antig_anios' &&
+          !INDICATOR_GOVERNED_SCHEMA_KEYS.has(c.key)
+      )
+      .flatMap((c) => (c.key === 'grupo' ? ['grupo', 'grupo_romano'] : [c.key]));
     if (prefs.hiddenColumns === null || prefs.hiddenColumns === undefined) {
       return schemaDefaultHidden;
     }
@@ -996,15 +1075,12 @@ export function PlantillaPage() {
   return (
     <div className={styles.page}>
       <div className={styles.header}>
-        <div>
-          <Text size={600} weight="semibold" style={{ display: 'block' }}>
-            Plantilla
-          </Text>
-          <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
-            {activeMonth?.label ?? 'Sin meses'} ·{' '}
-            {activeMonth ? (activeMonth.closed ? 'Mes cerrado (solo lectura)' : 'Mes abierto') : 'Sin periodo activo'}
-          </Text>
-        </div>
+        <Text size={300} weight="semibold">
+          {activeMonth?.label ?? 'Sin meses'}
+          <span style={{ color: tokens.colorNeutralForeground3, fontWeight: 400 }}>
+            {' '}· {activeMonth ? (activeMonth.closed ? 'Mes cerrado (solo lectura)' : 'Mes abierto') : 'Sin periodo activo'}
+          </span>
+        </Text>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
           {/* Selector conjunto de Año y Mes */}
@@ -1212,9 +1288,9 @@ export function PlantillaPage() {
                 <Option
                   key={g.id}
                   value={g.code}
-                  text={`${g.code}${romanToInt(g.code) ? ` (Grupo ${romanToInt(g.code)})` : ''}`}
+                  text={`${romanToInt(g.code) ? `Grupo ${romanToInt(g.code)} · ` : ''}${g.code}`}
                 >
-                  {g.code}{romanToInt(g.code) ? ` (Grupo ${romanToInt(g.code)})` : ''}
+                  {romanToInt(g.code) ? `Grupo ${romanToInt(g.code)} · ` : ''}{g.code}
                 </Option>
               ))}
             </Dropdown>

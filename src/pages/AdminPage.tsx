@@ -27,6 +27,7 @@ import {
   Switch,
   Text,
   tokens,
+  Tooltip,
 } from '@fluentui/react-components';
 import {
   AddRegular,
@@ -86,28 +87,46 @@ const useStyles = makeStyles({
   page: {
     display: 'flex',
     flexDirection: 'column',
-    gap: '14px',
+    gap: '10px',
     height: '100%',
     minHeight: 0,
-    overflowY: 'auto',
-    paddingRight: '4px',
+    overflow: 'hidden',
   },
   groupsBar: {
     display: 'flex',
-    flexDirection: 'column',
-    gap: '10px',
-  },
-  groupRow: {
-    display: 'flex',
     alignItems: 'center',
-    gap: '12px',
+    gap: '10px',
     flexWrap: 'wrap',
+    flexShrink: 0,
   },
-  groupLabel: {
-    fontSize: '12px',
+  groupTabs: {
+    display: 'flex',
+    gap: '2px',
+    padding: '3px',
+    borderRadius: '8px',
+    border: `1px solid ${tokens.colorNeutralStroke2}`,
+    backgroundColor: tokens.colorNeutralBackground2,
+  },
+  groupTab: {
+    padding: '6px 16px',
+    borderRadius: '6px',
+    border: 'none',
+    backgroundColor: 'transparent',
+    color: tokens.colorNeutralForeground2,
+    cursor: 'pointer',
+    fontSize: '13px',
     fontWeight: 600,
-    color: tokens.colorNeutralForeground3,
-    minWidth: '86px',
+    whiteSpace: 'nowrap',
+  },
+  groupTabActive: {
+    backgroundColor: tokens.colorNeutralBackground1,
+    color: tokens.colorBrandForeground1,
+    boxShadow: '0 1px 4px rgba(0, 0, 0, 0.14)',
+  },
+  groupsDivider: {
+    width: '1px',
+    alignSelf: 'stretch',
+    backgroundColor: tokens.colorNeutralStroke2,
   },
   segTabs: {
     display: 'flex',
@@ -163,9 +182,10 @@ const useStyles = makeStyles({
 });
 
 const SECTIONS = [
-  { key: 'catalogos', group: 'Datos', label: 'Catálogos', desc: 'Áreas, categorías, escala salarial única (grupos 1 al 32), situación laboral y cargos. Añada o edite cada opción mediante ventana modal.', icon: <BookOpenRegular fontSize={18} /> },
-  { key: 'esquema', group: 'Datos', label: 'Esquema fijo', desc: 'Columnas base del sistema con candado: orden, etiqueta, visibilidad por defecto y suma al total.', icon: <BoardRegular fontSize={18} /> },
-  { key: 'usuarios', group: 'Aplicación', label: 'Usuarios y permisos', desc: 'Cuentas Administrador y Solo lectura, avatares circulares, reseteo de clave y bitácora.', icon: <PeopleRegular fontSize={18} /> },
+  { key: 'catalogos', group: 'Datos', label: 'Catálogos', desc: 'Áreas, categorías, escala salarial única (grupos 1 al 32), situación laboral y cargos.', icon: <BookOpenRegular fontSize={18} /> },
+  { key: 'esquema', group: 'Datos', label: 'Esquema fijo', desc: 'Columnas de la plantilla: las del sistema van marcadas con un icono y el resto se puede editar completo.', icon: <BoardRegular fontSize={18} /> },
+  { key: 'plazas', group: 'Datos', label: 'Plazas aprobadas por Área y Cargo', desc: 'Plantilla institucional autorizada por Área y Cargo, comparada con cubiertas y vacantes.', icon: <PeopleRegular fontSize={18} /> },
+  { key: 'usuarios', group: 'Aplicación', label: 'Usuarios', desc: 'Cuentas Administrador y Solo lectura, fotos, reseteo de clave y bitácora.', icon: <PeopleRegular fontSize={18} /> },
   { key: 'excel', group: 'Aplicación', label: 'Importar / Exportar', desc: 'Asistente guiado .xlsx (5 pasos) y exportación .xlsx con subtotales, filtros y vacantes.', icon: <DatabaseRegular fontSize={18} /> },
   { key: 'dashboard-cfg', group: 'Aplicación', label: 'Editar resumen', desc: 'Acceso rápido para personalizar las tarjetas y gráficos del Resumen.', icon: <BoardRegular fontSize={18} /> },
   { key: 'peligro', group: 'Aplicación', label: 'Zona peligrosa', desc: 'Acciones delicadas con copia de seguridad automática previa y confirmación escrita.', icon: <WarningRegular fontSize={18} /> },
@@ -180,17 +200,22 @@ const CATALOG_LABELS: Record<CatalogItem['catalogKey'], string> = {
 };
 
 const FIELD_TYPES: Array<{ value: FieldType; label: string }> = [
-  { value: 'money', label: 'Dinero (CUP)' },
+  { value: 'money', label: 'Dinero (pesos)' },
   { value: 'text', label: 'Texto' },
-  { value: 'integer', label: 'Entero' },
-  { value: 'ci11', label: 'CI (11 dígitos)' },
-  { value: 'catalog', label: 'Lista / Catálogo' },
+  { value: 'integer', label: 'Número entero' },
+  { value: 'ci11', label: 'Carné de identidad (11 dígitos)' },
+  { value: 'catalog', label: 'Lista de opciones' },
   { value: 'boolean', label: 'Sí / No' },
   { value: 'date', label: 'Fecha' },
-  { value: 'decimal_percent', label: 'Decimal / Porcentaje' },
+  { value: 'decimal_percent', label: 'Número decimal / porcentaje' },
   { value: 'long_text', label: 'Texto largo' },
-  { value: 'calculated', label: 'Calculado' },
+  { value: 'calculated', label: 'Se calcula solo' },
 ];
+
+/** Nombre llano del tipo de columna; nunca se muestra el código interno. */
+function fieldTypeLabel(value: string): string {
+  return FIELD_TYPES.find((t) => t.value === value)?.label ?? 'Texto';
+}
 
 export function AdminPage() {
   const styles = useStyles();
@@ -270,8 +295,15 @@ export function AdminPage() {
   const [restorePassword, setRestorePassword] = useState('');
   const [restoring, setRestoring] = useState(false);
 
-  const currentSection = adminSection === 'escalas' ? 'catalogos' : adminSection;
-  const activeMeta = SECTIONS.find((s) => s.key === currentSection) ?? SECTIONS[0];
+  const currentSection = SECTIONS.some((sec) => sec.key === adminSection)
+    ? adminSection
+    : 'catalogos';
+  const activeGroup =
+    SECTIONS.find((sec) => sec.key === currentSection)?.group ?? 'Datos';
+  const [lastSectionByGroup, setLastSectionByGroup] = useState<Record<string, string>>(() => ({
+    Datos: activeGroup === 'Datos' ? currentSection : 'catalogos',
+    Aplicación: activeGroup === 'Aplicación' ? currentSection : 'usuarios',
+  }));
 
   const resolvedExportMonthId = months.some((m) => m.monthId === exportMonthId)
     ? exportMonthId
@@ -371,11 +403,28 @@ export function AdminPage() {
             id: 'groupNum',
             accessorKey: 'groupNum',
             header: 'Grupo',
-            meta: { label: 'Grupo', defaultWidth: 110, align: 'center' } satisfies DataTableColumnMeta,
+            meta: { label: 'Grupo (decimal)', defaultWidth: 84, align: 'center' } satisfies DataTableColumnMeta,
             cell: ({ row }) => (
-              <span className="mono-num">
-                {row.original.groupNum <= 32 ? `${row.original.groupNum} · ${row.original.code}` : row.original.code}
-              </span>
+              <Tooltip
+                content={`Romano: ${row.original.code} · Salario escala: ${formatCubanCents(row.original.salarioEscalaCents, true)}`}
+                relationship="description"
+              >
+                <span className="mono-num">{row.original.groupNum}</span>
+              </Tooltip>
+            ),
+          },
+          {
+            id: 'groupRoman',
+            accessorKey: 'code',
+            header: 'Romano',
+            meta: { label: 'Grupo (romano)', defaultWidth: 92, align: 'center' } satisfies DataTableColumnMeta,
+            cell: ({ row }) => (
+              <Tooltip
+                content={`Grupo ${row.original.groupNum} · Salario escala: ${formatCubanCents(row.original.salarioEscalaCents, true)}`}
+                relationship="description"
+              >
+                <span className="mono-num">{row.original.code}</span>
+              </Tooltip>
             ),
           },
           {
@@ -489,7 +538,10 @@ export function AdminPage() {
   );
 
   const schemaRows = useMemo(
-    () => schema.filter((c) => c.lockedBase).map((c) => ({ ...c, id: c.key })),
+    () =>
+      [...schema]
+        .sort((a, b) => a.sortOrder - b.sortOrder)
+        .map((c) => ({ ...c, id: c.key })),
     [schema]
   );
 
@@ -508,7 +560,7 @@ export function AdminPage() {
           </span>
         ),
       },
-      { id: 'fieldType', accessorKey: 'fieldType', header: 'Tipo', meta: { label: 'Tipo', defaultWidth: 115 } satisfies DataTableColumnMeta },
+      { id: 'fieldType', accessorKey: 'fieldType', header: 'Tipo', meta: { label: 'Tipo', defaultWidth: 190 } satisfies DataTableColumnMeta, cell: ({ row }) => fieldTypeLabel(row.original.fieldType) },
       { id: 'excelCol', accessorKey: 'excelCol', header: 'Col. Excel', meta: { label: 'Col. Excel', defaultWidth: 85, align: 'center' } satisfies DataTableColumnMeta, cell: ({ getValue }) => String(getValue() ?? '—') },
       { id: 'visible', accessorKey: 'visible', header: 'Visible', meta: { label: 'Visible', defaultWidth: 78, align: 'center' } satisfies DataTableColumnMeta, cell: ({ getValue }) => (getValue() ? 'Sí' : 'Oculta') },
       { id: 'sumsToTotal', accessorKey: 'sumsToTotal', header: 'Suma total', meta: { label: 'Suma total', defaultWidth: 92, align: 'center' } satisfies DataTableColumnMeta, cell: ({ getValue }) => (getValue() ? 'Sí' : 'No') },
@@ -642,54 +694,55 @@ export function AdminPage() {
 
   return (
     <div className={styles.page}>
-      <div>
-        <Text size={600} weight="semibold" style={{ display: 'block' }}>
-          Administración
-        </Text>
-        <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
-          Configuración exclusiva para cuentas de Administrador
-        </Text>
-      </div>
-
-      {/* Dos grupos etiquetados con pestañas segmentadas */}
+      {/* Diseño B: Datos/Aplicación a la izquierda y sus subpestañas en la misma fila */}
       <div className={styles.groupsBar}>
-        {(['Datos', 'Aplicación'] as const).map((grp) => (
-          <div key={grp} className={styles.groupRow}>
-            <span className={styles.groupLabel}>{grp}</span>
-            <div className={styles.segTabs}>
-              {SECTIONS.filter((s) => s.group === grp).map((sec) => {
-                const active = sec.key === currentSection;
-                return (
-                  <button
-                    key={sec.key}
-                    type="button"
-                    className={`${styles.segTab} ${active ? styles.segTabActive : ''}`}
-                    onClick={() => {
-                      if (sec.key === 'dashboard-cfg') {
-                        setActiveRoute('dashboard');
-                      } else {
-                        setAdminSection(sec.key);
-                      }
-                    }}
-                  >
-                    {sec.icon}
-                    <span>{sec.label}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        ))}
+        <div className={styles.groupTabs} role="tablist" aria-label="Grupo de administración">
+          {(['Datos', 'Aplicación'] as const).map((grp) => (
+            <button
+              key={grp}
+              type="button"
+              role="tab"
+              aria-selected={activeGroup === grp}
+              className={`${styles.groupTab} ${activeGroup === grp ? styles.groupTabActive : ''}`}
+              onClick={() => setAdminSection(lastSectionByGroup[grp] ?? 'catalogos')}
+            >
+              {grp}
+            </button>
+          ))}
+        </div>
+        <div className={styles.groupsDivider} aria-hidden="true" />
+        <div className={styles.segTabs} role="tablist" aria-label={`Secciones de ${activeGroup}`}>
+          {SECTIONS.filter((sec) => sec.group === activeGroup).map((sec) => {
+            const active = sec.key === currentSection;
+            return (
+              <button
+                key={sec.key}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                title={sec.desc}
+                className={`${styles.segTab} ${active ? styles.segTabActive : ''}`}
+                onClick={() => {
+                  if (sec.key === 'dashboard-cfg') {
+                    setActiveRoute('dashboard');
+                  } else {
+                    setLastSectionByGroup((prev) => ({ ...prev, [sec.group]: sec.key }));
+                    setAdminSection(sec.key);
+                  }
+                }}
+              >
+                {sec.icon}
+                <span>{sec.label}</span>
+              </button>
+            );
+          })}
+        </div>
       </div>
-
-      <MessageBar intent="info">
-        <MessageBarBody>{activeMeta.desc}</MessageBarBody>
-      </MessageBar>
 
       {/* --- CATÁLOGOS Y ESCALA SALARIAL UNIFICADA --- */}
       {currentSection === 'catalogos' && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', flex: 1, minHeight: '340px' }}>
-          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', flex: 1, minHeight: 0 }}>
+          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center', flexShrink: 0 }}>
             {(['estamentos', 'categorias', 'grupos', 'vinculos', 'cargos'] as const).map((k) => (
               <Button
                 key={k}
@@ -758,7 +811,6 @@ export function AdminPage() {
             rows={catRows}
             columns={catCols}
             getSearchText={(c) => `${c.code} ${c.label} ${c.altName ?? ''} ${c.description ?? ''}`}
-            maxHeight={catFilter === 'grupos' ? '440px' : '280px'}
             canEdit
             onEditRow={(c) => setCatModal(c)}
             onDeleteRow={
@@ -780,12 +832,18 @@ export function AdminPage() {
             }
           />
 
-          {catFilter === 'estamentos' && (
-            <Card style={{ padding: '14px', borderRadius: '8px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+
+        </div>
+      )}
+
+      {/* --- PLAZAS APROBADAS POR ÁREA Y CARGO --- */}
+      {currentSection === 'plazas' && (
+        <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
+          <Card style={{ padding: '14px', borderRadius: '8px', display: 'flex', flexDirection: 'column', gap: '10px', flex: 1, minHeight: 0 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
                 <div>
-                  <Text size={400} weight="semibold" style={{ display: 'block' }}>
-                    Plazas aprobadas por Área y Cargo (vigencia {approvedYear})
+                  <Text size={300} weight="semibold" style={{ display: 'block' }}>
+                    Vigencia {approvedYear}
                   </Text>
                   <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
                     Defina la plantilla institucional autorizada por Área/Cargo y compárela contra cubiertas, vacantes y faltantes.
@@ -894,7 +952,7 @@ export function AdminPage() {
                 </div>
               )}
 
-              <div style={{ maxHeight: '280px', overflowY: 'auto', border: `1px solid ${tokens.colorNeutralStroke2}`, borderRadius: '6px' }}>
+              <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', border: `1px solid ${tokens.colorNeutralStroke2}`, borderRadius: '6px' }}>
                 {(approvedOverview?.rows ?? []).length === 0 ? (
                   <div style={{ padding: '14px', textAlign: 'center' }}>
                     <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
@@ -979,19 +1037,18 @@ export function AdminPage() {
                   ))
                 )}
               </div>
-            </Card>
-          )}
+          </Card>
         </div>
       )}
 
       {/* --- ESQUEMA FIJO --- */}
       {currentSection === 'esquema' && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', flex: 1, minHeight: '340px' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', flex: 1, minHeight: 0 }}>
           <DataTable
             tableId="admin-esquema"
             rows={schemaRows}
             columns={schemaCols}
-            getSearchText={(c) => `${c.label} ${c.key} ${c.note} ${c.excelCol ?? ''}`}
+            getSearchText={(c) => `${c.label} ${fieldTypeLabel(c.fieldType)} ${c.note} ${c.excelCol ?? ''}`}
             canEdit
             onEditRow={(c) => setSchemaModal(c)}
           />
@@ -1000,7 +1057,7 @@ export function AdminPage() {
 
       {/* --- USUARIOS Y BITÁCORA --- */}
       {currentSection === 'usuarios' && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', flex: 1, minHeight: '340px' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', flex: 1, minHeight: 0 }}>
           {issuedCredentials && (
             <MessageBar intent="success" layout="multiline">
               <MessageBarBody>
@@ -1097,7 +1154,7 @@ export function AdminPage() {
 
       {/* --- IMPORTAR / EXPORTAR --- */}
       {currentSection === 'excel' && (
-        <div className={styles.twoCards}>
+        <div className={styles.twoCards} style={{ flex: 1, minHeight: 0, overflowY: 'auto', alignContent: 'start', paddingRight: '4px' }}>
           <Card className={styles.bigCard}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
               <ArrowUploadRegular fontSize={22} style={{ color: tokens.colorBrandForeground1 }} />
@@ -1226,7 +1283,7 @@ export function AdminPage() {
 
       {/* --- ZONA PELIGROSA --- */}
       {currentSection === 'peligro' && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', flex: 1, minHeight: 0, overflowY: 'auto', paddingRight: '4px' }}>
           {months.length > 0 && (
             <Field label="Mes objetivo para vaciar / eliminar" style={{ maxWidth: '300px' }}>
               <Dropdown
@@ -1599,7 +1656,7 @@ export function AdminPage() {
         <DialogSurface style={{ maxWidth: '540px' }}>
           {schemaModal && (
             <DialogBody>
-              <DialogTitle>Editar columna de esquema</DialogTitle>
+              <DialogTitle>Editar columna «{schemaModal.label}»</DialogTitle>
               <DialogContent style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
                 <Field label="Etiqueta">
                   <Input value={schemaModal.label} onChange={(_, d) => setSchemaModal({ ...schemaModal, label: d.value })} />
@@ -1607,7 +1664,7 @@ export function AdminPage() {
                 <Field label="Tipo de dato">
                   <Dropdown
                     disabled={schemaModal.lockedBase}
-                    value={FIELD_TYPES.find((t) => t.value === schemaModal.fieldType)?.label ?? schemaModal.fieldType}
+                    value={fieldTypeLabel(schemaModal.fieldType)}
                     selectedOptions={[schemaModal.fieldType]}
                     onOptionSelect={(_, d) =>
                       d.optionValue && setSchemaModal({ ...schemaModal, fieldType: d.optionValue as FieldType })
@@ -1622,6 +1679,7 @@ export function AdminPage() {
                 </Field>
                 <Field label="Columna origen Excel">
                   <Input
+                    disabled={schemaModal.lockedBase}
                     value={schemaModal.excelCol ?? ''}
                     onChange={(_, d) => setSchemaModal({ ...schemaModal, excelCol: d.value || null })}
                   />
@@ -1636,6 +1694,13 @@ export function AdminPage() {
                 <Field label="Nota" style={{ gridColumn: '1 / -1' }}>
                   <Input value={schemaModal.note} onChange={(_, d) => setSchemaModal({ ...schemaModal, note: d.value })} />
                 </Field>
+                {schemaModal.lockedBase && (
+                  <Text size={200} style={{ gridColumn: '1 / -1', color: tokens.colorNeutralForeground3 }}>
+                    Columna del sistema: puede ajustar la etiqueta, el orden, si se ve por
+                    defecto, si suma al total y si se incluye al exportar. El tipo, la columna
+                    de Excel y si es requerida quedan fijos.
+                  </Text>
+                )}
                 <Switch
                   checked={schemaModal.visible}
                   label="Visible por defecto"
@@ -1647,6 +1712,7 @@ export function AdminPage() {
                   onChange={(_, d) => setSchemaModal({ ...schemaModal, sumsToTotal: d.checked })}
                 />
                 <Switch
+                  disabled={schemaModal.lockedBase}
                   checked={schemaModal.required}
                   label="Requerido"
                   onChange={(_, d) => setSchemaModal({ ...schemaModal, required: d.checked })}

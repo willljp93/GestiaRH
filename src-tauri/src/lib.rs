@@ -4,8 +4,8 @@ use std::path::{Component, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use rh_core::audit::{list_audit_items, update_audit_status};
-use rh_core::auth::{
+use gestiarh_core::audit::{list_audit_items, update_audit_status};
+use gestiarh_core::auth::{
     admin_delete_user, admin_reset_user_password, admin_save_user, bootstrap_admin,
     change_password, clear_user_notifications, get_system_ui_settings, list_auth_audit_logs,
     list_login_profiles, list_user_notifications, list_users, login_session, logout_session,
@@ -14,15 +14,15 @@ use rh_core::auth::{
     reset_password_with_recovery_code, save_system_ui_settings, update_own_avatar,
     validate_session, verify_admin_password,
 };
-use rh_core::db::{
+use gestiarh_core::db::{
     create_verified_backup, default_db_path, list_backups, open_database, restore_verified_backup,
 };
-use rh_core::error::{ErrorPayload, RhError};
-use rh_core::excel::{
+use gestiarh_core::error::{ErrorPayload, RhError};
+use gestiarh_core::excel::{
     analyze_xlsx_with_db_cancelable, export_workbook_from_db, import_sheets_from_xlsx,
     import_workbook_with_options_cancelable, preview_xlsx,
 };
-use rh_core::models::{
+use gestiarh_core::models::{
     AdminUserSaveInput, AdminUserSaveResult, ApprovedPosition, ApprovedPositionsOverview,
     AuditBatchResult, AuditItem, AuditStatus, AuthAuditEntry, BackupInfo, BootstrapResult,
     CatalogItem, CatalogUsage, ComparisonReport, DashboardFilter, DashboardSummaryResponse,
@@ -33,8 +33,8 @@ use rh_core::models::{
     WindowStateConfig, WorkHistoryPeriod, WorkHistorySummary, WorkerExtraProfile, WorkerPageResult,
     WorkerQuery, WorkerRecord,
 };
-use rh_core::pdf::build_report_pdf;
-use rh_core::service::{
+use gestiarh_core::pdf::build_report_pdf;
+use gestiarh_core::service::{
     apply_salary_scales_to_open_months, bulk_reclassify_workers, clear_month_with_backup,
     compare_months_from_db, compute_dashboard_summary, copy_month, create_empty_month,
     delete_approved_position, delete_catalog_item, delete_month_with_backup,
@@ -152,10 +152,10 @@ fn require_session(conn: &Connection, token: Option<String>) -> Result<UserAccou
 #[tauri::command]
 fn get_app_info() -> serde_json::Value {
     serde_json::json!({
-        "name": "RH Salud Tauri",
-        "version": rh_core::models::APP_VERSION,
+        "name": "GestiaRH",
+        "version": gestiarh_core::models::APP_VERSION,
         "runtime": "tauri",
-        "storage": "%LOCALAPPDATA%\\RH Salud Tauri\\rh_salud.sqlite"
+        "storage": "%LOCALAPPDATA%\\GestiaRH\\gestiarh.sqlite"
     })
 }
 
@@ -973,7 +973,7 @@ async fn cmd_save_worker_card_png(
     .map_err(join_err)?
 }
 
-// El generador PDF con codificación WinAnsi vive en `rh_core::pdf::build_report_pdf`.
+// El generador PDF con codificación WinAnsi vive en `gestiarh_core::pdf::build_report_pdf`.
 
 #[tauri::command]
 async fn cmd_generate_report_pdf(
@@ -1450,5 +1450,5 @@ pub fn run() {
             cmd_danger_reset_database
         ])
         .run(tauri::generate_context!())
-        .expect("Error ejecutando RH Salud Tauri");
+        .expect("Error ejecutando GestiaRH");
 }

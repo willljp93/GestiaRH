@@ -184,7 +184,7 @@ async function captureTheme(browser, theme, results) {
     await page.addInitScript(
       ({ prefs }) => {
         try {
-          window.localStorage.setItem('rh_salud_ui_prefs_v2', JSON.stringify(prefs));
+          window.localStorage.setItem('gestiarh_ui_prefs_v2', JSON.stringify(prefs));
         } catch {
           // Entorno sin almacenamiento disponible
         }

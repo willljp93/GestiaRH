@@ -2896,7 +2896,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "rh-core"
+name = "gestiarh-core"
 version = "0.5.0"
 dependencies = [
  "argon2",
@@ -2915,11 +2915,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "rh-salud-tauri"
+name = "gestiarh"
 version = "0.5.0"
 dependencies = [
  "chrono",
- "rh-core",
+ "gestiarh-core",
  "rusqlite",
  "serde",
  "serde_json",

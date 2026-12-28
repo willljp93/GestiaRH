@@ -2,6 +2,13 @@
 
 ## Sin publicar
 
+### Paquete de correcciones 2026-12-28 noche
+- **Importación legible y catálogos sin duplicados**: paso 1 con resumen llano, diferencia de la columna Z en una frase, avisos agrupados, detalle de columnas cerrado, hoja «Revisar» oculta y sin campos «Auto»; la columna W «G. ELEC» ya no se mapea ni suma y «Condiciones Laborables» se lee como importe, no como carné; los valores de catálogo ya existentes se reutilizan sin crear duplicados.
+- **Nombre GestiaRH en todo**: carpeta de datos, base, respaldos, binario, artefactos y paquetes pasan a GestiaRH sin migración de la carpeta anterior, conservando el identificador interno.
+- **Administración diseño B y barra superior**: pestañas Datos/Aplicación con subpestañas en la misma fila, «Plazas aprobadas por Área y Cargo» como vista propia en Datos, subtexto de cada vista en la barra superior, tablas ocupando el espacio restante y menú contextual propio de copiar, pegar, cortar y seleccionar todo.
+- **Escala y esquema**: Grupo decimal y Romano en columnas separadas con tooltip que alterna, salario reclamado visible, «Antig. años» visible por defecto en Plantilla, tipos del esquema en lenguaje llano y candado solo en columnas base del sistema.
+- **Editar/Nuevo trabajador**: una vista por secciones, foto en Persona y plaza, solo Plaza cubierta/vacante y Dirigente, importes anchos agrupados, historial sin entidad/centro con añadir compacto y sin «G. ELEC» ni Plaza duplicada.
+
 ### Plan integral por fases (7 puntos) y optimización v12
 - **Login y Ajustes**: subtítulo institucional actualizado de «Plantilla Hospitalaria» a **«Gestión Integral de Recursos Humanos»**; retirado el botón de reajuste de consecutivos en Ajustes; selector de color de encabezado y pie de tablas mediante desplegable de colores predefinidos más **«Automático del sistema»** con contraste AA garantizado y tamaños de letra ajustados con controles deslizantes.
 - **Catálogos y Escala salarial única**: alta mediante ventana modal en todos los catálogos sin campos junto al botón; columna y edición de `Descripción` en **Áreas**, **Categorías** y **Situación laboral**; **Cargos** sin columna Estado (siempre activos); catálogo **Plazas** retirado manteniendo el pluriempleo entre áreas; cinco nuevas situaciones laborales (`Prestación Económica`, `Prestación Social`, `Subsidio`, `Peritaje`, `Licencia sin Sueldo`); pestaña **Escalas salariales** unificada en una sola vista para los grupos **1 al 32** (`I` a `XXXII`) con salario reclamado editable.

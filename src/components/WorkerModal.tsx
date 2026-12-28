@@ -87,8 +87,37 @@ const useStyles = makeStyles({
   },
   gridMoney: {
     display: 'grid',
-    gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))',
-    gap: '8px 14px',
+    gridTemplateColumns: 'repeat(auto-fit, minmax(235px, 1fr))',
+    gap: '10px 16px',
+    marginBottom: '6px',
+  },
+  moneyGroupTitle: {
+    display: 'block',
+    marginTop: '10px',
+    marginBottom: '6px',
+    color: tokens.colorNeutralForeground3,
+    textTransform: 'uppercase',
+    letterSpacing: '0.04em',
+  },
+  moneyField: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '4px',
+    minWidth: 0,
+  },
+  moneyLabel: {
+    fontSize: '12px',
+    fontWeight: 500,
+    color: tokens.colorNeutralForeground2,
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+    whiteSpace: 'nowrap',
+  },
+  photoRow: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '10px',
+    flexWrap: 'wrap',
     marginBottom: '10px',
   },
   totalStrip: {
@@ -131,9 +160,13 @@ const useStyles = makeStyles({
   },
   historyFormGrid: {
     display: 'grid',
-    gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))',
+    gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))',
     gap: '8px',
     alignItems: 'end',
+    padding: '10px',
+    borderRadius: '6px',
+    backgroundColor: tokens.colorNeutralBackground1,
+    border: `1px solid ${tokens.colorNeutralStroke2}`,
   },
 });
 
@@ -205,10 +238,43 @@ const BASE_KEYS = new Set([
   'vinculo',
   'plaza',
   'es_cuadro',
+  'en_mision',
+  '__en_mision',
+  '__plaza_ocupada',
   'certificado_medico',
   'licencia_maternidad',
   'total_calculado',
+  'g_elec',
 ]);
+
+/** G.ELEC ya no se muestra ni se edita; Plaza vive solo en la sección 1. */
+function isHiddenOtherColumn(col: SchemaColumn): boolean {
+  const label = col.label.trim().toLowerCase().replace(/\s+/g, '');
+  return col.key === 'g_elec' || label === 'g.elec' || label === 'gelec' || label === 'plaza';
+}
+
+/** Agrupa los importes por conceptos parecidos para leerlos de un vistazo. */
+const MONEY_GROUPS: { title: string; keys: string[] }[] = [
+  { title: 'Salario base y antigüedad', keys: ['sal_escala', 'antiguedad'] },
+  {
+    title: 'Condiciones',
+    keys: [
+      'antig_1',
+      'antig_2',
+      'antig_3',
+      'antig_4',
+      'cond_laborables',
+      'cond_especiales',
+      'ptes_hosp_x',
+      'c_espc',
+    ],
+  },
+  {
+    title: 'Docencia y superación',
+    keys: ['maestria', 'cat_docente', 'cat_docente_b', 'cat_docente_c', 'as_doc'],
+  },
+  { title: 'Otros importes', keys: ['sium', 'pac_hosp', 'guayabo', 'prov_r', 'prov_s'] },
+];
 
 export function WorkerModal({
   open,
@@ -242,15 +308,35 @@ export function WorkerModal({
   const moneyColumns = useMemo(
     () =>
       schema
-        .filter((c) => c.fieldType === 'money')
+        .filter((c) => c.fieldType === 'money' && !isHiddenOtherColumn(c))
         .sort((a, b) => a.sortOrder - b.sortOrder),
     [schema]
   );
 
+  const moneyGroups = useMemo(() => {
+    const byKey = new Map(moneyColumns.map((c) => [c.key, c] as const));
+    const used = new Set<string>();
+    const groups: { title: string; columns: SchemaColumn[] }[] = [];
+    for (const group of MONEY_GROUPS) {
+      const columns = group.keys
+        .map((key) => byKey.get(key))
+        .filter((c): c is SchemaColumn => Boolean(c));
+      columns.forEach((c) => used.add(c.key));
+      if (columns.length > 0) groups.push({ title: group.title, columns });
+    }
+    const rest = moneyColumns.filter((c) => !used.has(c.key));
+    if (rest.length > 0) {
+      const otros = groups.find((g) => g.title === 'Otros importes');
+      if (otros) otros.columns.push(...rest);
+      else groups.push({ title: 'Otros importes', columns: rest });
+    }
+    return groups;
+  }, [moneyColumns]);
+
   const extraColumns = useMemo(
     () =>
       schema
-        .filter((c) => !BASE_KEYS.has(c.key) && c.fieldType !== 'money' && !schema.some((m) => m.fieldType === 'money' && m.label.trim().toLowerCase() === c.label.trim().toLowerCase()))
+        .filter((c) => !BASE_KEYS.has(c.key) && !isHiddenOtherColumn(c) && c.fieldType !== 'money' && !schema.some((m) => m.fieldType === 'money' && m.label.trim().toLowerCase() === c.label.trim().toLowerCase()))
         .sort((a, b) => a.sortOrder - b.sortOrder),
     [schema]
   );
@@ -518,10 +604,8 @@ export function WorkerModal({
         return;
       }
     }
-    if (histEntidad.trim().length < 2) {
-      setHistError('Escriba el nombre de la entidad o centro laboral.');
-      return;
-    }
+    // Sin campo Entidad/centro en pantalla: se conserva el valor ya guardado
+    // al editar un período y se envía vacío en los períodos nuevos.
     const payload: WorkHistoryPeriod = {
       id: editingPeriodId,
       ci: cleanWatchedCi,
@@ -714,6 +798,9 @@ export function WorkerModal({
                     />
                   )}
                 />
+                <Badge appearance="tint" color={plazaOcupada ? 'success' : 'warning'}>
+                  {plazaOcupada ? 'Cubierta' : 'Vacante'}
+                </Badge>
                 <Controller
                   name="esCuadro"
                   control={control}
@@ -722,46 +809,64 @@ export function WorkerModal({
                       checked={field.value}
                       onChange={(_, d) => field.onChange(d.checked)}
                       disabled={!plazaOcupada}
-                      label="Cuadro (dirigente)"
+                      label="Dirigente"
                     />
                   )}
                 />
-                <Controller
-                  name="enMision"
-                  control={control}
-                  render={({ field }) => (
-                    <Switch
-                      checked={field.value}
-                      onChange={(_, d) => field.onChange(d.checked)}
-                      disabled={!plazaOcupada}
-                      label="En misión"
-                    />
-                  )}
-                />
-                <Controller
-                  name="certificadoMedico"
-                  control={control}
-                  render={({ field }) => (
-                    <Switch
-                      checked={field.value}
-                      onChange={(_, d) => field.onChange(d.checked)}
-                      disabled={!plazaOcupada}
-                      label="Certificado médico"
-                    />
-                  )}
-                />
-                <Controller
-                  name="licenciaMaternidad"
-                  control={control}
-                  render={({ field }) => (
-                    <Switch
-                      checked={field.value}
-                      onChange={(_, d) => field.onChange(d.checked)}
-                      disabled={!plazaOcupada}
-                      label="Licencia de maternidad"
-                    />
-                  )}
-                />
+              </div>
+
+              <div className={styles.photoRow}>
+                <span className={styles.hLabel}>Foto</span>
+                {photoData ? (
+                  <img
+                    src={photoData}
+                    alt="Foto del trabajador"
+                    style={{
+                      width: '44px',
+                      height: '44px',
+                      borderRadius: '50%',
+                      objectFit: 'cover',
+                      border: `2px solid ${tokens.colorBrandStroke1}`,
+                    }}
+                  />
+                ) : (
+                  <span
+                    style={{
+                      width: '44px',
+                      height: '44px',
+                      borderRadius: '50%',
+                      backgroundColor: tokens.colorNeutralBackground3,
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      fontSize: '11px',
+                      color: tokens.colorNeutralForeground3,
+                      border: `1px solid ${tokens.colorNeutralStroke2}`,
+                    }}
+                  >
+                    Sin foto
+                  </span>
+                )}
+                <Button
+                  type="button"
+                  size="small"
+                  appearance="secondary"
+                  disabled={!plazaOcupada}
+                  onClick={() => setPhotoCropOpen(true)}
+                >
+                  {photoData ? 'Cambiar / recortar foto' : 'Agregar foto'}
+                </Button>
+                {photoData && (
+                  <Button
+                    type="button"
+                    size="small"
+                    appearance="subtle"
+                    disabled={!plazaOcupada}
+                    onClick={() => setPhotoData(null)}
+                  >
+                    Quitar
+                  </Button>
+                )}
               </div>
 
               <div className={styles.twoColCompact}>
@@ -909,7 +1014,7 @@ export function WorkerModal({
                         onOptionSelect={(_, d) => {
                           if (d.optionValue) {
                             field.onChange(d.optionValue);
-                            if (d.optionValue === 'Misión') setValue('enMision', true);
+                            setValue('enMision', d.optionValue === 'Misión');
                             if (d.optionValue === 'Pluriempleo' && watch('plaza') === 'Plantilla') {
                               setValue('plaza', 'Pluriempleo');
                             } else if (
@@ -1017,64 +1122,9 @@ export function WorkerModal({
               </div>
 
               <Text size={200} weight="semibold" className={styles.sectionTitle}>
-                2 · Foto y datos de contacto
+                2 · Contacto
               </Text>
               <div className={styles.twoColCompact}>
-                <div className={styles.hRow}>
-                  <span className={styles.hLabel}>Foto</span>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                    {photoData ? (
-                      <img
-                        src={photoData}
-                        alt="Foto del trabajador"
-                        style={{
-                          width: '44px',
-                          height: '44px',
-                          borderRadius: '50%',
-                          objectFit: 'cover',
-                          border: `2px solid ${tokens.colorBrandStroke1}`,
-                        }}
-                      />
-                    ) : (
-                      <span
-                        style={{
-                          width: '44px',
-                          height: '44px',
-                          borderRadius: '50%',
-                          backgroundColor: tokens.colorNeutralBackground3,
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          fontSize: '11px',
-                          color: tokens.colorNeutralForeground3,
-                          border: `1px solid ${tokens.colorNeutralStroke2}`,
-                        }}
-                      >
-                        Sin foto
-                      </span>
-                    )}
-                    <Button
-                      type="button"
-                      size="small"
-                      appearance="secondary"
-                      disabled={!plazaOcupada}
-                      onClick={() => setPhotoCropOpen(true)}
-                    >
-                      {photoData ? 'Cambiar / recortar foto' : 'Agregar foto'}
-                    </Button>
-                    {photoData && (
-                      <Button
-                        type="button"
-                        size="small"
-                        appearance="subtle"
-                        disabled={!plazaOcupada}
-                        onClick={() => setPhotoData(null)}
-                      >
-                        Quitar
-                      </Button>
-                    )}
-                  </div>
-                </div>
                 {([
                   ['direccion', 'Dirección', 'Calle, número, reparto y municipio'],
                   ['movil1', 'Celular 1', 'Primer número celular'],
@@ -1096,43 +1146,53 @@ export function WorkerModal({
               </div>
 
               <Text size={200} weight="semibold" className={styles.sectionTitle}>
-                3 · Importes del salario (en pesos)
+                3 · Importes (en pesos)
               </Text>
-              <div className={styles.gridMoney}>
-                {moneyColumns.map((col) => (
-                  <div key={col.key} className={styles.hRow}>
-                    <span className={styles.hLabel} title={col.label}>
-                      {col.label}
-                      {!col.visible ? ' (oculto)' : ''}
-                    </span>
-                    <Input
-                      size="small"
-                      value={moneyInputs[col.key] ?? ''}
-                      onChange={(_, d) => {
-                        setMoneyInputs((prev) => ({ ...prev, [col.key]: d.value }));
-                        setMoneyErrors((prev) => {
-                          const next = { ...prev };
-                          delete next[col.key];
-                          return next;
-                        });
-                      }}
-                      placeholder="0,00"
-                      className="mono-num"
-                      contentAfter={
-                        <span style={{ fontSize: '10.5px', color: tokens.colorNeutralForeground3 }}>
-                          CUP
+              {moneyGroups.map((group) => (
+                <div key={group.title}>
+                  <Text size={100} weight="semibold" className={styles.moneyGroupTitle}>
+                    {group.title}
+                  </Text>
+                  <div className={styles.gridMoney}>
+                    {group.columns.map((col) => (
+                      <div key={col.key} className={styles.moneyField}>
+                        <span className={styles.moneyLabel} title={col.label}>
+                          {col.label}
+                          {!col.visible ? ' (oculto)' : ''}
                         </span>
-                      }
-                    />
-                    {moneyErrors[col.key] && (
-                      <span className={styles.fieldErr}>{moneyErrors[col.key]}</span>
-                    )}
+                        <Input
+                          size="small"
+                          value={moneyInputs[col.key] ?? ''}
+                          onChange={(_, d) => {
+                            setMoneyInputs((prev) => ({ ...prev, [col.key]: d.value }));
+                            setMoneyErrors((prev) => {
+                              const next = { ...prev };
+                              delete next[col.key];
+                              return next;
+                            });
+                          }}
+                          placeholder="0,00"
+                          className="mono-num"
+                          style={{ width: '100%' }}
+                          contentAfter={
+                            <span style={{ fontSize: '10.5px', color: tokens.colorNeutralForeground3 }}>
+                              CUP
+                            </span>
+                          }
+                        />
+                        {moneyErrors[col.key] && (
+                          <span style={{ fontSize: '11px', color: tokens.colorPaletteRedForeground1 }}>
+                            {moneyErrors[col.key]}
+                          </span>
+                        )}
+                      </div>
+                    ))}
                   </div>
-                ))}
-              </div>
+                </div>
+              ))}
 
               <Text size={200} weight="semibold" className={styles.sectionTitle}>
-                4 · Historial laboral y antigüedad (Resolución 17/2026)
+                4 · Historial laboral
               </Text>
               <div className={styles.historyCard}>
                 {!cleanWatchedCi ? (
@@ -1187,68 +1247,6 @@ export function WorkerModal({
                       </MessageBar>
                     )}
 
-                    {(workHistorySummary?.periods.length ?? 0) > 0 && (
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                        {workHistorySummary!.periods.map((p) => (
-                          <div key={p.id} className={styles.historyPeriodRow}>
-                            <div style={{ minWidth: 0, flex: 1 }}>
-                              <Text size={200} weight="semibold" style={{ display: 'block' }}>
-                                {p.entidad}
-                              </Text>
-                              <Text size={100} style={{ color: tokens.colorNeutralForeground3 }}>
-                                <span className="mono-num">
-                                  {p.fechaInicio} → {p.fechaFin ? p.fechaFin : 'Continúa actualmente'}
-                                </span>
-                                {p.cargo ? ` · ${p.cargo}` : ''}
-                              </Text>
-                            </div>
-                            <div style={{ display: 'flex', gap: '4px' }}>
-                              <Button
-                                type="button"
-                                size="small"
-                                appearance="subtle"
-                                icon={<EditRegular />}
-                                aria-label={`Editar período en ${p.entidad}`}
-                                onClick={() => {
-                                  setEditingPeriodId(p.id);
-                                  setHistInicio(p.fechaInicio);
-                                  setHistFin(p.fechaFin ?? '');
-                                  setHistEntidad(p.entidad);
-                                  setHistCargo(p.cargo);
-                                  setHistError(null);
-                                }}
-                              />
-                              <Button
-                                type="button"
-                                size="small"
-                                appearance="subtle"
-                                icon={<DeleteRegular />}
-                                aria-label={`Eliminar período en ${p.entidad}`}
-                                onClick={async () => {
-                                  try {
-                                    const res = await deleteWorkHistory.mutateAsync({
-                                      id: p.id,
-                                      ci: cleanWatchedCi,
-                                    });
-                                    setDynamicInputs((prev) => ({
-                                      ...prev,
-                                      antig_anios: res.formattedYearsMonths,
-                                    }));
-                                  } catch (err) {
-                                    setHistError(
-                                      err instanceof Error
-                                        ? err.message
-                                        : 'No se pudo eliminar el período.'
-                                    );
-                                  }
-                                }}
-                              />
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-
                     {histError && (
                       <MessageBar intent="error">
                         <MessageBarBody>{histError}</MessageBarBody>
@@ -1282,19 +1280,7 @@ export function WorkerModal({
                       </div>
                       <div>
                         <Text size={100} style={{ display: 'block', marginBottom: '4px' }}>
-                          Entidad / centro *
-                        </Text>
-                        <Input
-                          size="small"
-                          value={histEntidad}
-                          onChange={(_, d) => setHistEntidad(d.value)}
-                          placeholder="Ej.: Policlínico Norte"
-                          style={{ width: '100%' }}
-                        />
-                      </div>
-                      <div>
-                        <Text size={100} style={{ display: 'block', marginBottom: '4px' }}>
-                          Cargo desempeñado
+                          Cargo (opcional)
                         </Text>
                         <Input
                           size="small"
@@ -1313,7 +1299,7 @@ export function WorkerModal({
                           disabled={saveWorkHistory.isPending}
                           onClick={handleSavePeriod}
                         >
-                          {editingPeriodId ? 'Actualizar' : 'Añadir período'}
+                          {editingPeriodId ? 'Actualizar' : 'Añadir'}
                         </Button>
                         {editingPeriodId && (
                           <Button
@@ -1334,6 +1320,68 @@ export function WorkerModal({
                         )}
                       </div>
                     </div>
+
+                    {(workHistorySummary?.periods.length ?? 0) > 0 && (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                        {workHistorySummary!.periods.map((p) => (
+                          <div key={p.id} className={styles.historyPeriodRow}>
+                            <div style={{ minWidth: 0, flex: 1 }}>
+                              <Text size={200} weight="semibold" className="mono-num" style={{ display: 'block' }}>
+                                {p.fechaInicio} → {p.fechaFin ? p.fechaFin : 'Continúa actualmente'}
+                              </Text>
+                              {p.cargo && (
+                                <Text size={100} style={{ color: tokens.colorNeutralForeground3 }}>
+                                  {p.cargo}
+                                </Text>
+                              )}
+                            </div>
+                            <div style={{ display: 'flex', gap: '4px' }}>
+                              <Button
+                                type="button"
+                                size="small"
+                                appearance="subtle"
+                                icon={<EditRegular />}
+                                aria-label={`Editar período desde ${p.fechaInicio}`}
+                                onClick={() => {
+                                  setEditingPeriodId(p.id);
+                                  setHistInicio(p.fechaInicio);
+                                  setHistFin(p.fechaFin ?? '');
+                                  setHistEntidad(p.entidad);
+                                  setHistCargo(p.cargo);
+                                  setHistError(null);
+                                }}
+                              />
+                              <Button
+                                type="button"
+                                size="small"
+                                appearance="subtle"
+                                icon={<DeleteRegular />}
+                                aria-label={`Eliminar período desde ${p.fechaInicio}`}
+                                onClick={async () => {
+                                  try {
+                                    const res = await deleteWorkHistory.mutateAsync({
+                                      id: p.id,
+                                      ci: cleanWatchedCi,
+                                    });
+                                    setDynamicInputs((prev) => ({
+                                      ...prev,
+                                      antig_anios: res.formattedYearsMonths,
+                                    }));
+                                  } catch (err) {
+                                    setHistError(
+                                      err instanceof Error
+                                        ? err.message
+                                        : 'No se pudo eliminar el período.'
+                                    );
+                                  }
+                                }}
+                              />
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
                   </>
                 )}
               </div>
