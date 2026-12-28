@@ -2968,7 +2968,7 @@ fn test_vacation_plan_5_to_7_month_gap_and_flexible_disfrute() {
         nombre: "Rosa Ficticia".into(),
         area: "Médicos".into(),
         fecha_inicio: "2026-03-02".into(), // lunes
-        fecha_fin: "2026-03-15".into(),    // 14 días naturales
+        fecha_fin: "2026-03-15".into(), // 14 días naturales
         dias: 0,
         estado: "Disfrutado".into(),
         motivo: "Periodo real".into(),
@@ -3029,10 +3029,8 @@ fn test_catalog_usage_reports_counts_and_blocks_delete_in_use() {
     let usage_used = get_catalog_usage(&conn, &used_item.id).unwrap();
     assert_eq!(usage_used.workers_count, 1);
     assert_eq!(usage_used.approved_count, 0);
-    assert!(matches!(
-        delete_catalog_item(&conn, &admin, &used_item.id),
-        Err(RhError::Conflict(_))
-    ));
+    let err = delete_catalog_item(&conn, &admin, &used_item.id).unwrap_err();
+    assert!(matches!(err, RhError::Conflict(_)));
 
     let usage_free = get_catalog_usage(&conn, &free_item.id).unwrap();
     assert_eq!(usage_free.workers_count, 0);

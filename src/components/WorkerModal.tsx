@@ -471,8 +471,9 @@ export function WorkerModal({
   };
 
   return (
-    <Dialog open={open} onOpenChange={(_, d) => !d.open && onClose()}>
-      <DialogSurface style={{ maxWidth: '920px', width: '94vw' }}>
+    <>
+      <Dialog open={open} onOpenChange={(_, d) => !d.open && onClose()}>
+        <DialogSurface style={{ maxWidth: '920px', width: '94vw' }}>
         <form onSubmit={handleSubmit(onSubmit)}>
           <DialogBody>
             <DialogTitle>{initialWorker ? 'Editar plaza / trabajador' : 'Nueva plaza / trabajador'}</DialogTitle>
@@ -1075,6 +1076,7 @@ export function WorkerModal({
           </DialogBody>
         </form>
       </DialogSurface>
+      </Dialog>
       <AvatarCropModal
         open={photoCropOpen}
         initialAvatar={photoData}
@@ -1085,6 +1087,6 @@ export function WorkerModal({
           setPhotoCropOpen(false);
         }}
       />
-    </Dialog>
+    </>
   );
 }

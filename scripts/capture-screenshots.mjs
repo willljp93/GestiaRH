@@ -317,7 +317,7 @@ async function captureTheme(browser, theme, results) {
 
     // 12. Vacaciones
     await page.getByRole('button', { name: 'Vacaciones', exact: true }).click();
-    await page.getByText('Programar periodo').waitFor();
+    await page.getByText(/Plan anual \d{4} \(dos quincenas\)/).waitFor();
     await page.waitForTimeout(400);
     await saveShot(page, theme.folder, '12-vacaciones.png', results);
 
