@@ -1691,7 +1691,7 @@ pub fn save_worker(
     if !worker.plaza_ocupada && worker.nombre.is_empty() {
         worker.nombre = "Vacante".to_string();
     }
-    if !worker.plaza_ocupada && !worker.vinculo.eq_ignore_ascii_case("Pluriempleo") { 
+    if !worker.plaza_ocupada && worker.vinculo != "Pluriempleo" { 
         worker.ci = String::new();
         worker.id_tarjeta = None;
         worker.en_mision = false;
