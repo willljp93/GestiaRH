@@ -818,7 +818,7 @@ export function PlantillaPage() {
     try {
       const res = await dataAdapter.exportWorkbook(
         { kind: 'single_month', monthId: currentMonthId },
-        `RH_Salud_${activeMonth?.period ?? 'mes'}.xlsx`
+        `GestiaRH_${activeMonth?.period ?? 'mes'}.xlsx`
       );
       if (res.cancelled) return;
       pushBanner({
@@ -968,7 +968,8 @@ export function PlantillaPage() {
         rowHeight={prefs.cargoMode === 'under-name' ? 44 : 35}
         isRowMuted={(w) => !w.plazaOcupada}
         zebraRows={zebraRows}
-        pinnedLeftCount={prefs.pinnedColumns}
+        pinnedColumnIds={prefs.pinnedColumnIds ?? ['id_tarjeta','nombre']}
+        onTogglePinColumn={(colId) => { const cur = prefs.pinnedColumnIds ?? []; updateTablePrefs('plantilla', { pinnedColumnIds: cur.includes(colId) ? cur.filter((c) => c !== colId) : [...cur, colId] }); }}
         searchPlaceholder="Buscar por tarjeta, nombre, carné, cargo o plaza…"
         searchValue={searchText}
         onSearchChange={(val) => {
@@ -1033,9 +1034,9 @@ export function PlantillaPage() {
                 setFilterGrupo(d.optionValue === '__all' ? '' : String(d.optionValue ?? ''));
                 setPage(1);
               }}
-              style={{ minWidth: '94px', width: '94px' }}
+              style={{ minWidth: '150px', width: '150px' }}
             >
-              <Option value="__all">Todos los grupos</Option>
+              <Option value="__all">Todas las escalas</Option>
               {grupoCatalogOpts.map((g) => (
                 <Option
                   key={g.id}
@@ -1056,7 +1057,7 @@ export function PlantillaPage() {
                 setFilterCategoria(d.optionValue === '__all' ? '' : String(d.optionValue ?? ''));
                 setPage(1);
               }}
-              style={{ minWidth: '108px', width: '108px' }}
+              style={{ minWidth: '150px', width: '150px' }}
             >
               <Option value="__all">Todas las categorías</Option>
               {categoriaCatalogOpts.map((c) => (
@@ -1178,6 +1179,7 @@ export function PlantillaPage() {
             <Text weight="semibold" size={300}>
               Opciones de Plantilla
             </Text>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(240px,1fr))', gap: '4px 16px' }}>
             <Switch
               checked={prefs.showVacantes}
               label="Mostrar plazas vacantes (en gris)"
@@ -1199,24 +1201,13 @@ export function PlantillaPage() {
               label="Filas alternadas (color suave)"
               onChange={(_, d) => setZebraRows(d.checked)}
             />
+            <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>Fije columnas con la tachuela en «Columnas y alineación».</Text>
+            </div>
             <Divider />
             <Text weight="semibold" size={200} style={{ color: tokens.colorNeutralForeground3 }}>
-              Columnas fijas al desplazar a la derecha
+              Mostrar nombre completo en vez del código en vez del código
             </Text>
-            <RadioGroup
-              value={String(prefs.pinnedColumns)}
-              onChange={(_, d) =>
-                updateTablePrefs('plantilla', { pinnedColumns: Number(d.value) as 0 | 1 | 2 })
-              }
-            >
-              <Radio value="0" label="Ninguna" />
-              <Radio value="1" label="1 columna (# Tarjeta)" />
-              <Radio value="2" label="2 columnas (# Tarjeta y Nombre)" />
-            </RadioGroup>
-            <Divider />
-            <Text weight="semibold" size={200} style={{ color: tokens.colorNeutralForeground3 }}>
-              Mostrar nombre alternativo en vez del código
-            </Text>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(240px,1fr))', gap: '2px 16px' }}>
             {ALT_NAME_COLUMNS.map((ac) => (
               <Switch
                 key={ac.key}
@@ -1232,10 +1223,12 @@ export function PlantillaPage() {
                 }
               />
             ))}
+            </div>
             <Divider />
             <Text weight="semibold" size={200} style={{ color: tokens.colorNeutralForeground3 }}>
               Indicadores (Etiqueta · Columna · Oculto)
             </Text>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(300px,1fr))', gap: '2px 20px' }}>
             {INDICATOR_META.map((ind) => {
               const mode = prefs.indicatorDisplay[ind.key];
               return (
@@ -1246,21 +1239,21 @@ export function PlantillaPage() {
                   <div className={styles.indicatorModeBtns}>
                     <Button
                       size="small"
-                      appearance={mode === 'tag' ? 'primary' : 'subtle'}
+                      appearance={mode === 'tag' ? 'primary' : 'subtle'} aria-pressed={mode === 'tag'}
                       onClick={() => setIndicatorMode(ind.key, 'tag')}
                     >
                       Etiqueta
                     </Button>
                     <Button
                       size="small"
-                      appearance={mode === 'column' ? 'primary' : 'subtle'}
+                      appearance={mode === 'column' ? 'primary' : 'subtle'} aria-pressed={mode === 'column'}
                       onClick={() => setIndicatorMode(ind.key, 'column')}
                     >
                       Col
                     </Button>
                     <Button
                       size="small"
-                      appearance={mode === 'hidden' ? 'primary' : 'subtle'}
+                      appearance={mode === 'hidden' ? 'primary' : 'subtle'} aria-pressed={mode === 'hidden'}
                       onClick={() => setIndicatorMode(ind.key, 'hidden')}
                     >
                       Oculto
@@ -1269,7 +1262,7 @@ export function PlantillaPage() {
                 </div>
               );
             })}
-            <Divider />
+            </div>
           </>
         }
         enableSelection={canMutate}
@@ -1341,7 +1334,7 @@ export function PlantillaPage() {
         }
         topActions={
           <>
-            {canMutate && filteredCount > workers.length && hasCompleteFilteredIds && (
+            {canMutate && selectedIds.length > 0 && filteredCount > workers.length && hasCompleteFilteredIds && (
               <Button
                 size="small"
                 appearance="subtle"

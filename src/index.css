@@ -136,3 +136,16 @@ input::-ms-clear {
   border: 2px solid transparent;
   background-clip: content-box;
 }
+
+/* GestiaRH — patrones de interacción adaptados de 21ar/open-ui (ideas, sin código):
+   modal que asienta con escala/fade anclado a su disparador y control segmentado
+   con estado activo claro. Referencias: guides/tags/modal y segmented-control. */
+@keyframes gestiarh-settle { from { opacity: 0; transform: translateY(8px) scale(0.985); } to { opacity: 1; transform: none; } }
+.fui-DialogSurface { animation: gestiarh-settle 180ms ease-out; }
+button { min-height: 32px; }
+button:focus-visible, [role="button"]:focus-visible, input:focus-visible { outline: 2px solid var(--colorBrandStroke1, #0f6cbd); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) {
+  .fui-DialogSurface { animation: none; }
+  * { transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
+}
+@media (pointer: coarse) { button { min-height: 40px; } }

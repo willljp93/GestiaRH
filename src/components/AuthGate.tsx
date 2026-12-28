@@ -448,7 +448,7 @@ export function AuthGate({ onAuthenticated, forceChangeSession, onLogout }: Auth
           <AppIcon size={58} />
           <div className={styles.brandTitles}>
             <Text size={600} weight="semibold">
-              RH Salud
+              GestiaRH
             </Text>
             <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
               {institutionSubtitle}
@@ -1077,7 +1077,7 @@ export function AuthGate({ onAuthenticated, forceChangeSession, onLogout }: Auth
         )}
 
         <div className={styles.metaFooter}>
-          <span>RH Salud · Versión {APP_VERSION}</span>
+          <span>GestiaRH · Versión {APP_VERSION}</span>
           <span>Datos guardados en este equipo</span>
         </div>
       </Card>

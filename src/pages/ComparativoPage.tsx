@@ -56,7 +56,8 @@ export function ComparativoPage() {
   const effectiveTarget = months.some((m) => m.monthId === targetId)
     ? targetId
     : months[0]?.monthId || '';
-  const { data: report, error } = useComparisonQuery(effectiveBase, effectiveTarget);
+  const sameMonth = Boolean(effectiveBase) && effectiveBase === effectiveTarget;
+  const { data: report, error } = useComparisonQuery(sameMonth ? '' : effectiveBase, sameMonth ? '' : effectiveTarget);
 
   const estRows = useMemo(
     () => (report?.estamentos ?? []).map((e) => ({ ...e, id: e.estamento })),
@@ -227,6 +228,9 @@ export function ComparativoPage() {
         </div>
       </div>
 
+      {sameMonth && (
+        <MessageBar intent="warning"><MessageBarBody>Seleccione dos meses distintos: ahora el mes base y el comparado son el mismo.</MessageBarBody></MessageBar>
+      )}
       {error && (
         <MessageBar intent="error">
           <MessageBarBody>{error instanceof Error ? error.message : 'Error comparando meses.'}</MessageBarBody>

@@ -229,7 +229,9 @@ export function MesesPage() {
                           setDeleteTarget(m);
                         }}
                         aria-label="Eliminar mes"
-                      />
+                      >
+                        Eliminar
+                      </Button>
                     </>
                   )}
                 </div>

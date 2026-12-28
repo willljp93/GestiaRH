@@ -5,12 +5,12 @@ interface AppIconProps {
   alt?: string;
 }
 
-export function AppIcon({ size = 36, alt = 'Insignia oficial RH Salud Tauri' }: AppIconProps) {
+export function AppIcon({ size = 36, alt = 'Insignia oficial GestiaRH' }: AppIconProps) {
   const [fallback, setFallback] = useState(false);
 
   return (
     <img
-      src={fallback ? '/icon.svg' : '/rh-salud-badge.jpg'}
+      src={fallback ? '/icon.svg' : '/gestiarh-icon.svg'}
       alt={alt}
       referrerPolicy="no-referrer"
       onError={() => setFallback(true)}
@@ -19,7 +19,7 @@ export function AppIcon({ size = 36, alt = 'Insignia oficial RH Salud Tauri' }: 
       style={{
         width: size,
         height: size,
-        borderRadius: '50%',
+        borderRadius: '22%',
         objectFit: 'cover',
         objectPosition: 'center',
         flexShrink: 0,

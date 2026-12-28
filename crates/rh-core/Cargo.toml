@@ -3,7 +3,7 @@ name = "rh-core"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Núcleo Rust sin interfaz gráfica para RH Salud Tauri (dominio, SQLite, Excel, auditoría, auth, meses)"
+description = "Núcleo Rust sin interfaz gráfica para GestiaRH (dominio, SQLite, Excel, auditoría, auth, meses)"
 
 [dependencies]
 serde.workspace = true

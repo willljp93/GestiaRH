@@ -1,4 +1,4 @@
-# Cómo está hecha RH Salud Tauri
+# Cómo está hecha GestiaRH
 
 ## 1. Separación estricta UI vs. Dominio
 
@@ -49,3 +49,11 @@ La restauración guiada (`cmd_restore_backup` en Zona Peligrosa) valida existenc
 - **Local** (actual): SQLite embebido en `%LOCALAPPDATA%`.
 - **Principal / Cliente**: nodo principal único con SQLite WAL y clientes autenticados por red local.
 - **SQL externo (PostgreSQL)**: nueva implementación del almacenamiento detrás de los modelos de `rh-core`.
+
+
+## GestiaRH: informes, vacaciones y cumpleaños
+
+- **Informes**: PDF predefinidos y personalizado, generados en Rust, con nombre del centro, paginación y firmas; la cuenta Solo lectura necesita permiso de exportar.
+- **Vacaciones**: norma cubana, 30 días naturales por cada 11 meses efectivos, acumulado al 9,09 %, periodos de 30/20/15/10/7 días desde día laborable, saldo por trabajador y plan en PDF.
+- **Cumpleaños**: hoy, esta semana y este mes desde el carné, con corrección manual y PDF del mes.
+- El identificador interno y la carpeta de datos se conservan tras el cambio de nombre a GestiaRH.

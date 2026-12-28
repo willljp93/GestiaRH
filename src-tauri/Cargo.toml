@@ -3,7 +3,7 @@ name = "rh-salud-tauri"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Shell de escritorio Windows 11 Tauri 2 para RH Salud Tauri"
+description = "Shell de escritorio Windows 11 Tauri 2 para GestiaRH"
 
 [lib]
 name = "rh_salud_tauri_lib"

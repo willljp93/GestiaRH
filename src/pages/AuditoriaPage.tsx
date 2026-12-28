@@ -167,9 +167,9 @@ export function AuditoriaPage() {
         id: 'message',
         accessorKey: 'message',
         header: 'Detalle de auditoría',
-        meta: { label: 'Detalle', defaultWidth: 420, isCargo: true } satisfies DataTableColumnMeta,
+        meta: { label: 'Detalle', defaultWidth: 340, isCargo: true } satisfies DataTableColumnMeta,
         cell: ({ getValue }) => {
-          const text = String(getValue());
+          const text = String(getValue()).replace(/^Validación fallida:\s*/i, '').replace(/CI inválido:\s*'?(\d+)'? \(debe contener exactamente 11 dígitos\)\.?/i, (_m, d: string) => `El carné tiene ${d.length} dígitos; debe tener 11.`);
           return (
             <span
               title={text}
@@ -189,7 +189,7 @@ export function AuditoriaPage() {
         id: 'suggestedValue',
         accessorKey: 'suggestedValue',
         header: 'Sugerido',
-        meta: { label: 'Sugerido', defaultWidth: 160, align: 'right' } satisfies DataTableColumnMeta,
+        meta: { label: 'Sugerido', defaultWidth: 130, align: 'right' } satisfies DataTableColumnMeta,
         cell: ({ row }) => (
           <span className="mono-num" style={{ whiteSpace: 'nowrap' }}>
             {row.original.currentValue} {row.original.suggestedValue ? `→ ${row.original.suggestedValue}` : ''}
@@ -200,7 +200,7 @@ export function AuditoriaPage() {
         id: 'status',
         accessorKey: 'status',
         header: 'Estado',
-        meta: { label: 'Estado', defaultWidth: 90, align: 'center' } satisfies DataTableColumnMeta,
+        meta: { label: 'Estado', defaultWidth: 110, align: 'center' } satisfies DataTableColumnMeta,
         cell: ({ getValue }) => {
           const st = String(getValue());
           return st === 'applied' ? 'Aplicado' : st === 'ignored' ? 'Ignorado' : 'Pendiente';
@@ -218,7 +218,7 @@ export function AuditoriaPage() {
             Auditoría
           </Text>
           <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
-            Revisión de diferencias con la columna Z, plazas ocupadas sin carné, tarjetas repetidas y grupos salariales por corregir
+            Revisión de diferencias con la columna Z, plazas ocupadas sin carné, tarjetas repetidas y escalas salariales por corregir
           </Text>
         </div>
 

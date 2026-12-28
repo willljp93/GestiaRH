@@ -176,7 +176,7 @@ export const DEFAULT_DASHBOARD_WIDGETS: DashboardWidget[] = [
   { id: 'kpi-vac', kind: 'kpi', title: 'Plazas vacantes', subtitle: 'Sin ocupación registrada', metric: 'vacantes', columnKey: 'plazaOcupada', sortOrder: 50 },
   { id: 'chart-est', kind: 'chart', title: 'Nómina por área', subtitle: 'Distribución salarial en CUP', metric: 'sum', columnKey: 'total_calculado', groupBy: 'estamento', chartType: 'bar', sortOrder: 60 },
   { id: 'chart-vin', kind: 'chart', title: 'Composición por vínculo', subtitle: 'Cantidad de trabajadores', metric: 'count', columnKey: 'ci', groupBy: 'vinculo', chartType: 'pie', sortOrder: 70 },
-  { id: 'chart-grp', kind: 'chart', title: 'Masa salarial por grupo', subtitle: 'Por grupo salarial (4 al 25)', metric: 'sum', columnKey: 'total_calculado', groupBy: 'grupo', chartType: 'line', sortOrder: 80 },
+  { id: 'chart-grp', kind: 'chart', title: 'Masa salarial por escala salarial', subtitle: 'Grupo 4 al 25', metric: 'sum', columnKey: 'total_calculado', groupBy: 'grupo', chartType: 'bar', sortOrder: 80 },
 ];
 
 export const DEFAULT_MONTHS: MonthRecord[] = [

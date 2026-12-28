@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "RH Salud Tauri",
+  "productName": "GestiaRH",
   "version": "0.5.0",
   "identifier": "cu.rhsalud.desktop",
   "build": {
@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "RH Salud Tauri",
+        "title": "GestiaRH",
         "width": 1366,
         "height": 768,
         "minWidth": 1024,

@@ -2,6 +2,13 @@
 
 ## Sin publicar
 
+### GestiaRH — Gestión Integral de Recursos Humanos
+- **Nuevo nombre e icono**: la aplicación pasa a llamarse GestiaRH en ventana, instalador, documentación e interfaz, conservando el identificador interno y la carpeta de datos para no perder información ni ajustes.
+- **Tabla**: tachuela por columna en «Columnas y alineación» (Mostrar | Columna | Fijar | Alineación), sin zona de radios repetida; «Configurar vista de tabla» compacto sin espacio muerto; categoría con nombre completo y escala como «Grupo N» por defecto; encabezado siguiendo el acento elegido.
+- **Plantilla y Nómina y formulario**: redistribución orgánica, selección masiva contextual y modal por bloques Persona/Plaza/Importes sin duplicados, con total en vivo fijo en el pie.
+- **Correcciones de revisión completa**: Resumen en lenguaje llano y barras por escala, Comparativo bloquea el mismo mes, Auditoría con detalle llano y columnas visibles, Meses con distintivo En uso, Categorías sin duplicados (migración v9) y placeholders según catálogo.
+- **Vistas nuevas**: Cumpleaños (hoy, semana y mes desde el carné, con corrección manual), Informes PDF predefinidos y personalizado generados en Rust y listos para imprimir con firmas, y Vacaciones según la norma cubana (30 días por 11 meses, 9,09 %, periodos 30/20/15/10/7 desde día laborable, saldo y plan en PDF).
+
 ### Corrección directa tras revisión de capturas CI #72
 - Tarjeta del trabajador: nombre correcto en toda la interfaz, mes y año de la plantilla, categoría con nombre completo una sola vez, escala salarial como «Grupo N» una sola vez y foto circular cuando existe.
 - Catálogos: Categorías solo Código + Nombre alternativo; Escala salarial solo Código + Nombre (Grupo 4, Grupo 5…); textos con salto de línea sin cortarse.

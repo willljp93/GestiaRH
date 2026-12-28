@@ -1,4 +1,4 @@
-# RH Salud Tauri
+# GestiaRH — Gestión Integral de Recursos Humanos
 
 Aplicación de escritorio Windows profesional, no comercial y bajo licencia **MIT**, orientada a departamentos de Recursos Humanos del sector salud: plantilla y nómina, dashboard configurable, comparativo mensual, auditoría, gestión de meses, importación/exportación Excel real (`.xlsx`) y administración con control de roles.
 
@@ -76,3 +76,11 @@ npx --yes @tauri-apps/cli@2 build -- --locked
 - El dinero se guarda en centavos enteros y el carné como texto de 11 dígitos; una plaza vacante puede no tener persona ni carné.
 - Cuadro es un marcador de dirigente dentro de un área, no un área. El número de tarjeta es único dentro del año.
 - Importar Excel no cambia la estructura fija: mapea las columnas, reconoce separadores de área y de vínculo, y fusionar no duplica registros ni borra foto, dirección o teléfonos ya guardados.
+
+
+## GestiaRH: informes, vacaciones y cumpleaños
+
+- **Informes**: PDF predefinidos y personalizado, generados en Rust, con nombre del centro, paginación y firmas; la cuenta Solo lectura necesita permiso de exportar.
+- **Vacaciones**: norma cubana, 30 días naturales por cada 11 meses efectivos, acumulado al 9,09 %, periodos de 30/20/15/10/7 días desde día laborable, saldo por trabajador y plan en PDF.
+- **Cumpleaños**: hoy, esta semana y este mes desde el carné, con corrección manual y PDF del mes.
+- El identificador interno y la carpeta de datos se conservan tras el cambio de nombre a GestiaRH.

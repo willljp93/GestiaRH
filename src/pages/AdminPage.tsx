@@ -285,10 +285,12 @@ export function AdminPage() {
       ? activeMonthId
       : months[0]?.monthId ?? '';
 
-  const catRows = useMemo(
-    () => catalogs.filter((c) => c.catalogKey === catFilter),
-    [catalogs, catFilter]
-  );
+  const catRows = useMemo(() => {
+    const rows = catalogs.filter((c) => c.catalogKey === catFilter);
+    if (catFilter !== 'categorias') return rows;
+    const seen = new Set<string>();
+    return rows.filter((c) => { const k = c.code.trim().toUpperCase(); if (seen.has(k)) return false; seen.add(k); return true; });
+  }, [catalogs, catFilter]);
 
   const catCols = useMemo<DataColumnDef<CatalogItem>[]>(
     () => {
@@ -313,11 +315,10 @@ export function AdminPage() {
       return [
         { id: 'code', accessorKey: 'code', header: 'Código', meta: { label: 'Código', defaultWidth: 90, align: 'center' } satisfies DataTableColumnMeta },
         { id: 'label', accessorKey: 'label', header: 'Nombre', meta: { label: 'Nombre', defaultWidth: 280, isName: true } satisfies DataTableColumnMeta, cell: ({ getValue }) => wrap(getValue()) },
-        { id: 'altName', accessorKey: 'altName', header: 'Nombre alternativo', meta: { label: 'Nombre alternativo', defaultWidth: 220 } satisfies DataTableColumnMeta, cell: ({ getValue }) => wrap(getValue()) },
         { id: 'active', accessorKey: 'active', header: 'Estado', meta: { label: 'Estado', defaultWidth: 85, align: 'center' } satisfies DataTableColumnMeta, cell: ({ getValue }) => (getValue() ? 'Activo' : 'Inactivo') },
       ];
     },
-    [catFilter]
+    [catFilter, catRows]
   );
 
   const scaleRows = useMemo(() => scales.map((s) => ({ ...s, id: s.grupo })), [scales]);
@@ -513,27 +514,27 @@ export function AdminPage() {
       let defaultName: string;
       if (exportScopeKind === 'template') {
         scope = { kind: 'clean_template' };
-        defaultName = 'RH_Salud_Plantilla_Limpia.xlsx';
+        defaultName = 'GestiaRH_Plantilla_Limpia.xlsx';
       } else if (exportScopeKind === 'year') {
         const y = Number.parseInt(exportYear, 10);
         if (!Number.isFinite(y) || y < 2000 || y > 2100) {
           throw new Error('Indique un año válido entre 2000 y 2100.');
         }
         scope = { kind: 'full_year', year: y };
-        defaultName = `RH_Salud_${y}.xlsx`;
+        defaultName = `GestiaRH_${y}.xlsx`;
       } else if (exportScopeKind === 'range') {
         if (!/^\d{4}-\d{2}$/.test(exportFromPeriod) || !/^\d{4}-\d{2}$/.test(exportToPeriod)) {
           throw new Error('Indique periodos válidos en formato YYYY-MM.');
         }
         scope = { kind: 'range', fromPeriod: exportFromPeriod, toPeriod: exportToPeriod };
-        defaultName = `RH_Salud_${exportFromPeriod}_a_${exportToPeriod}.xlsx`;
+        defaultName = `GestiaRH_${exportFromPeriod}_a_${exportToPeriod}.xlsx`;
       } else {
         if (!resolvedExportMonthId) {
           throw new Error('No hay mes seleccionado para exportar.');
         }
         const mObj = months.find((m) => m.monthId === resolvedExportMonthId);
         scope = { kind: 'single_month', monthId: resolvedExportMonthId };
-        defaultName = `RH_Salud_${mObj?.period ?? 'mes'}.xlsx`;
+        defaultName = `GestiaRH_${mObj?.period ?? 'mes'}.xlsx`;
       }
 
       const res = await dataAdapter.exportWorkbook(scope, defaultName);
@@ -624,7 +625,13 @@ export function AdminPage() {
                       ? 'Nueva categoría…'
                       : catFilter === 'plazas'
                         ? 'Nueva plaza…'
-                        : 'Nueva opción…'
+                        : catFilter === 'grupos'
+                          ? 'Nueva escala salarial…'
+                          : catFilter === 'vinculos'
+                            ? 'Nuevo vínculo…'
+                            : catFilter === 'cargos'
+                              ? 'Nuevo cargo…'
+                              : 'Nueva opción…'
                 }
               />
               <Button

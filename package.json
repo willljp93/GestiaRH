@@ -1,5 +1,5 @@
 {
-  "name": "rh-salud-tauri",
+  "name": "gestiarh",
   "private": true,
   "version": "0.5.0",
   "type": "module",
@@ -8,7 +8,8 @@
     "build": "vite build",
     "lint": "tsc --noEmit",
     "preview": "vite preview",
-    "screenshots": "node scripts/capture-screenshots.mjs"
+    "screenshots": "node scripts/capture-screenshots.mjs",
+    "prebuild": "node scripts/generate-icons.mjs"
   },
   "dependencies": {
     "@fluentui/react-components": "^9.75.3",

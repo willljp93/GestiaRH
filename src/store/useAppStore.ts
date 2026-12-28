@@ -12,6 +12,9 @@ export type NavRoute =
   | 'comparativo'
   | 'auditoria'
   | 'meses'
+  | 'informes'
+  | 'vacaciones'
+  | 'cumpleanos'
   | 'administracion'
   | 'settings';
 
@@ -58,6 +61,7 @@ export interface TablePreferences {
   showVacantes: boolean;
   groupCuadrosAsArea: boolean;
   pinnedColumns: 0 | 1 | 2;
+  pinnedColumnIds: string[];
   showAltNamesByColumn: Record<string, boolean>;
   indicatorDisplay: Record<IndicatorKey, IndicatorDisplayMode>;
 }
@@ -180,6 +184,7 @@ export const DEFAULT_TABLE_PREFS: TablePreferences = {
   showVacantes: true,
   groupCuadrosAsArea: false,
   pinnedColumns: 2,
+  pinnedColumnIds: ['id_tarjeta', 'nombre'],
   showAltNamesByColumn: { categoria: true, grupo: true } as Record<string, boolean>,
   indicatorDisplay: { ...DEFAULT_INDICATOR_DISPLAY },
 };
@@ -438,7 +443,7 @@ export const useAppStore = create<AppStoreState>()(
     }),
     {
       name: 'rh_salud_ui_prefs_v2',
-      version: 6,
+      version: 7,
       migrate: (persistedState: unknown, fromVersion: number) => {
         const st = (persistedState ?? {}) as Partial<AppStoreState>;
         if (fromVersion < 3 && st.tablePrefs?.plantilla) {
@@ -460,6 +465,21 @@ export const useAppStore = create<AppStoreState>()(
         }
         if (fromVersion < 6 && !st.tableStyle) {
           st.tableStyle = { ...DEFAULT_TABLE_STYLE };
+        }
+        if (fromVersion < 7 && st.tablePrefs?.plantilla) {
+          // GestiaRH: nombre completo por defecto y tachuela por columna.
+          st.tablePrefs.plantilla.showAltNamesByColumn = {
+            ...(st.tablePrefs.plantilla.showAltNamesByColumn ?? {}),
+            categoria: true,
+            grupo: true,
+          };
+          if (!st.tablePrefs.plantilla.pinnedColumnIds) {
+            st.tablePrefs.plantilla.pinnedColumnIds = ['id_tarjeta', 'nombre'];
+          }
+          // El encabezado sigue el acento salvo color personalizado distinto del azul fijo anterior.
+          if (st.tableStyle?.headerBackground?.toLowerCase() === '#0f6cbd') {
+            st.tableStyle.headerBackground = '';
+          }
         }
         return st as AppStoreState;
       },

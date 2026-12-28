@@ -1869,6 +1869,21 @@ export const dataAdapter = {
     throw new Error('Para importar un archivo real de su equipo, utilice la aplicación instalada.');
   },
 
+  async generateReportPdf(institution: string, title: string, subtitle: string, lines: string[], defaultFilename: string): Promise<{ cancelled: boolean }> {
+    if (IS_TAURI_RUNTIME) {
+      const outputPath = await saveDialog({ defaultPath: defaultFilename, filters: [{ name: 'Informe PDF (.pdf)', extensions: ['pdf'] }] });
+      if (!outputPath) return { cancelled: true };
+      await tauriInvoke<void>('cmd_generate_report_pdf', { outputPath, institution, title, subtitle, lines });
+      return { cancelled: false };
+    }
+    const esc = (s: string) => s.replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)').replace(/[^\x20-\x7E]/g, '?');
+    const body = [institution, title, subtitle, '', ...lines].map((l, i) => `BT /F1 ${i < 2 ? 14 : 10} Tf 40 ${800 - i * 16} Td (${esc(l.slice(0, 110))}) Tj ET`).join('\n');
+    const pdf = `%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>\nendobj\n4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n5 0 obj\n<< /Length ${body.length} >>\nstream\n${body}\nendstream\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF`;
+    const url = URL.createObjectURL(new Blob([pdf], { type: 'application/pdf' }));
+    const a = document.createElement('a'); a.href = url; a.download = defaultFilename; a.click(); URL.revokeObjectURL(url);
+    return { cancelled: false };
+  },
+
   async exportWorkbook(
     scope: ExportScope,
     defaultFilename: string

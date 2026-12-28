@@ -28,8 +28,6 @@ import {
   Popover,
   PopoverSurface,
   PopoverTrigger,
-  Radio,
-  RadioGroup,
   Text,
   tokens,
   Tooltip,
@@ -45,6 +43,7 @@ import {
   EyeRegular,
   FilterRegular,
   SearchRegular,
+  PinRegular,
   SettingsRegular,
   TextAlignCenterRegular,
   TextAlignLeftRegular,
@@ -109,6 +108,8 @@ export interface DataTableProps<T extends { id: string }> {
   onDeleteRow?: (row: T) => void;
   canEdit?: boolean;
   pinnedLeftCount?: 0 | 1 | 2;
+  pinnedColumnIds?: string[];
+  onTogglePinColumn?: (colId: string) => void;
   inlineFilterControls?: React.ReactNode;
   footerTotalLabel?: string;
   footerTotalValue?: string;
@@ -384,6 +385,8 @@ export function DataTable<T extends { id: string }>({
   onDeleteRow,
   canEdit = false,
   pinnedLeftCount = 0,
+  pinnedColumnIds,
+  onTogglePinColumn,
   inlineFilterControls,
   footerTotalLabel = 'Total general',
   footerTotalValue,
@@ -489,7 +492,7 @@ export function DataTable<T extends { id: string }>({
     overscan: 12,
   });
 
-  const actionsColWidth = onViewRow ? 128 : 102;
+  const actionsColWidth = onViewRow ? 152 : 120;
   const hasActionsColumn = Boolean(onViewRow || onEditRow || onCopyRow || onDeleteRow);
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
   const hasFullFilteredList =
@@ -591,24 +594,26 @@ export function DataTable<T extends { id: string }>({
 
   const pinnedOffsets = useMemo(() => {
     const map = new Map<string, number>();
-    if (pinnedLeftCount <= 0) return map;
     let cursor = enableSelection ? 38 : 0;
-    for (let i = 0; i < Math.min(pinnedLeftCount, visibleColumns.length); i++) {
-      const col = visibleColumns[i];
+    const ids = pinnedColumnIds && pinnedColumnIds.length > 0
+      ? pinnedColumnIds
+      : visibleColumns.slice(0, pinnedLeftCount).map((c) => c.id ?? ('accessorKey' in c ? String(c.accessorKey) : ''));
+    for (const col of visibleColumns) {
       const colId = col.id ?? ('accessorKey' in col ? String(col.accessorKey) : '');
+      if (!ids.includes(colId)) continue;
       const meta = col.meta as DataTableColumnMeta | undefined;
       map.set(colId, cursor);
       cursor += getColWidth(colId, meta?.defaultWidth ?? 130);
     }
     return map;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pinnedLeftCount, enableSelection, visibleColumns, columnWidths]);
+  }, [pinnedLeftCount, pinnedColumnIds, enableSelection, visibleColumns, columnWidths]);
 
   const lastPinnedColId = useMemo(() => {
-    if (pinnedLeftCount <= 0 || visibleColumns.length === 0) return null;
-    const col = visibleColumns[Math.min(pinnedLeftCount, visibleColumns.length) - 1];
-    return col.id ?? ('accessorKey' in col ? String(col.accessorKey) : null);
-  }, [pinnedLeftCount, visibleColumns]);
+    const pinned = visibleColumns.filter((c) => pinnedOffsets.has(c.id ?? ('accessorKey' in c ? String(c.accessorKey) : '')));
+    const col = pinned[pinned.length - 1];
+    return col ? (col.id ?? ('accessorKey' in col ? String(col.accessorKey) : null)) : null;
+  }, [pinnedOffsets, visibleColumns]);
 
   const totalContentWidth = useMemo(() => {
     let sum = enableSelection ? 38 : 0;
@@ -681,14 +686,11 @@ export function DataTable<T extends { id: string }>({
                       <Text weight="semibold" size={200} style={{ color: tokens.colorNeutralForeground3 }}>
                         Visualización del campo Cargo
                       </Text>
-                      <RadioGroup
-                        value={cargoMode}
-                        onChange={(_, d) => onCargoModeChange(d.value as CargoDisplayMode)}
-                      >
-                        <Radio value="column" label="Columna propia" />
-                        <Radio value="under-name" label="Bajo el nombre" />
-                        <Radio value="hidden" label="Oculto total" />
-                      </RadioGroup>
+                      <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' }} role="radiogroup" aria-label="Visualización del campo Cargo">
+                        {([['column','Columna propia'],['under-name','Bajo el nombre'],['hidden','Oculto']] as Array<[CargoDisplayMode,string]>).map(([v,label]) => (
+                          <Button key={v} size="small" appearance={cargoMode === v ? 'primary' : 'outline'} onClick={() => onCargoModeChange(v)}>{label}</Button>
+                        ))}
+                      </div>
                       <Divider />
                     </>
                   )}
@@ -697,8 +699,8 @@ export function DataTable<T extends { id: string }>({
                       <Text weight="semibold" size={300}>
                         Columnas y alineación
                       </Text>
-                      <div style={{ display: 'grid', gridTemplateColumns: '64px 1fr 132px', gap: '8px', fontSize: '12px', fontWeight: 600, color: tokens.colorNeutralForeground3, padding: '0 4px' }}>
-                        <span>Mostrar</span><span>Columna</span><span>Alineación</span>
+                      <div style={{ display: 'grid', gridTemplateColumns: '56px 1fr 44px 108px', gap: '8px', fontSize: '12px', fontWeight: 600, color: tokens.colorNeutralForeground3, padding: '0 4px' }}>
+                        <span>Mostrar</span><span>Columna</span><span>Fijar</span><span>Alineación</span>
                       </div>
                       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '2px 24px' }}>
                       {columns.map((col) => {
@@ -708,13 +710,16 @@ export function DataTable<T extends { id: string }>({
                         const visible = !hiddenSet.has(colId);
                         const align = columnAligns[colId] ?? meta?.align ?? 'left';
                         return (
-                          <div key={colId} style={{ display: 'grid', gridTemplateColumns: '64px 1fr 132px', alignItems: 'center', gap: '8px', padding: '2px 4px' }}>
+                          <div key={colId} style={{ display: 'grid', gridTemplateColumns: '56px 1fr 44px 108px', alignItems: 'center', gap: '8px', padding: '2px 4px' }}>
                             <Checkbox
                               checked={visible}
                               aria-label={`Mostrar columna ${label}`}
                               onChange={() => onToggleColumn(colId)}
                             />
                             <span style={{ fontSize: '13px' }}>{label}</span>
+                            <Tooltip content={pinnedColumnIds?.includes(colId) ? 'Quitar tachuela' : 'Fijar con tachuela al desplazar a la derecha'} relationship="label">
+                              <Button size="small" appearance={pinnedColumnIds?.includes(colId) ? 'primary' : 'subtle'} icon={<PinRegular />} aria-label={`Fijar columna ${label}`} aria-pressed={Boolean(pinnedColumnIds?.includes(colId))} onClick={() => onTogglePinColumn?.(colId)} />
+                            </Tooltip>
                             {onChangeColumnAlign && (
                               <div className={styles.alignBtns}>
                                 <Button
@@ -793,7 +798,7 @@ export function DataTable<T extends { id: string }>({
         <div ref={scrollRef} className={styles.scrollArea}>
           <div
             className={styles.headerRow}
-            style={{ minWidth: '100%', width: `${totalContentWidth}px`, backgroundColor: tableStyle.headerBackground || undefined, fontSize: `${tableStyle.headerFontSize}px`, fontWeight: tableStyle.headerBold ? 700 : 400, fontStyle: tableStyle.headerItalic ? 'italic' : 'normal' }}
+            style={{ minWidth: '100%', width: `${totalContentWidth}px`, backgroundColor: tableStyle.headerBackground || tokens.colorBrandBackground, fontSize: `${tableStyle.headerFontSize}px`, fontWeight: tableStyle.headerBold ? 700 : 400, fontStyle: tableStyle.headerItalic ? 'italic' : 'normal' }}
           >
             {enableSelection && (
               <div
@@ -801,10 +806,10 @@ export function DataTable<T extends { id: string }>({
                 style={{
                   width: 38,
                   justifyContent: 'center',
-                  position: pinnedLeftCount > 0 ? 'sticky' : 'relative',
-                  left: pinnedLeftCount > 0 ? 0 : undefined,
-                  zIndex: pinnedLeftCount > 0 ? 7 : undefined,
-                  backgroundColor: tableStyle.headerBackground || tokens.colorNeutralBackground3,
+                  position: pinnedOffsets.size > 0 ? 'sticky' : 'relative',
+                  left: pinnedOffsets.size > 0 ? 0 : undefined,
+                  zIndex: pinnedOffsets.size > 0 ? 7 : undefined,
+                  backgroundColor: tableStyle.headerBackground || tokens.colorBrandBackground,
                 }}
               >
                 <Tooltip content={selectAllLabel} relationship="label">
@@ -838,7 +843,7 @@ export function DataTable<T extends { id: string }>({
                       position: isPinned ? 'sticky' : 'relative',
                       left: isPinned ? pinLeft : undefined,
                       zIndex: isPinned ? 7 : undefined,
-                      backgroundColor: tableStyle.headerBackground || (isPinned ? tokens.colorNeutralBackground3 : undefined), fontSize: `${tableStyle.headerFontSize}px`, fontWeight: tableStyle.headerBold ? 700 : 400, fontStyle: tableStyle.headerItalic ? 'italic' : 'normal',
+                      backgroundColor: tableStyle.headerBackground || tokens.colorBrandBackground, fontSize: `${tableStyle.headerFontSize}px`, fontWeight: tableStyle.headerBold ? 700 : 400, fontStyle: tableStyle.headerItalic ? 'italic' : 'normal',
                       boxShadow: isLastPinned ? '2px 0 6px -2px rgba(0,0,0,0.18)' : undefined,
                     }}
                   >
@@ -878,7 +883,7 @@ export function DataTable<T extends { id: string }>({
                   position: 'sticky',
                   right: 0,
                   marginLeft: 'auto',
-                  backgroundColor: tableStyle.headerBackground || tokens.colorNeutralBackground3, fontSize: `${tableStyle.headerFontSize}px`, fontWeight: tableStyle.headerBold ? 700 : 400, fontStyle: tableStyle.headerItalic ? 'italic' : 'normal',
+                  backgroundColor: tableStyle.headerBackground || tokens.colorBrandBackground, fontSize: `${tableStyle.headerFontSize}px`, fontWeight: tableStyle.headerBold ? 700 : 400, fontStyle: tableStyle.headerItalic ? 'italic' : 'normal',
                   borderLeftWidth: '1px',
                   borderLeftStyle: 'solid',
                   borderLeftColor: tokens.colorNeutralStroke2,
@@ -1016,10 +1021,10 @@ export function DataTable<T extends { id: string }>({
                         style={{
                           width: 38,
                           justifyContent: 'center',
-                          position: pinnedLeftCount > 0 ? 'sticky' : 'relative',
-                          left: pinnedLeftCount > 0 ? 0 : undefined,
-                          zIndex: pinnedLeftCount > 0 ? 3 : undefined,
-                          backgroundColor: pinnedLeftCount > 0 ? actionsBg : undefined,
+                          position: pinnedOffsets.size > 0 ? 'sticky' : 'relative',
+                          left: pinnedOffsets.size > 0 ? 0 : undefined,
+                          zIndex: pinnedOffsets.size > 0 ? 3 : undefined,
+                          backgroundColor: pinnedOffsets.size > 0 ? actionsBg : undefined,
                         }}
                       >
                         <Checkbox
@@ -1068,7 +1073,7 @@ export function DataTable<T extends { id: string }>({
                             <Button
                               size="small"
                               appearance="subtle"
-                              icon={<EyeRegular fontSize={15} />}
+                              icon={<EyeRegular fontSize={18} />}
                               onClick={() => onViewRow(entry.data)}
                               aria-label="Ver tarjeta"
                             />
@@ -1079,7 +1084,7 @@ export function DataTable<T extends { id: string }>({
                             <Button
                               size="small"
                               appearance="subtle"
-                              icon={<EditRegular fontSize={15} />}
+                              icon={<EditRegular fontSize={18} />}
                               onClick={() => onEditRow(entry.data)}
                               aria-label="Editar"
                             />
@@ -1090,7 +1095,7 @@ export function DataTable<T extends { id: string }>({
                             <Button
                               size="small"
                               appearance="subtle"
-                              icon={<CopyRegular fontSize={15} />}
+                              icon={<CopyRegular fontSize={18} />}
                               onClick={() => onCopyRow(entry.data)}
                               aria-label="Duplicar"
                             />
@@ -1101,7 +1106,7 @@ export function DataTable<T extends { id: string }>({
                             <Button
                               size="small"
                               appearance="subtle"
-                              icon={<DeleteRegular fontSize={15} style={{ color: tokens.colorPaletteRedForeground1 }} />}
+                              icon={<DeleteRegular fontSize={18} style={{ color: tokens.colorPaletteRedForeground1 }} />}
                               onClick={() => onDeleteRow(entry.data)}
                               aria-label="Eliminar"
                             />

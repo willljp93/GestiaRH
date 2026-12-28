@@ -9,7 +9,7 @@ use uuid::Uuid;
 use crate::error::{RhError, RhResult};
 use crate::models::{BackupInfo, RestoreBackupResult, ESTAMENTOS};
 
-pub const CURRENT_SCHEMA_VERSION: i64 = 8;
+pub const CURRENT_SCHEMA_VERSION: i64 = 9;
 
 const CORE_TABLES: &[&str] = &[
     "users",
@@ -793,6 +793,45 @@ pub fn run_migrations(conn: &Connection) -> RhResult<()> {
         tx.commit()?;
     }
 
+    if current < 9 {
+        let tx = conn.unchecked_transaction()?;
+        // GestiaRH: deduplicar Categorías por código (conserva la primera, sin tocar trabajadores).
+        tx.execute(
+            "DELETE FROM catalogs WHERE catalog_key = 'categorias' AND rowid NOT IN (
+                SELECT MIN(rowid) FROM catalogs WHERE catalog_key = 'categorias' GROUP BY upper(trim(code))
+            )",
+            [],
+        )?;
+        tx.execute_batch(
+            "CREATE TABLE IF NOT EXISTS vacaciones (
+                id TEXT PRIMARY KEY,
+                ci TEXT NOT NULL,
+                nombre TEXT NOT NULL DEFAULT '',
+                area TEXT NOT NULL DEFAULT '',
+                fecha_inicio TEXT NOT NULL,
+                dias INTEGER NOT NULL CHECK(dias IN (7,10,15,20,30)),
+                estado TEXT NOT NULL DEFAULT 'Solicitado' CHECK(estado IN ('Solicitado','Aprobado','Disfrutado','Pospuesto')),
+                motivo TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_vacaciones_ci ON vacaciones(ci);
+            CREATE INDEX IF NOT EXISTS idx_vacaciones_inicio ON vacaciones(fecha_inicio);",
+        )?;
+        let _ = tx.execute("ALTER TABLE worker_profiles ADD COLUMN fecha_nacimiento TEXT NOT NULL DEFAULT ''", []);
+        let _ = tx.execute("ALTER TABLE worker_profiles ADD COLUMN fecha_ingreso TEXT NOT NULL DEFAULT ''", []);
+        // Textos llanos y gráfico de barras en instalaciones existentes.
+        let _ = tx.execute("UPDATE dashboard_widgets SET subtitle = 'Total del mes, incluidas columnas ocultas' WHERE subtitle LIKE 'Fuente única SQL%'", []);
+        let _ = tx.execute("UPDATE dashboard_widgets SET title = 'Masa salarial por escala salarial', subtitle = 'Grupo 4 al 25', chart_type = 'bar' WHERE id = 'chart-grp'", []);
+        let description = "GestiaRH: vacaciones, cumpleaños, fecha de ingreso y categorías sin duplicados v9";
+        let applied_at = Utc::now().to_rfc3339();
+        tx.execute(
+            "INSERT INTO schema_migrations (version, description, applied_at) VALUES (?1, ?2, ?3)",
+            params![9_i64, description, applied_at],
+        )?;
+        tx.commit()?;
+    }
+
     Ok(())
 }
 
@@ -954,7 +993,7 @@ fn seed_v2_metadata(conn: &Connection) -> RhResult<()> {
                 "kpi-nomina",
                 "kpi",
                 "Nómina total",
-                "Fuente única SQL (incluye ocultas)",
+                "Total del mes, incluidas columnas ocultas",
                 "sum",
                 "total_calculado",
                 None::<&str>,
@@ -1044,12 +1083,12 @@ fn seed_v2_metadata(conn: &Connection) -> RhResult<()> {
             (
                 "chart-grp",
                 "chart",
-                "Masa salarial por grupo escala",
-                "Grupos romanos IV–XXV",
+                "Masa salarial por escala salarial",
+                "Grupo 4 al 25",
                 "sum",
                 "total_calculado",
                 Some("grupo"),
-                Some("line"),
+                Some("bar"),
                 80,
                 None,
                 None,

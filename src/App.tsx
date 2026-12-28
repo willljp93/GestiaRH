@@ -81,6 +81,9 @@ const MesesPage = lazy(() =>
 const AdminPage = lazy(() =>
   import('./pages/AdminPage').then((m) => ({ default: m.AdminPage }))
 );
+const InformesPage = lazy(() => import('./pages/NuevasVistas').then((m) => ({ default: m.InformesPage })));
+const VacacionesPage = lazy(() => import('./pages/NuevasVistas').then((m) => ({ default: m.VacacionesPage })));
+const CumpleanosPage = lazy(() => import('./pages/NuevasVistas').then((m) => ({ default: m.CumpleanosPage })));
 const SettingsPage = lazy(() =>
   import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage }))
 );
@@ -185,6 +188,9 @@ const NAV_ITEMS: Array<{ key: NavRoute; label: string; icon: React.ReactElement;
   { key: 'comparativo', label: 'Comparativo', icon: <ArrowTrendingLinesRegular fontSize={18} /> },
   { key: 'auditoria', label: 'Auditoría', icon: <ShieldCheckmarkRegular fontSize={18} /> },
   { key: 'meses', label: 'Meses', icon: <CalendarMonthRegular fontSize={18} /> },
+  { key: 'informes', label: 'Informes', icon: <BoardRegular fontSize={18} /> },
+  { key: 'vacaciones', label: 'Vacaciones', icon: <CalendarMonthRegular fontSize={18} /> },
+  { key: 'cumpleanos', label: 'Cumpleaños', icon: <PeopleTeamRegular fontSize={18} /> },
   { key: 'administracion', label: 'Administración', icon: <WrenchRegular fontSize={18} />, adminOnly: true },
   { key: 'settings', label: 'Ajustes', icon: <SettingsRegular fontSize={18} /> },
 ];
@@ -398,7 +404,7 @@ function WorkspaceShell() {
                 {!sidebarCollapsed && (
                   <div style={{ overflow: 'hidden' }}>
                     <Text weight="semibold" size={400} style={{ display: 'block', whiteSpace: 'nowrap' }}>
-                      RH Salud
+                      GestiaRH
                     </Text>
                     <Text size={100} style={{ color: tokens.colorNeutralForeground3 }}>
                       Versión {APP_VERSION}
@@ -529,14 +535,11 @@ function WorkspaceShell() {
                     aria-label="Contraer menú"
                   />
                   <Text weight="semibold" size={300}>
-                    {visibleNav.find((n) => n.key === activeRoute)?.label}
+                    Gestión Integral de Recursos Humanos
                   </Text>
                 </div>
 
                 <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                  <Text size={100} style={{ color: tokens.colorNeutralForeground3 }}>
-                    Versión {APP_VERSION}
-                  </Text>
                   <Popover positioning="below-end" withArrow>
                     <PopoverTrigger disableButtonEnhancement>
                       <Button
@@ -718,6 +721,9 @@ function WorkspaceShell() {
                   {activeRoute === 'comparativo' && <ComparativoPage />}
                   {activeRoute === 'auditoria' && <AuditoriaPage />}
                   {activeRoute === 'meses' && <MesesPage />}
+                  {activeRoute === 'informes' && <InformesPage />}
+                  {activeRoute === 'vacaciones' && <VacacionesPage />}
+                  {activeRoute === 'cumpleanos' && <CumpleanosPage />}
                   {activeRoute === 'administracion' && sessionUser.role === 'admin' && <AdminPage />}
                   {activeRoute === 'settings' && (
                     <SettingsPage

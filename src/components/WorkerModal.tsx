@@ -40,7 +40,7 @@ const useStyles = makeStyles({
   },
   hRow: {
     display: 'grid',
-    gridTemplateColumns: '118px minmax(0, 1fr)',
+    gridTemplateColumns: '128px minmax(0, 1fr)',
     alignItems: 'center',
     gap: '8px',
   },
@@ -50,7 +50,8 @@ const useStyles = makeStyles({
     color: tokens.colorNeutralForeground2,
     overflow: 'hidden',
     textOverflow: 'ellipsis',
-    whiteSpace: 'nowrap',
+    whiteSpace: 'normal',
+    lineHeight: '1.25',
   },
   fieldErr: {
     gridColumn: '2 / 3',
@@ -61,8 +62,7 @@ const useStyles = makeStyles({
   switchesBar: {
     display: 'flex',
     gap: '8px 12px',
-    flexWrap: 'nowrap',
-    overflowX: 'auto',
+    flexWrap: 'wrap',
     padding: '6px 8px',
     fontSize: '12px',
     borderRadius: '6px',
@@ -194,7 +194,7 @@ export function WorkerModal({
   const extraColumns = useMemo(
     () =>
       schema
-        .filter((c) => !BASE_KEYS.has(c.key) && c.fieldType !== 'money')
+        .filter((c) => !BASE_KEYS.has(c.key) && c.fieldType !== 'money' && !schema.some((m) => m.fieldType === 'money' && m.label.trim().toLowerCase() === c.label.trim().toLowerCase()))
         .sort((a, b) => a.sortOrder - b.sortOrder),
     [schema]
   );
@@ -481,6 +481,7 @@ export function WorkerModal({
                 </MessageBar>
               )}
 
+              <Text size={300} weight="semibold" className={styles.sectionTitle}>1 · Persona y plaza</Text>
               <div className={styles.switchesBar}>
                 <Controller
                   name="plazaOcupada"
@@ -812,7 +813,7 @@ export function WorkerModal({
               </div>
 
               <Text size={200} weight="semibold" className={styles.sectionTitle}>
-                Foto y datos de contacto
+                2 · Foto y datos de contacto
               </Text>
               <div className={styles.twoColCompact}>
                 <div className={styles.hRow}>
@@ -877,7 +878,7 @@ export function WorkerModal({
               </div>
 
               <Text size={200} weight="semibold" className={styles.sectionTitle}>
-                Importes del salario (en pesos)
+                3 · Importes del salario (en pesos)
               </Text>
               <div className={styles.gridMoney}>
                 {moneyColumns.map((col) => (
@@ -915,7 +916,7 @@ export function WorkerModal({
               {extraColumns.length > 0 && (
                 <>
                   <Text size={200} weight="semibold" className={styles.sectionTitle}>
-                    Campos adicionales del esquema
+                    Otros datos
                   </Text>
                   <div className={styles.twoColCompact}>
                     {extraColumns.map((col) => {
@@ -1043,27 +1044,17 @@ export function WorkerModal({
                 </>
               )}
 
-              <div className={styles.totalStrip}>
-                <Text size={300} weight="semibold">
-                  Total calculado en vivo (incluye columnas ocultas que suman)
-                </Text>
-                <Text
-                  size={500}
-                  weight="semibold"
-                  className="mono-num"
-                  style={{ color: tokens.colorBrandForeground1 }}
-                >
-                  {formatCubanCents(liveTotalCents, true)}
-                </Text>
-              </div>
             </DialogContent>
-            <DialogActions>
+            <DialogActions style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
+              <span aria-live="polite" style={{ fontSize: '13px' }}>Total en vivo: <strong className="mono-num">{formatCubanCents(liveTotalCents, true)}</strong></span>
+              <span style={{ display: 'flex', gap: '8px' }}>
               <Button appearance="secondary" onClick={onClose} disabled={saving}>
                 Cancelar
               </Button>
               <Button type="submit" appearance="primary" icon={<SaveRegular />} disabled={saving}>
                 {saving ? 'Guardando…' : 'Guardar registro'}
               </Button>
+              </span>
             </DialogActions>
           </DialogBody>
         </form>

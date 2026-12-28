@@ -352,7 +352,7 @@ export function DashboardPage({ effectiveMode }: { effectiveMode: 'light' | 'dar
       return ['#0f766e', '#0d9488', '#15803d', '#0284c7', '#4f46e5', '#64748b'];
     }
     if (dashboardColorPreset === 'ocean') {
-      return ['#0067c0', '#0284c7', '#0e7490', '#2563eb', '#38bdf8', '#475569'];
+      return ['#0067c0', '#d97706', '#15803d', '#7c3aed', '#db2777', '#475569'];
     }
     if (dashboardColorPreset === 'contrast') {
       return effectiveMode === 'dark'
@@ -363,7 +363,7 @@ export function DashboardPage({ effectiveMode }: { effectiveMode: 'light' | 'dar
   }, [accentHex, dashboardColorPreset, effectiveMode]);
 
   const buildChartOption = (w: DashboardWidget) => {
-    const points = chartPointsMap.get(w.id) ?? [];
+    const points = (chartPointsMap.get(w.id) ?? []).filter((p) => w.groupBy !== 'grupo' || p.label !== 'Sin clasificar');
     const labels = points.map((p) => p.label);
     const values = points.map((p) => p.value);
     const isMoney = (w.metric === 'sum' || w.metric === 'avg') && isMoneyColumn(w.columnKey);
@@ -709,14 +709,14 @@ export function DashboardPage({ effectiveMode }: { effectiveMode: 'light' | 'dar
           <Dropdown
             size="small"
             placeholder="Escala salarial: todas"
-            value={filterGrupo || 'Todos los grupos'}
+            value={filterGrupo || 'Todas las escalas'}
             selectedOptions={[filterGrupo || '__all']}
             onOptionSelect={(_, d) =>
               setFilterGrupo(d.optionValue === '__all' ? '' : String(d.optionValue ?? ''))
             }
             style={{ minWidth: '130px' }}
           >
-            <Option value="__all">Todos los grupos</Option>
+            <Option value="__all">Todas las escalas</Option>
             {scales.map((s) => (
               <Option key={s.grupo} value={s.grupo}>
                 {s.grupo}

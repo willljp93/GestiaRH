@@ -9,7 +9,7 @@ members = [
 version = "0.5.0"
 edition = "2021"
 license = "MIT"
-authors = ["RH Salud Tauri Contributors"]
+authors = ["GestiaRH Contributors"]
 
 [workspace.dependencies]
 serde = { version = "1.0", features = ["derive"] }
