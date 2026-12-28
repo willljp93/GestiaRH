@@ -267,8 +267,8 @@ async function captureTheme(browser, theme, results) {
 
     // 6. Importador Excel (asistente de 5 pasos con análisis de ejemplo)
     await page.getByRole('button', { name: 'Administración', exact: true }).click();
-    await page.getByRole('button', { name: 'Datos', exact: true }).waitFor();
-    await page.getByRole('button', { name: 'Importar / Exportar', exact: true }).click();
+    await page.getByText('Datos', { exact: true }).first().waitFor();
+    await page.getByText('Importar / Exportar', { exact: true }).first().click();
     await page.getByRole('button', { name: 'Abrir Asistente de Importación Excel', exact: true }).click();
     await page.getByRole('dialog').waitFor();
     await page.getByText('FEBRERO_2025_EJEMPLO.xlsx').waitFor();
@@ -290,7 +290,7 @@ async function captureTheme(browser, theme, results) {
 
     // 9. Administración / Catálogos
     await page.getByRole('button', { name: 'Administración', exact: true }).click();
-    await page.getByRole('button', { name: 'Catálogos', exact: true }).click();
+    await page.getByText('Catálogos', { exact: true }).first().click();
     await page.getByText(/Plazas aprobadas por Área y Cargo/i).waitFor();
     await page.waitForTimeout(450);
     await saveShot(page, theme.folder, '09-administracion-catalogos.png', results);
