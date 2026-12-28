@@ -9,7 +9,7 @@ use uuid::Uuid;
 use crate::error::{RhError, RhResult};
 use crate::models::{BackupInfo, RestoreBackupResult, ESTAMENTOS};
 
-pub const CURRENT_SCHEMA_VERSION: i64 = 10;
+pub const CURRENT_SCHEMA_VERSION: i64 = 11;
 
 const CORE_TABLES: &[&str] = &[
     "users",
@@ -862,6 +862,114 @@ pub fn run_migrations(conn: &Connection) -> RhResult<()> {
         tx.commit()?;
     }
 
+    if current < 11 {
+        let tx = conn.unchecked_transaction()?;
+        if has_table(&tx, "workers")? {
+            tx.execute_batch(
+                "DROP INDEX IF EXISTS idx_workers_month_ci_plaza;
+                 CREATE UNIQUE INDEX IF NOT EXISTS idx_workers_month_ci_plaza_area
+                 ON workers(month_id, ci, plaza, estamento) WHERE trim(ci) <> '';",
+            )?;
+        }
+
+        tx.execute_batch(
+            "CREATE TABLE IF NOT EXISTS vacaciones_planes (
+                id TEXT PRIMARY KEY,
+                year INTEGER NOT NULL,
+                ci TEXT NOT NULL,
+                nombre TEXT NOT NULL DEFAULT '',
+                area TEXT NOT NULL DEFAULT '',
+                mes_1 INTEGER NOT NULL CHECK(mes_1 BETWEEN 1 AND 12),
+                quincena_1 INTEGER NOT NULL CHECK(quincena_1 IN (1, 2)),
+                mes_2 INTEGER NOT NULL CHECK(mes_2 BETWEEN 1 AND 12),
+                quincena_2 INTEGER NOT NULL CHECK(quincena_2 IN (1, 2)),
+                notas TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                UNIQUE(year, ci)
+            );
+            CREATE INDEX IF NOT EXISTS idx_vacaciones_planes_year ON vacaciones_planes(year);
+            CREATE INDEX IF NOT EXISTS idx_vacaciones_planes_ci ON vacaciones_planes(ci);",
+        )?;
+
+        if has_table(&tx, "vacaciones")? {
+            tx.execute_batch(
+                "CREATE TABLE vacaciones_v11 (
+                    id TEXT PRIMARY KEY,
+                    ci TEXT NOT NULL,
+                    nombre TEXT NOT NULL DEFAULT '',
+                    area TEXT NOT NULL DEFAULT '',
+                    fecha_inicio TEXT NOT NULL,
+                    fecha_fin TEXT NOT NULL DEFAULT '',
+                    dias INTEGER NOT NULL CHECK(dias BETWEEN 1 AND 60),
+                    estado TEXT NOT NULL DEFAULT 'Solicitado' CHECK(estado IN ('Solicitado','Aprobado','Disfrutado','Pospuesto')),
+                    motivo TEXT NOT NULL DEFAULT '',
+                    plan_id TEXT,
+                    periodo_num INTEGER,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+                INSERT INTO vacaciones_v11 (
+                    id, ci, nombre, area, fecha_inicio, fecha_fin, dias, estado, motivo,
+                    plan_id, periodo_num, created_at, updated_at
+                )
+                SELECT id, ci, nombre, area, fecha_inicio, '', dias, estado, motivo,
+                       NULL, NULL, created_at, updated_at
+                FROM vacaciones;
+                DROP TABLE vacaciones;
+                ALTER TABLE vacaciones_v11 RENAME TO vacaciones;
+                CREATE INDEX IF NOT EXISTS idx_vacaciones_ci ON vacaciones(ci);
+                CREATE INDEX IF NOT EXISTS idx_vacaciones_inicio ON vacaciones(fecha_inicio);",
+            )?;
+        } else {
+            tx.execute_batch(
+                "CREATE TABLE IF NOT EXISTS vacaciones (
+                    id TEXT PRIMARY KEY,
+                    ci TEXT NOT NULL,
+                    nombre TEXT NOT NULL DEFAULT '',
+                    area TEXT NOT NULL DEFAULT '',
+                    fecha_inicio TEXT NOT NULL,
+                    fecha_fin TEXT NOT NULL DEFAULT '',
+                    dias INTEGER NOT NULL CHECK(dias BETWEEN 1 AND 60),
+                    estado TEXT NOT NULL DEFAULT 'Solicitado' CHECK(estado IN ('Solicitado','Aprobado','Disfrutado','Pospuesto')),
+                    motivo TEXT NOT NULL DEFAULT '',
+                    plan_id TEXT,
+                    periodo_num INTEGER,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_vacaciones_ci ON vacaciones(ci);
+                CREATE INDEX IF NOT EXISTS idx_vacaciones_inicio ON vacaciones(fecha_inicio);",
+            )?;
+        }
+
+        if has_table(&tx, "schema_columns")? {
+            tx.execute(
+                "UPDATE schema_columns
+                 SET label = 'Situación laboral'
+                 WHERE key = 'vinculo' AND label IN ('Vínculo', 'Vínculo laboral')",
+                [],
+            )?;
+        }
+        if has_table(&tx, "dashboard_widgets")? {
+            tx.execute(
+                "UPDATE dashboard_widgets
+                 SET title = 'Composición por situación laboral'
+                 WHERE id = 'chart-vin' AND title = 'Composición por vínculo'",
+                [],
+            )?;
+        }
+
+        let description =
+            "GestiaRH: pluriempleo entre áreas, plan anual de vacaciones por quincenas y Situación laboral v11";
+        let applied_at = Utc::now().to_rfc3339();
+        tx.execute(
+            "INSERT INTO schema_migrations (version, description, applied_at) VALUES (?1, ?2, ?3)",
+            params![11_i64, description, applied_at],
+        )?;
+        tx.commit()?;
+    }
+
     Ok(())
 }
 
@@ -1100,7 +1208,7 @@ fn seed_v2_metadata(conn: &Connection) -> RhResult<()> {
             (
                 "chart-vin",
                 "chart",
-                "Composición por vínculo",
+                "Composición por situación laboral",
                 "Cantidad de plazas",
                 "count",
                 "ci",
@@ -1240,7 +1348,7 @@ fn seed_default_schema_and_catalogs(conn: &Connection) -> RhResult<()> {
         },
         BaseColumnSeed {
             key: "vinculo",
-            label: "Vínculo",
+            label: "Situación laboral",
             field_type: "catalog",
             note: "Plantilla / Pluriempleo / Contrato Determinado",
             sort_order: 58,

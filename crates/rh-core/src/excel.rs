@@ -1042,7 +1042,7 @@ fn friendly_catalog_labels(cat_key: &str) -> (&'static str, &'static str) {
         "estamentos" => ("Área", "Áreas"),
         "categorias" => ("Categoría", "Categorías"),
         "grupos" => ("Escala salarial", "Escala salarial"),
-        "vinculos" => ("Vínculo laboral", "Vínculos laborales"),
+        "vinculos" => ("Situación laboral", "Situación laboral"),
         "cargos" => ("Cargo", "Cargos"),
         "plazas" => ("Plaza", "Plazas"),
         _ => ("Valor", "Valores"),

@@ -182,7 +182,7 @@ const EXTRA_CORE_OVERRIDE_KEYS = [
   { key: 'plaza', label: 'Plaza' },
   { key: 'estamento', label: 'Área' },
   { key: 'es_cuadro', label: 'Es Cuadro' },
-  { key: 'vinculo', label: 'Vínculo' },
+  { key: 'vinculo', label: 'Situación laboral' },
   { key: 'certificado_medico', label: 'Cert. Médico' },
   { key: 'licencia_maternidad', label: 'Lic. Maternidad' },
   { key: '__plaza_ocupada', label: 'Plaza cubierta' },
@@ -260,7 +260,7 @@ function friendlyFieldLabel(key?: string | null): string {
     ci: 'Carné de identidad',
     plaza: 'Plaza',
     cargo: 'Cargo',
-    vinculo: 'Vínculo laboral',
+    vinculo: 'Situación laboral',
     sal_escala: 'Salario escala',
     antiguedad: 'Antigüedad',
     cond_laborables: 'Condiciones laborables',
@@ -1132,7 +1132,7 @@ export function ExcelImportWizardModal({
                       onChange={(_, d) => setOptions((o) => ({ ...o, importMonth: Boolean(d.checked) }))}
                     />
                     <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
-                      Importa personas, plazas vacantes, vínculos, salarios y asigna ID de tarjeta consecutivo del año.
+                      Importa personas, plazas vacantes, situación laboral, salarios y asigna ID de tarjeta consecutivo del año.
                     </Text>
                   </Card>
 

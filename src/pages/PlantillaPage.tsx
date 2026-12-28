@@ -10,7 +10,6 @@ import {
   DialogContent,
   DialogSurface,
   DialogTitle,
-  Divider,
   Dropdown,
   Field,
   makeStyles,
@@ -119,7 +118,7 @@ const GROUP_BY_OPTIONS = [
   { value: 'grupo', label: 'Agrupar: Escala salarial' },
   { value: 'cargo', label: 'Agrupar: Cargo' },
   { value: 'plaza', label: 'Agrupar: Plaza' },
-  { value: 'vinculo', label: 'Agrupar: Vínculo' },
+  { value: 'vinculo', label: 'Agrupar: Situación laboral' },
   { value: 'none', label: 'Sin agrupar' },
 ];
 
@@ -129,7 +128,7 @@ const HEADER_TOOLTIPS: Record<string, string> = {
   categoria: 'Categoría ocupacional (pase el cursor por cada fila para ver el código)',
   grupo: 'Escala salarial (pase el cursor por cada fila para ver el número romano)',
   estamento: 'Área o departamento al que pertenece la plaza',
-  vinculo: 'Tipo de relación laboral (Plantilla, Pluriempleo, Contrato o Misión)',
+  vinculo: 'Situación laboral del trabajador (Plantilla, Pluriempleo, Contrato Determinado, Misión, Cert. médico o Lic. maternidad)',
   sal_escala: 'Salario escala básico mensual en pesos cubanos (CUP)',
   sal_cargo: 'Salario por el cargo desempeñado (CUP)',
   antiguedad: 'Pago adicional por años de servicio (CUP)',
@@ -145,8 +144,20 @@ const HEADER_TOOLTIPS: Record<string, string> = {
 };
 
 const ALT_NAME_COLUMNS = [
-  { key: 'estamento', label: 'Área', catalogKey: 'estamentos' as const },
-  { key: 'vinculo', label: 'Vínculo', catalogKey: 'vinculos' as const },
+  { key: 'categoria', label: 'Categorías', catalogKey: 'categorias' as const },
+  { key: 'grupo', label: 'Escala salarial', catalogKey: 'grupos' as const },
+  { key: 'vinculo', label: 'Situación laboral', catalogKey: 'vinculos' as const },
+  { key: 'cargo', label: 'Cargos', catalogKey: 'cargos' as const },
+  { key: 'plaza', label: 'Plaza', catalogKey: 'plazas' as const },
+];
+
+const BUILTIN_SITUACIONES = [
+  'Plantilla',
+  'Pluriempleo',
+  'Contrato Determinado',
+  'Misión',
+  'Cert. médico',
+  'Lic. maternidad',
 ];
 
 const INDICATOR_COLOR: Record<
@@ -249,6 +260,10 @@ export function PlantillaPage() {
       pinnedColumns: (rawPrefs?.pinnedColumns ?? 2) as 0 | 1 | 2,
       showAltNamesByColumn: {
         categoria: true,
+        grupo: true,
+        vinculo: true,
+        cargo: true,
+        plaza: true,
         ...(rawPrefs?.showAltNamesByColumn ?? {}),
       },
       indicatorDisplay: {
@@ -299,6 +314,15 @@ export function PlantillaPage() {
   const [reclassifyOpen, setReclassifyOpen] = useState(false);
   const [reclassifyArea, setReclassifyArea] = useState('');
   const [reclassifyBusy, setReclassifyBusy] = useState(false);
+  const [dismissedUnclassifiedMonths, setDismissedUnclassifiedMonths] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem('gestiarh_dismissed_unclassified_months');
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? (parsed as string[]) : [];
+    } catch {
+      return [];
+    }
+  });
 
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
 
@@ -455,10 +479,24 @@ export function PlantillaPage() {
     () => catalogs.filter((c) => c.catalogKey === 'grupos' && c.active),
     [catalogs]
   );
-  const vinculoCatalogOpts = useMemo(
-    () => catalogs.filter((c) => c.catalogKey === 'vinculos' && c.active),
-    [catalogs]
-  );
+  const vinculoCatalogOpts = useMemo(() => {
+    const seen = new Set<string>();
+    const list: string[] = [];
+    for (const s of BUILTIN_SITUACIONES) {
+      if (!seen.has(s.toLowerCase())) {
+        seen.add(s.toLowerCase());
+        list.push(s);
+      }
+    }
+    for (const c of catalogs.filter((x) => x.catalogKey === 'vinculos' && x.active)) {
+      const lbl = c.label.trim();
+      if (lbl && !seen.has(lbl.toLowerCase())) {
+        seen.add(lbl.toLowerCase());
+        list.push(lbl);
+      }
+    }
+    return list;
+  }, [catalogs]);
 
   // Búsqueda rápida de catálogos para tooltips y nombres alternativos
   const catalogLookup = useMemo(() => {
@@ -557,11 +595,27 @@ export function PlantillaPage() {
           },
         });
       } else if (col.key === 'cargo') {
+        const useName = prefs.showAltNamesByColumn.cargo !== false;
         baseCols.push({
           id: 'cargo',
           accessorKey: 'cargo',
           header: col.label,
           meta: { label: col.label, defaultWidth: col.width, isCargo: true } satisfies DataTableColumnMeta,
+          cell: ({ row }) => {
+            const raw = row.original.cargo || '';
+            const item = catalogLookup.get(`cargos:${raw.trim().toUpperCase()}`);
+            const display = useName
+              ? item?.altName?.trim() || item?.label?.trim() || raw
+              : item?.code?.trim() || raw;
+            const tip = item ? `${item.code ? `${item.code} — ` : ''}${item.label}` : raw;
+            return (
+              <Tooltip content={tip || 'Sin cargo'} relationship="description">
+                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  {display || '—'}
+                </span>
+              </Tooltip>
+            );
+          },
         });
       } else if (col.key === 'ci') {
         baseCols.push({
@@ -590,6 +644,7 @@ export function PlantillaPage() {
           },
         });
       } else if (col.key === 'categoria') {
+        const useName = prefs.showAltNamesByColumn.categoria !== false;
         baseCols.push({
           id: 'categoria',
           accessorKey: 'categoria',
@@ -604,19 +659,21 @@ export function PlantillaPage() {
             const code = row.original.categoria || '';
             const item = catalogLookup.get(`categorias:${code.trim().toUpperCase()}`);
             const fullName = item?.altName?.trim() || item?.label?.trim() || code;
+            const display = useName ? fullName : item?.code?.trim() || code;
             const tooltip = item
               ? `${code} — ${fullName}${item.description ? ` (${item.description})` : ''}`
               : code || 'Sin categoría';
             return (
               <Tooltip content={tooltip} relationship="description">
                 <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  {fullName || '—'}
+                  {display || '—'}
                 </span>
               </Tooltip>
             );
           },
         });
       } else if (col.key === 'grupo') {
+        const useName = prefs.showAltNamesByColumn.grupo !== false;
         baseCols.push({
           id: 'grupo',
           accessorKey: 'grupo',
@@ -631,9 +688,10 @@ export function PlantillaPage() {
             const code = row.original.grupo || '';
             const item = catalogLookup.get(`grupos:${code.trim().toUpperCase()}`);
             const num = romanToInt(code);
-            const display = num ? `Grupo ${num}` : item?.altName?.trim() || code || '—';
+            const fullName = num ? `Grupo ${num}` : item?.altName?.trim() || code;
+            const display = useName ? fullName || '—' : item?.code?.trim() || code || '—';
             const tooltipParts: string[] = [];
-            if (code) tooltipParts.push(num ? `Romano: ${code} (${num})` : code);
+            if (code) tooltipParts.push(num ? `${fullName} · Romano: ${code}` : code);
             if (item?.description) tooltipParts.push(item.description);
             const tooltip = tooltipParts.join(' — ') || 'Sin escala asignada';
             return (
@@ -646,16 +704,16 @@ export function PlantillaPage() {
           },
         });
       } else if (col.key === 'estamento' || col.key === 'vinculo') {
-        const displayLabel = col.key === 'estamento' ? 'Área' : col.label;
+        const displayLabel = col.key === 'estamento' ? 'Área' : 'Situación laboral';
         const catalogKey = col.key === 'estamento' ? 'estamentos' : 'vinculos';
-        const useAlt = Boolean(prefs.showAltNamesByColumn[col.key]);
+        const useName = prefs.showAltNamesByColumn[col.key] !== false;
         baseCols.push({
           id: col.key,
           accessorKey: col.key,
           header: displayLabel,
           meta: {
             label: displayLabel,
-            defaultWidth: col.width,
+            defaultWidth: col.key === 'vinculo' ? Math.max(col.width || 130, 150) : col.width,
             align: 'left',
             tooltip: HEADER_TOOLTIPS[col.key],
           } satisfies DataTableColumnMeta,
@@ -663,11 +721,11 @@ export function PlantillaPage() {
             const raw = String(row.original[col.key as 'estamento' | 'vinculo'] ?? '');
             const item = catalogLookup.get(`${catalogKey}:${raw.trim().toUpperCase()}`);
             const alt = item?.altName?.trim();
-            const display = useAlt && alt ? alt : raw || '—';
-            if (item?.description || alt) {
+            const display = useName ? alt || item?.label?.trim() || raw || '—' : item?.code?.trim() || raw || '—';
+            if (item?.description || alt || item?.code) {
               const tip = item?.description
                 ? `${raw}${alt ? ` (${alt})` : ''} — ${item.description}`
-                : `${raw} (${alt})`;
+                : `${item?.code ? `${item.code} — ` : ''}${alt || raw}`;
               return (
                 <Tooltip content={tip} relationship="description">
                   <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
@@ -684,6 +742,7 @@ export function PlantillaPage() {
           },
         });
       } else if (col.key === 'plaza') {
+        const useName = prefs.showAltNamesByColumn.plaza !== false;
         baseCols.push({
           id: 'plaza',
           accessorKey: 'plaza',
@@ -693,6 +752,21 @@ export function PlantillaPage() {
             defaultWidth: col.width,
             align: 'left',
           } satisfies DataTableColumnMeta,
+          cell: ({ row }) => {
+            const raw = row.original.plaza || '';
+            const item = catalogLookup.get(`plazas:${raw.trim().toUpperCase()}`);
+            const display = useName
+              ? item?.altName?.trim() || item?.label?.trim() || raw
+              : item?.code?.trim() || raw;
+            const tip = item ? `${item.code ? `${item.code} — ` : ''}${item.label}` : raw;
+            return (
+              <Tooltip content={tip || 'Sin plaza'} relationship="description">
+                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  {display || '—'}
+                </span>
+              </Tooltip>
+            );
+          },
         });
       } else if (col.key === 'total_calculado') {
         baseCols.push({
@@ -961,7 +1035,7 @@ export function PlantillaPage() {
         </MessageBar>
       )}
 
-      {unclassifiedWorkers.length > 0 && (
+      {unclassifiedWorkers.length > 0 && !dismissedUnclassifiedMonths.includes(currentMonthId) && (
         <MessageBar intent="warning">
           <MessageBarBody>
             Quedan <strong>{unclassifiedWorkers.length}</strong>{' '}
@@ -970,8 +1044,27 @@ export function PlantillaPage() {
               ? ' Puede moverlas en grupo a un área real o volver a importar su libro en modo Fusionar.'
               : ' Pida al administrador que las reubique en un área real.'}
           </MessageBarBody>
-          {canMutate && (
-            <MessageBarActions>
+          <MessageBarActions
+            containerAction={
+              <Button
+                size="small"
+                appearance="subtle"
+                aria-label="Ocultar aviso en este mes"
+                onClick={() => {
+                  const next = Array.from(new Set([...dismissedUnclassifiedMonths, currentMonthId]));
+                  setDismissedUnclassifiedMonths(next);
+                  try {
+                    localStorage.setItem('gestiarh_dismissed_unclassified_months', JSON.stringify(next));
+                  } catch {
+                    // Ignorar si el almacenamiento local no está disponible.
+                  }
+                }}
+              >
+                Ocultar
+              </Button>
+            }
+          >
+            {canMutate && (
               <Button
                 size="small"
                 appearance="primary"
@@ -982,8 +1075,8 @@ export function PlantillaPage() {
               >
                 Reclasificar en grupo
               </Button>
-            </MessageBarActions>
-          )}
+            )}
+          </MessageBarActions>
         </MessageBar>
       )}
 
@@ -1053,23 +1146,23 @@ export function PlantillaPage() {
           <div className={styles.inlineFilters}>
             <Dropdown
               size="small"
-              aria-label="Filtrar por grupo"
+              aria-label="Filtrar por escala salarial"
               value={filterGrupo ? `Escala: ${filterGrupo}` : 'Escala salarial'}
               selectedOptions={[filterGrupo || '__all']}
               onOptionSelect={(_, d) => {
                 setFilterGrupo(d.optionValue === '__all' ? '' : String(d.optionValue ?? ''));
                 setPage(1);
               }}
-              style={{ minWidth: '150px', width: '150px' }}
+              style={{ minWidth: '132px', width: 'auto' }}
             >
               <Option value="__all">Todas las escalas</Option>
               {grupoCatalogOpts.map((g) => (
                 <Option
                   key={g.id}
                   value={g.code}
-                  text={`${g.code}${romanToInt(g.code) ? ` (${romanToInt(g.code)})` : ''}`}
+                  text={`${g.code}${romanToInt(g.code) ? ` (Grupo ${romanToInt(g.code)})` : ''}`}
                 >
-                  {g.code}{romanToInt(g.code) ? ` (${romanToInt(g.code)})` : ''}
+                  {g.code}{romanToInt(g.code) ? ` (Grupo ${romanToInt(g.code)})` : ''}
                 </Option>
               ))}
             </Dropdown>
@@ -1083,7 +1176,7 @@ export function PlantillaPage() {
                 setFilterCategoria(d.optionValue === '__all' ? '' : String(d.optionValue ?? ''));
                 setPage(1);
               }}
-              style={{ minWidth: '150px', width: '150px' }}
+              style={{ minWidth: '112px', width: 'auto' }}
             >
               <Option value="__all">Todas las categorías</Option>
               {categoriaCatalogOpts.map((c) => (
@@ -1102,7 +1195,7 @@ export function PlantillaPage() {
                 setFilterArea(d.optionValue === '__all' ? '' : String(d.optionValue ?? ''));
                 setPage(1);
               }}
-              style={{ minWidth: '112px', maxWidth: '150px' }}
+              style={{ minWidth: '104px', width: 'auto', maxWidth: '220px' }}
             >
               <Option value="__all">Todas las áreas</Option>
               {areaCatalogOpts.map((a) => (
@@ -1114,19 +1207,19 @@ export function PlantillaPage() {
 
             <Dropdown
               size="small"
-              aria-label="Filtrar por vínculo"
-              value={filterVinculo || 'Vínculo'}
+              aria-label="Filtrar por situación laboral"
+              value={filterVinculo || 'Situación laboral'}
               selectedOptions={[filterVinculo || '__all']}
               onOptionSelect={(_, d) => {
                 setFilterVinculo(d.optionValue === '__all' ? '' : String(d.optionValue ?? ''));
                 setPage(1);
               }}
-              style={{ minWidth: '105px', maxWidth: '140px' }}
+              style={{ minWidth: '148px', width: 'auto', maxWidth: '220px' }}
             >
-              <Option value="__all">Todos los vínculos</Option>
+              <Option value="__all">Todas las situaciones</Option>
               {vinculoCatalogOpts.map((v) => (
-                <Option key={v.id} value={v.label}>
-                  {v.label}
+                <Option key={v} value={v}>
+                  {v}
                 </Option>
               ))}
             </Dropdown>
@@ -1146,7 +1239,7 @@ export function PlantillaPage() {
                 setFilterVacante((d.optionValue as 'all' | 'vacante' | 'cubierta') || 'all');
                 setPage(1);
               }}
-              style={{ minWidth: '102px', width: '102px' }}
+              style={{ minWidth: '108px', width: 'auto' }}
             >
               <Option value="all">Todas las plazas</Option>
               <Option value="cubierta">Solo cubiertas</Option>
@@ -1189,95 +1282,175 @@ export function PlantillaPage() {
         cargoMode={prefs.cargoMode}
         onCargoModeChange={(mode) => updateTablePrefs('plantilla', { cargoMode: mode })}
         settingsPopoverExtra={
-          <>
-            <Text weight="semibold" size={300}>
-              Opciones de Plantilla
-            </Text>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(240px,1fr))', gap: '4px 16px' }}>
-            <Switch
-              checked={prefs.showVacantes}
-              label="Mostrar plazas vacantes (en gris)"
-              onChange={(_, d) => {
-                setPage(1);
-                updateTablePrefs('plantilla', { showVacantes: d.checked });
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+            <div
+              style={{
+                padding: '12px',
+                borderRadius: '8px',
+                backgroundColor: tokens.colorNeutralBackground2,
+                border: `1px solid ${tokens.colorNeutralStroke2}`,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '8px',
               }}
-            />
-            <Switch
-              checked={prefs.groupCuadrosAsArea}
-              label="Agrupar Cuadros aparte del Área"
-              onChange={(_, d) => {
-                setPage(1);
-                updateTablePrefs('plantilla', { groupCuadrosAsArea: d.checked });
+            >
+              <Text weight="semibold" size={300}>
+                Visualización general
+              </Text>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(230px,1fr))', gap: '4px 16px' }}>
+                <Switch
+                  checked={prefs.showVacantes}
+                  label="Mostrar plazas vacantes (en gris)"
+                  onChange={(_, d) => {
+                    setPage(1);
+                    updateTablePrefs('plantilla', { showVacantes: d.checked });
+                  }}
+                />
+                <Switch
+                  checked={prefs.groupCuadrosAsArea}
+                  label="Agrupar Cuadros aparte del Área"
+                  onChange={(_, d) => {
+                    setPage(1);
+                    updateTablePrefs('plantilla', { groupCuadrosAsArea: d.checked });
+                  }}
+                />
+                <Switch
+                  checked={zebraRows}
+                  label="Filas alternadas (color suave)"
+                  onChange={(_, d) => setZebraRows(d.checked)}
+                />
+              </div>
+              <Text size={100} style={{ color: tokens.colorNeutralForeground3 }}>
+                Consejo: para inmovilizar columnas al desplazarse, use la tachuela en «Columnas y alineación».
+              </Text>
+            </div>
+
+            <div
+              style={{
+                padding: '12px',
+                borderRadius: '8px',
+                backgroundColor: tokens.colorNeutralBackground2,
+                border: `1px solid ${tokens.colorNeutralStroke2}`,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '8px',
               }}
-            />
-            <Switch
-              checked={zebraRows}
-              label="Filas alternadas (color suave)"
-              onChange={(_, d) => setZebraRows(d.checked)}
-            />
-            <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>Fije columnas con la tachuela en «Columnas y alineación».</Text>
-            </div>
-            <Divider />
-            <Text weight="semibold" size={200} style={{ color: tokens.colorNeutralForeground3 }}>
-              Mostrar nombre completo en vez del código
-            </Text>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(240px,1fr))', gap: '2px 16px' }}>
-            {ALT_NAME_COLUMNS.map((ac) => (
-              <Switch
-                key={ac.key}
-                checked={Boolean(prefs.showAltNamesByColumn[ac.key])}
-                label={`Usar nombre completo en ${ac.label}`}
-                onChange={(_, d) =>
-                  updateTablePrefs('plantilla', {
-                    showAltNamesByColumn: {
-                      ...prefs.showAltNamesByColumn,
-                      [ac.key]: d.checked,
-                    },
-                  })
-                }
-              />
-            ))}
-            </div>
-            <Divider />
-            <Text weight="semibold" size={200} style={{ color: tokens.colorNeutralForeground3 }}>
-              Indicadores (Etiqueta · Columna · Oculto)
-            </Text>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(300px,1fr))', gap: '2px 20px' }}>
-            {INDICATOR_META.map((ind) => {
-              const mode = prefs.indicatorDisplay[ind.key];
-              return (
-                <div key={ind.key} className={styles.indicatorRow}>
-                  <Text size={200} style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                    {ind.shortLabel}
-                  </Text>
-                  <div className={styles.indicatorModeBtns}>
-                    <Button
-                      size="small"
-                      appearance={mode === 'tag' ? 'primary' : 'subtle'} aria-pressed={mode === 'tag'}
-                      onClick={() => setIndicatorMode(ind.key, 'tag')}
+            >
+              <div>
+                <Text weight="semibold" size={300} style={{ display: 'block' }}>
+                  Alternar código / nombre
+                </Text>
+                <Text size={100} style={{ color: tokens.colorNeutralForeground3 }}>
+                  Elija si cada columna muestra el nombre completo o el código corto.
+                </Text>
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(240px,1fr))', gap: '8px 16px' }}>
+                {ALT_NAME_COLUMNS.map((ac) => {
+                  const showName = prefs.showAltNamesByColumn[ac.key] !== false;
+                  return (
+                    <div
+                      key={ac.key}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: '8px',
+                        padding: '4px 8px',
+                        borderRadius: '6px',
+                        backgroundColor: tokens.colorNeutralBackground1,
+                        border: `1px solid ${tokens.colorNeutralStroke2}`,
+                      }}
                     >
-                      Etiqueta
-                    </Button>
-                    <Button
-                      size="small"
-                      appearance={mode === 'column' ? 'primary' : 'subtle'} aria-pressed={mode === 'column'}
-                      onClick={() => setIndicatorMode(ind.key, 'column')}
-                    >
-                      Col
-                    </Button>
-                    <Button
-                      size="small"
-                      appearance={mode === 'hidden' ? 'primary' : 'subtle'} aria-pressed={mode === 'hidden'}
-                      onClick={() => setIndicatorMode(ind.key, 'hidden')}
-                    >
-                      Oculto
-                    </Button>
-                  </div>
-                </div>
-              );
-            })}
+                      <Text size={200} weight="medium">{ac.label}</Text>
+                      <div style={{ display: 'inline-flex', gap: '4px' }}>
+                        <Button
+                          size="small"
+                          appearance={!showName ? 'primary' : 'subtle'}
+                          aria-pressed={!showName}
+                          onClick={() =>
+                            updateTablePrefs('plantilla', {
+                              showAltNamesByColumn: {
+                                ...prefs.showAltNamesByColumn,
+                                [ac.key]: false,
+                              },
+                            })
+                          }
+                        >
+                          Código
+                        </Button>
+                        <Button
+                          size="small"
+                          appearance={showName ? 'primary' : 'subtle'}
+                          aria-pressed={showName}
+                          onClick={() =>
+                            updateTablePrefs('plantilla', {
+                              showAltNamesByColumn: {
+                                ...prefs.showAltNamesByColumn,
+                                [ac.key]: true,
+                              },
+                            })
+                          }
+                        >
+                          Nombre
+                        </Button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
-          </>
+
+            <div
+              style={{
+                padding: '12px',
+                borderRadius: '8px',
+                backgroundColor: tokens.colorNeutralBackground2,
+                border: `1px solid ${tokens.colorNeutralStroke2}`,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '8px',
+              }}
+            >
+              <Text weight="semibold" size={300}>
+                Indicadores (Etiqueta · Columna · Oculto)
+              </Text>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(280px,1fr))', gap: '4px 16px' }}>
+                {INDICATOR_META.map((ind) => {
+                  const mode = prefs.indicatorDisplay[ind.key];
+                  return (
+                    <div key={ind.key} className={styles.indicatorRow}>
+                      <Text size={200} style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {ind.shortLabel}
+                      </Text>
+                      <div className={styles.indicatorModeBtns}>
+                        <Button
+                          size="small"
+                          appearance={mode === 'tag' ? 'primary' : 'subtle'} aria-pressed={mode === 'tag'}
+                          onClick={() => setIndicatorMode(ind.key, 'tag')}
+                        >
+                          Etiqueta
+                        </Button>
+                        <Button
+                          size="small"
+                          appearance={mode === 'column' ? 'primary' : 'subtle'} aria-pressed={mode === 'column'}
+                          onClick={() => setIndicatorMode(ind.key, 'column')}
+                        >
+                          Col
+                        </Button>
+                        <Button
+                          size="small"
+                          appearance={mode === 'hidden' ? 'primary' : 'subtle'} aria-pressed={mode === 'hidden'}
+                          onClick={() => setIndicatorMode(ind.key, 'hidden')}
+                        >
+                          Oculto
+                        </Button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
         }
         enableSelection={canMutate}
         selectedIds={selectedIds}

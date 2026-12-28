@@ -187,11 +187,39 @@ export function WorkerCardModal({
     }))
     .filter((line) => line.cents !== 0);
 
-  const handleDownloadPng = () => {
+  const handleDownloadPng = async () => {
     const W = 720;
-    const baseHeight = 420;
-    const salaryHeight = includeSalary ? 64 + Math.max(1, salaryLines.length) * 26 : 0;
-    const H = baseHeight + salaryHeight;
+    const fields: Array<[string, string]> = [
+      ['Carné de identidad', worker.ci || '—'],
+      ['Área', worker.estamento || '—'],
+      ['Categoría', categoriaDisplay],
+      ['Escala salarial', grupoDisplay],
+      ['Plaza', worker.plaza || '—'],
+      ['Situación laboral', worker.vinculo || '—'],
+    ];
+
+    const fieldStartY = 286;
+    const rowStep = 50;
+    const fieldRows = Math.ceil(fields.length / 2);
+    const fieldsBottomY = fieldStartY + (fieldRows - 1) * rowStep + 26;
+    const salaryTopY = fieldsBottomY + 22;
+    const salaryBoxHeight = includeSalary ? 56 + Math.max(1, salaryLines.length) * 26 + 34 : 0;
+    const H = includeSalary ? salaryTopY + salaryBoxHeight + 48 : fieldsBottomY + 56;
+
+    // Carga previa de la foto (si existe) para dibujarla nítida dentro del avatar circular.
+    let loadedPhoto: HTMLImageElement | null = null;
+    if (worker.photoData) {
+      try {
+        loadedPhoto = await new Promise<HTMLImageElement>((resolve, reject) => {
+          const img = new Image();
+          img.onload = () => resolve(img);
+          img.onerror = () => reject(new Error('photo load failed'));
+          img.src = worker.photoData!;
+        });
+      } catch {
+        loadedPhoto = null;
+      }
+    }
 
     const canvas = document.createElement('canvas');
     canvas.width = W;
@@ -199,7 +227,7 @@ export function WorkerCardModal({
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    // Fondo blanco limpio
+    // Fondo limpio
     ctx.fillStyle = '#f8fafc';
     ctx.fillRect(0, 0, W, H);
 
@@ -234,22 +262,34 @@ export function WorkerCardModal({
     ctx.fillText(cardTag, W - 52, 78);
     ctx.textAlign = 'left';
 
-    // Avatar circular con iniciales
+    // Avatar circular con foto real o iniciales
+    ctx.save();
     ctx.beginPath();
     ctx.arc(98, 186, 46, 0, Math.PI * 2);
     ctx.fillStyle = '#ccfbf1';
     ctx.fill();
+    ctx.clip();
+    if (loadedPhoto) {
+      const side = Math.min(loadedPhoto.width, loadedPhoto.height);
+      const sx = (loadedPhoto.width - side) / 2;
+      const sy = (loadedPhoto.height - side) / 2;
+      ctx.drawImage(loadedPhoto, sx, sy, side, side, 52, 140, 92, 92);
+    } else {
+      ctx.fillStyle = '#0f766e';
+      ctx.font = 'bold 30px "Segoe UI", system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(getInitials(worker.plazaOcupada ? worker.nombre : 'VA'), 98, 188);
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'alphabetic';
+    }
+    ctx.restore();
+
+    ctx.beginPath();
+    ctx.arc(98, 186, 46, 0, Math.PI * 2);
     ctx.lineWidth = 3;
     ctx.strokeStyle = '#0f766e';
     ctx.stroke();
-
-    ctx.fillStyle = '#0f766e';
-    ctx.font = 'bold 30px "Segoe UI", system-ui, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(getInitials(worker.plazaOcupada ? worker.nombre : 'VA'), 98, 188);
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'alphabetic';
 
     // Nombre y cargo
     ctx.fillStyle = '#0f172a';
@@ -268,60 +308,65 @@ export function WorkerCardModal({
     ctx.stroke();
 
     // Datos estructurados
-    const fields: Array<[string, string]> = [
-      ['Carné de identidad', worker.ci || '—'],
-      ['Área', worker.estamento || '—'],
-      ['Categoría', categoriaDisplay],
-      ['Escala salarial', grupoDisplay],
-      ['Plaza', worker.plaza || '—'],
-      ['Vínculo laboral', worker.vinculo || '—'],
-    ];
-
-    let rowY = 286;
+    let rowY = fieldStartY;
     fields.forEach(([label, val], idx) => {
       const colX = idx % 2 === 0 ? 52 : 382;
-      if (idx > 0 && idx % 2 === 0) rowY += 46;
+      if (idx > 0 && idx % 2 === 0) rowY += rowStep;
       ctx.fillStyle = '#64748b';
       ctx.font = '12px "Segoe UI", system-ui, sans-serif';
       ctx.fillText(label.toUpperCase(), colX, rowY);
       ctx.fillStyle = '#0f172a';
       ctx.font = '600 15px "Segoe UI", system-ui, sans-serif';
-      ctx.fillText(val, colX, rowY + 20, 300);
+      ctx.fillText(val, colX, rowY + 21, 300);
     });
 
     // Desglose salarial opcional
     if (includeSalary) {
-      let sy = 408;
+      let sy = salaryTopY;
       ctx.fillStyle = '#f1f5f9';
-      drawRoundedRect(ctx, 52, sy, W - 104, H - sy - 42, 10);
+      drawRoundedRect(ctx, 52, sy, W - 104, salaryBoxHeight, 10);
       ctx.fill();
       ctx.strokeStyle = '#cbd5e1';
       ctx.lineWidth = 1;
       ctx.stroke();
 
-      sy += 24;
+      sy += 26;
       ctx.fillStyle = '#0f766e';
       ctx.font = 'bold 13px "Segoe UI", system-ui, sans-serif';
       ctx.fillText('DESGLOSE SALARIAL (CUP)', 68, sy);
-      sy += 22;
+      sy += 24;
 
-      for (const line of salaryLines) {
-        ctx.fillStyle = '#334155';
+      if (salaryLines.length === 0) {
+        ctx.fillStyle = '#64748b';
         ctx.font = '13px "Segoe UI", system-ui, sans-serif';
-        ctx.fillText(line.label, 68, sy);
-        ctx.textAlign = 'right';
-        ctx.fillStyle = '#0f172a';
-        ctx.font = '600 13px "Segoe UI", system-ui, sans-serif';
-        ctx.fillText(formatCubanCents(line.cents, true), W - 68, sy);
-        ctx.textAlign = 'left';
-        sy += 24;
+        ctx.fillText('Sin partidas salariales distintas de cero', 68, sy);
+        sy += 26;
+      } else {
+        for (const line of salaryLines) {
+          ctx.fillStyle = '#334155';
+          ctx.font = '13px "Segoe UI", system-ui, sans-serif';
+          ctx.fillText(line.label, 68, sy);
+          ctx.textAlign = 'right';
+          ctx.fillStyle = '#0f172a';
+          ctx.font = '600 13px "Segoe UI", system-ui, sans-serif';
+          ctx.fillText(formatCubanCents(line.cents, true), W - 68, sy);
+          ctx.textAlign = 'left';
+          sy += 26;
+        }
       }
+
+      ctx.strokeStyle = '#cbd5e1';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(68, sy - 8);
+      ctx.lineTo(W - 68, sy - 8);
+      ctx.stroke();
 
       ctx.fillStyle = '#0f172a';
       ctx.font = 'bold 15px "Segoe UI", system-ui, sans-serif';
-      ctx.fillText('Total a pagar', 68, sy + 6);
+      ctx.fillText('Total a pagar', 68, sy + 12);
       ctx.textAlign = 'right';
-      ctx.fillText(formatCubanCents(worker.calculatedTotalCents, true), W - 68, sy + 6);
+      ctx.fillText(formatCubanCents(worker.calculatedTotalCents, true), W - 68, sy + 12);
       ctx.textAlign = 'left';
     }
 
@@ -494,7 +539,7 @@ export function WorkerCardModal({
                   </div>
                   <div className={styles.infoItem}>
                     <Text size={100} style={{ color: tokens.colorNeutralForeground3 }}>
-                      Vínculo laboral
+                      Situación laboral
                     </Text>
                     <Text size={300} weight="medium">
                       {worker.vinculo || '—'}

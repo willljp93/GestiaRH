@@ -798,17 +798,6 @@ export function DataTable<T extends { id: string }>({
         <div
           ref={scrollRef}
           className={styles.scrollArea}
-          onWheel={(e) => {
-            const el = scrollRef.current;
-            if (!el || el.scrollWidth <= el.clientWidth) return;
-            if (Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
-            const rect = el.getBoundingClientRect();
-            const overHorizontalBar = e.clientY >= rect.bottom - 18 || e.shiftKey;
-            if (!overHorizontalBar) return;
-            const prev = el.scrollLeft;
-            el.scrollLeft += e.deltaY;
-            if (el.scrollLeft !== prev) e.preventDefault();
-          }}
         >
           <div
             className={styles.headerRow}

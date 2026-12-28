@@ -69,6 +69,7 @@ import type {
   AdminUserSaveInput,
   ApprovedPosition,
   CatalogItem,
+  CatalogUsage,
   ExportScope,
   FieldType,
   SalaryScale,
@@ -164,7 +165,7 @@ const useStyles = makeStyles({
 });
 
 const SECTIONS = [
-  { key: 'catalogos', group: 'Datos', label: 'Catálogos', desc: 'Áreas, plazas, categorías, escala salarial, vínculos y cargos. Edite cada opción con el botón de editar.', icon: <BookOpenRegular fontSize={18} /> },
+  { key: 'catalogos', group: 'Datos', label: 'Catálogos', desc: 'Áreas, plazas, categorías, escala salarial, situación laboral y cargos. Edite cada opción con el botón de editar.', icon: <BookOpenRegular fontSize={18} /> },
   { key: 'escalas', group: 'Datos', label: 'Escalas salariales', desc: 'Importes de la escala salarial editables, con vigencia opcional. Recalculan los meses abiertos sin tocar los cerrados.', icon: <MoneyRegular fontSize={18} /> },
   { key: 'esquema', group: 'Datos', label: 'Esquema fijo', desc: 'Columnas, tipos, orden, visibilidad, origen Excel y suma al total. Columnas base protegidas.', icon: <BoardRegular fontSize={18} /> },
   { key: 'usuarios', group: 'Aplicación', label: 'Usuarios y permisos', desc: 'Cuentas Administrador y Solo lectura, avatares circulares, reseteo de clave y bitácora.', icon: <PeopleRegular fontSize={18} /> },
@@ -177,7 +178,7 @@ const CATALOG_LABELS: Record<CatalogItem['catalogKey'], string> = {
   estamentos: 'Áreas',
   categorias: 'Categorías',
   grupos: 'Escala salarial',
-  vinculos: 'Vínculos laborales',
+  vinculos: 'Situación laboral',
   cargos: 'Cargos',
   plazas: 'Plazas',
 };
@@ -219,8 +220,13 @@ export function AdminPage() {
 
   // --- Catálogos y Plazas aprobadas ---
   const [catFilter, setCatFilter] = useState<CatalogItem['catalogKey']>('estamentos');
+  const [newCatCode, setNewCatCode] = useState('');
   const [newCatLabel, setNewCatLabel] = useState('');
+  const [catAdding, setCatAdding] = useState(false);
   const [catModal, setCatModal] = useState<CatalogItem | null>(null);
+  const [deleteCatTarget, setDeleteCatTarget] = useState<CatalogItem | null>(null);
+  const [deleteCatUsage, setDeleteCatUsage] = useState<CatalogUsage | null>(null);
+  const [deleteCatLoading, setDeleteCatLoading] = useState(false);
   const [approvedYear, setApprovedYear] = useState<number>(() => {
     const activeP = months.find((m) => m.monthId === activeMonthId)?.period;
     const parsed = activeP ? Number.parseInt(activeP.slice(0, 4), 10) : NaN;
@@ -612,55 +618,118 @@ export function AdminPage() {
                 {CATALOG_LABELS[k]}
               </Button>
             ))}
-            <div style={{ marginLeft: 'auto', display: 'flex', gap: '6px' }}>
+            <div style={{ marginLeft: 'auto', display: 'flex', gap: '6px', alignItems: 'center', flexWrap: 'wrap' }}>
+              {(catFilter === 'categorias' || catFilter === 'grupos') && (
+                <Input
+                  size="small"
+                  value={newCatCode}
+                  onChange={(_, d) => setNewCatCode(d.value)}
+                  onInput={(e) => setNewCatCode((e.target as HTMLInputElement).value)}
+                  placeholder={catFilter === 'categorias' ? 'Código (ej. E)…' : 'Romano (ej. XXVI)…'}
+                  style={{ width: '132px' }}
+                  aria-label="Código del nuevo elemento"
+                />
+              )}
               <Input
                 size="small"
                 value={newCatLabel}
                 onChange={(_, d) => setNewCatLabel(d.value)}
+                onInput={(e) => setNewCatLabel((e.target as HTMLInputElement).value)}
+                onKeyDown={async (e) => {
+                  if (e.key === 'Enter' && newCatLabel.trim() && !catAdding) {
+                    e.preventDefault();
+                    const trimmed = newCatLabel.trim();
+                    const code = (newCatCode.trim() || trimmed.slice(0, 6)).toUpperCase();
+                    setCatAdding(true);
+                    try {
+                      await saveCatalog.mutateAsync({
+                        id: '',
+                        catalogKey: catFilter,
+                        code,
+                        label: trimmed,
+                        altName: catFilter === 'categorias' || catFilter === 'grupos' ? trimmed : '',
+                        sortOrder: catRows.length * 10 + 10,
+                        active: true,
+                      });
+                      setNewCatLabel('');
+                      setNewCatCode('');
+                      pushBanner({
+                        intent: 'success',
+                        title: 'Opción añadida',
+                        body: `Se agregó «${trimmed}» a ${CATALOG_LABELS[catFilter]}.`,
+                      });
+                    } catch (err) {
+                      pushBanner({
+                        intent: 'error',
+                        title: 'Error en catálogo',
+                        body: err instanceof Error ? err.message : 'No se pudo guardar.',
+                      });
+                    } finally {
+                      setCatAdding(false);
+                    }
+                  }
+                }}
                 placeholder={
                   catFilter === 'estamentos'
                     ? 'Nueva Área…'
                     : catFilter === 'categorias'
-                      ? 'Nueva categoría…'
+                      ? 'Nombre de categoría…'
                       : catFilter === 'plazas'
                         ? 'Nueva plaza…'
                         : catFilter === 'grupos'
-                          ? 'Nueva escala salarial…'
+                          ? 'Nombre (ej. Grupo 26)…'
                           : catFilter === 'vinculos'
-                            ? 'Nuevo vínculo…'
-                            : catFilter === 'cargos'
-                              ? 'Nuevo cargo…'
-                              : 'Nueva opción…'
+                            ? 'Nueva situación laboral…'
+                            : 'Nuevo cargo…'
                 }
+                aria-label={`Nuevo elemento en ${CATALOG_LABELS[catFilter]}`}
               />
               <Button
                 size="small"
                 appearance="primary"
                 icon={<AddRegular />}
-                disabled={!newCatLabel.trim()}
+                disabled={!newCatLabel.trim() || catAdding}
                 onClick={async () => {
+                  const trimmed = newCatLabel.trim();
+                  if (!trimmed) {
+                    pushBanner({
+                      intent: 'warning',
+                      title: 'Escriba un nombre',
+                      body: `Indique el nombre de la nueva opción para ${CATALOG_LABELS[catFilter]}.`,
+                    });
+                    return;
+                  }
+                  const code = (newCatCode.trim() || trimmed.slice(0, 6)).toUpperCase();
+                  setCatAdding(true);
                   try {
-                    const trimmed = newCatLabel.trim();
                     await saveCatalog.mutateAsync({
                       id: '',
                       catalogKey: catFilter,
-                      code: trimmed.slice(0, 4).toUpperCase(),
+                      code,
                       label: trimmed,
-                      altName: catFilter === 'categorias' ? trimmed : '',
+                      altName: catFilter === 'categorias' || catFilter === 'grupos' ? trimmed : '',
                       sortOrder: catRows.length * 10 + 10,
                       active: true,
                     });
                     setNewCatLabel('');
+                    setNewCatCode('');
+                    pushBanner({
+                      intent: 'success',
+                      title: 'Opción añadida',
+                      body: `Se agregó «${trimmed}» a ${CATALOG_LABELS[catFilter]}.`,
+                    });
                   } catch (err) {
                     pushBanner({
                       intent: 'error',
                       title: 'Error en catálogo',
                       body: err instanceof Error ? err.message : 'No se pudo guardar.',
                     });
+                  } finally {
+                    setCatAdding(false);
                   }
                 }}
               >
-                Añadir
+                {catAdding ? 'Añadiendo…' : 'Añadir'}
               </Button>
             </div>
           </div>
@@ -673,14 +742,16 @@ export function AdminPage() {
             canEdit
             onEditRow={(c) => setCatModal(c)}
             onDeleteRow={async (c) => {
+              setDeleteCatTarget(c);
+              setDeleteCatUsage(null);
+              setDeleteCatLoading(true);
               try {
-                await deleteCatalog.mutateAsync(c.id);
-              } catch (err) {
-                pushBanner({
-                  intent: 'error',
-                  title: 'No se pudo eliminar opción',
-                  body: err instanceof Error ? err.message : 'Error al eliminar del catálogo.',
-                });
+                const usage = await dataAdapter.getCatalogUsage(c.id);
+                setDeleteCatUsage(usage);
+              } catch {
+                setDeleteCatUsage(null);
+              } finally {
+                setDeleteCatLoading(false);
               }
             }}
           />
@@ -1998,6 +2069,94 @@ export function AdminPage() {
           if (userModal) setUserModal({ ...userModal, avatarData: dataUrl });
         }}
       />
+
+      <Dialog
+        open={Boolean(deleteCatTarget)}
+        onOpenChange={(_, d) => {
+          if (!d.open) {
+            setDeleteCatTarget(null);
+            setDeleteCatUsage(null);
+          }
+        }}
+      >
+        <DialogSurface style={{ maxWidth: '460px' }}>
+          {deleteCatTarget && (
+            <DialogBody>
+              <DialogTitle>Confirmar eliminación de opción</DialogTitle>
+              <DialogContent style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                <Text>
+                  ¿Desea eliminar <strong>«{deleteCatTarget.label}»</strong>
+                  {deleteCatTarget.code ? ` (código: ${deleteCatTarget.code})` : ''} del catálogo{' '}
+                  <strong>{CATALOG_LABELS[deleteCatTarget.catalogKey]}</strong>?
+                </Text>
+                {deleteCatLoading ? (
+                  <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
+                    Comprobando si esta opción está en uso…
+                  </Text>
+                ) : deleteCatUsage && (deleteCatUsage.workersCount > 0 || deleteCatUsage.approvedCount > 0) ? (
+                  <MessageBar intent="warning">
+                    <MessageBarBody>
+                      Está en uso por{' '}
+                      <strong>{deleteCatUsage.workersCount}</strong> trabajador(es)
+                      {deleteCatUsage.approvedCount > 0
+                        ? ` y ${deleteCatUsage.approvedCount} definición(es) en Plazas aprobadas`
+                        : ''}
+                      . No se puede eliminar; puede editarla y desactivarla en su lugar.
+                    </MessageBarBody>
+                  </MessageBar>
+                ) : (
+                  <Text size={200} style={{ color: tokens.colorNeutralForeground2 }}>
+                    No está en uso actualmente. Esta acción no se puede deshacer.
+                  </Text>
+                )}
+              </DialogContent>
+              <DialogActions>
+                <Button
+                  appearance="secondary"
+                  onClick={() => {
+                    setDeleteCatTarget(null);
+                    setDeleteCatUsage(null);
+                  }}
+                >
+                  Cancelar
+                </Button>
+                <Button
+                  appearance="primary"
+                  disabled={
+                    deleteCatLoading ||
+                    Boolean(deleteCatUsage && (deleteCatUsage.workersCount > 0 || deleteCatUsage.approvedCount > 0))
+                  }
+                  style={
+                    deleteCatUsage && (deleteCatUsage.workersCount > 0 || deleteCatUsage.approvedCount > 0)
+                      ? undefined
+                      : { backgroundColor: tokens.colorPaletteRedBackground3, color: '#fff' }
+                  }
+                  onClick={async () => {
+                    try {
+                      await deleteCatalog.mutateAsync(deleteCatTarget.id);
+                      pushBanner({
+                        intent: 'success',
+                        title: 'Opción eliminada',
+                        body: `Se eliminó «${deleteCatTarget.label}» de ${CATALOG_LABELS[deleteCatTarget.catalogKey]}.`,
+                      });
+                      setDeleteCatTarget(null);
+                      setDeleteCatUsage(null);
+                    } catch (err) {
+                      pushBanner({
+                        intent: 'error',
+                        title: 'No se pudo eliminar opción',
+                        body: err instanceof Error ? err.message : 'Error al eliminar del catálogo.',
+                      });
+                    }
+                  }}
+                >
+                  Eliminar opción
+                </Button>
+              </DialogActions>
+            </DialogBody>
+          )}
+        </DialogSurface>
+      </Dialog>
 
       <ExcelImportWizardModal
         open={wizardOpen}

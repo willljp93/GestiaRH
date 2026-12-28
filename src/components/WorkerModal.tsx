@@ -24,6 +24,7 @@ import {
 import { AddRegular, SaveRegular } from '@fluentui/react-icons';
 import type { CatalogItem, SalaryScale, SchemaColumn, WorkerRecord } from '../api/types';
 import { formatCubanCents, isValidCi11, normalizeCi11, parseCubanMoneyToCents } from '../utils/format';
+import { AvatarCropModal } from './AvatarCropModal';
 
 const useStyles = makeStyles({
   sectionTitle: {
@@ -182,6 +183,7 @@ export function WorkerModal({
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [photoData, setPhotoData] = useState<string | null>(null);
+  const [photoCropOpen, setPhotoCropOpen] = useState(false);
 
   const moneyColumns = useMemo(
     () =>
@@ -450,7 +452,7 @@ export function WorkerModal({
         esCuadro: vals.plazaOcupada && vals.esCuadro,
         certificadoMedico: vals.plazaOcupada && vals.certificadoMedico,
         licenciaMaternidad: vals.plazaOcupada && vals.licenciaMaternidad,
-        photoData: vals.plazaOcupada ? photoData : null,
+        photoData: vals.plazaOcupada || vals.vinculo === 'Pluriempleo' ? photoData : null,
         direccion: vals.plazaOcupada ? vals.direccion : '',
         movil1: vals.plazaOcupada ? vals.movil1 : '',
         movil2: vals.plazaOcupada ? vals.movil2 : '',
@@ -696,7 +698,7 @@ export function WorkerModal({
                   control={control}
                   render={({ field }) => (
                     <div className={styles.hRow}>
-                      <span className={styles.hLabel}>Vínculo *</span>
+                      <span className={styles.hLabel}>Situación laboral *</span>
                       <Combobox
                         size="small"
                         value={field.value}
@@ -820,40 +822,54 @@ export function WorkerModal({
                   <span className={styles.hLabel}>Foto</span>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                     {photoData ? (
-                      <img src={photoData} alt="" style={{ width: '40px', height: '40px', borderRadius: '50%', objectFit: 'cover' }} />
-                    ) : (
-                      <span style={{ width: '40px', height: '40px', borderRadius: '50%', backgroundColor: tokens.colorNeutralBackground3, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: '11px' }}>Sin foto</span>
-                    )}
-                    <label style={{ fontSize: '12px', cursor: plazaOcupada ? 'pointer' : 'not-allowed', color: tokens.colorBrandForeground1 }}>
-                      {photoData ? 'Cambiar foto' : 'Agregar foto'}
-                      <input
-                        type="file"
-                        accept="image/*"
-                        disabled={!plazaOcupada}
-                        style={{ display: 'none' }}
-                        onChange={(e) => {
-                          const file = e.target.files?.[0];
-                          if (!file) return;
-                          const url = URL.createObjectURL(file);
-                          const img = new Image();
-                          img.onload = () => {
-                            const size = 160;
-                            const canvas = document.createElement('canvas');
-                            canvas.width = size; canvas.height = size;
-                            const ctx = canvas.getContext('2d');
-                            if (ctx) {
-                              const side = Math.min(img.width, img.height);
-                              ctx.drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, size, size);
-                              setPhotoData(canvas.toDataURL('image/jpeg', 0.82));
-                            }
-                            URL.revokeObjectURL(url);
-                          };
-                          img.src = url;
+                      <img
+                        src={photoData}
+                        alt="Foto del trabajador"
+                        style={{
+                          width: '44px',
+                          height: '44px',
+                          borderRadius: '50%',
+                          objectFit: 'cover',
+                          border: `2px solid ${tokens.colorBrandStroke1}`,
                         }}
                       />
-                    </label>
+                    ) : (
+                      <span
+                        style={{
+                          width: '44px',
+                          height: '44px',
+                          borderRadius: '50%',
+                          backgroundColor: tokens.colorNeutralBackground3,
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          fontSize: '11px',
+                          color: tokens.colorNeutralForeground3,
+                          border: `1px solid ${tokens.colorNeutralStroke2}`,
+                        }}
+                      >
+                        Sin foto
+                      </span>
+                    )}
+                    <Button
+                      type="button"
+                      size="small"
+                      appearance="secondary"
+                      disabled={!plazaOcupada}
+                      onClick={() => setPhotoCropOpen(true)}
+                    >
+                      {photoData ? 'Cambiar / recortar foto' : 'Agregar foto'}
+                    </Button>
                     {photoData && (
-                      <Button size="small" appearance="subtle" disabled={!plazaOcupada} onClick={() => setPhotoData(null)}>Quitar</Button>
+                      <Button
+                        type="button"
+                        size="small"
+                        appearance="subtle"
+                        disabled={!plazaOcupada}
+                        onClick={() => setPhotoData(null)}
+                      >
+                        Quitar
+                      </Button>
                     )}
                   </div>
                 </div>
@@ -1059,6 +1075,16 @@ export function WorkerModal({
           </DialogBody>
         </form>
       </DialogSurface>
+      <AvatarCropModal
+        open={photoCropOpen}
+        initialAvatar={photoData}
+        displayName={initialWorker?.nombre || 'Trabajador'}
+        onClose={() => setPhotoCropOpen(false)}
+        onConfirm={(dataUrl) => {
+          setPhotoData(dataUrl);
+          setPhotoCropOpen(false);
+        }}
+      />
     </Dialog>
   );
 }

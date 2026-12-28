@@ -11,6 +11,7 @@ import type {
   SalaryScale,
   SchemaColumn,
   SystemUiSettings,
+  VacationPlan,
   VacationRecord,
   WorkerExtraProfile,
   WorkerQuery,
@@ -39,6 +40,7 @@ export const qk = {
   backups: ['backups'] as const,
   notifications: (userId: string) => ['notifications', userId] as const,
   vacaciones: ['vacaciones'] as const,
+  vacacionPlanes: (year?: number) => ['vacacion-planes', year ?? 'all'] as const,
   workerExtraProfiles: ['worker-extra-profiles'] as const,
   reportTemplates: ['report-templates'] as const,
 };
@@ -352,6 +354,35 @@ export function useDeleteVacacionMutation() {
     mutationFn: (id: string) => dataAdapter.deleteVacacion(id),
     onSuccess: (data) => {
       qc.setQueryData(qk.vacaciones, data);
+    },
+  });
+}
+
+export function useVacacionPlanesQuery(year?: number) {
+  return useQuery({
+    queryKey: qk.vacacionPlanes(year),
+    queryFn: () => dataAdapter.listVacacionPlanes(year),
+  });
+}
+
+export function useSaveVacacionPlanMutation(year?: number) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (plan: VacationPlan) => dataAdapter.saveVacacionPlan(plan),
+    onSuccess: (data) => {
+      qc.setQueryData(qk.vacacionPlanes(year), data);
+      qc.invalidateQueries({ queryKey: ['vacacion-planes'] });
+    },
+  });
+}
+
+export function useDeleteVacacionPlanMutation(year?: number) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => dataAdapter.deleteVacacionPlan(id, year),
+    onSuccess: (data) => {
+      qc.setQueryData(qk.vacacionPlanes(year), data);
+      qc.invalidateQueries({ queryKey: ['vacacion-planes'] });
     },
   });
 }

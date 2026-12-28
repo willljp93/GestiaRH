@@ -582,7 +582,7 @@ function WorkspaceShell() {
                         )}
                       </Button>
                     </PopoverTrigger>
-                    <PopoverSurface style={{ width: '340px', maxWidth: '92vw', padding: '12px' }}>
+                    <PopoverSurface style={{ width: 'min(420px, 94vw)', maxWidth: '94vw', padding: '12px', boxSizing: 'border-box' }}>
                       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px', gap: '8px' }}>
                         <Text weight="semibold" size={300}>
                           Avisos recientes ({notifications.length})
@@ -618,7 +618,7 @@ function WorkspaceShell() {
                           No hay avisos en el historial.
                         </Text>
                       ) : (
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', maxHeight: '320px', overflowY: 'auto' }}>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', maxHeight: 'min(360px, 60vh)', overflowY: 'auto', overflowX: 'hidden', paddingRight: '4px' }}>
                           {notifications.map((n) => {
                             const isRead = Boolean(n.readAt);
                             return (
@@ -627,6 +627,9 @@ function WorkspaceShell() {
                                 type="button"
                                 onClick={() => !isRead && markNotifRead.mutate(n.id)}
                                 style={{
+                                  width: '100%',
+                                  minWidth: 0,
+                                  boxSizing: 'border-box',
                                   textAlign: 'left',
                                   border: `1px solid ${tokens.colorNeutralStroke2}`,
                                   borderLeft: `3px solid ${
@@ -639,7 +642,7 @@ function WorkspaceShell() {
                                           : accentHex
                                   }`,
                                   borderRadius: '6px',
-                                  padding: '8px 10px',
+                                  padding: '8px 12px',
                                   backgroundColor: isRead
                                     ? tokens.colorNeutralBackground1
                                     : tokens.colorSubtleBackgroundSelected,
@@ -647,18 +650,28 @@ function WorkspaceShell() {
                                   cursor: 'pointer',
                                   display: 'flex',
                                   flexDirection: 'column',
-                                  gap: '2px',
+                                  gap: '4px',
+                                  whiteSpace: 'normal',
+                                  overflowWrap: 'anywhere',
+                                  wordBreak: 'break-word',
                                 }}
                               >
-                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px' }}>
-                                  <Text size={200} weight={isRead ? 'regular' : 'semibold'}>
+                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '8px', width: '100%', minWidth: 0 }}>
+                                  <Text
+                                    size={200}
+                                    weight={isRead ? 'regular' : 'semibold'}
+                                    style={{ flex: 1, minWidth: 0, whiteSpace: 'normal', overflowWrap: 'anywhere', lineHeight: 1.35 }}
+                                  >
                                     {n.title}
                                   </Text>
-                                  <Text size={100} style={{ color: tokens.colorNeutralForeground3, whiteSpace: 'nowrap' }}>
+                                  <Text size={100} style={{ color: tokens.colorNeutralForeground3, whiteSpace: 'nowrap', flexShrink: 0, paddingTop: '2px' }}>
                                     {new Date(n.createdAt).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' })}
                                   </Text>
                                 </div>
-                                <Text size={100} style={{ color: tokens.colorNeutralForeground2 }}>
+                                <Text
+                                  size={200}
+                                  style={{ color: tokens.colorNeutralForeground2, whiteSpace: 'normal', overflowWrap: 'anywhere', lineHeight: 1.4, width: '100%' }}
+                                >
                                   {n.body}
                                 </Text>
                               </button>

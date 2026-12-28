@@ -33,6 +33,7 @@ import type {
   BackupInfo,
   BootstrapResult,
   CatalogItem,
+  CatalogUsage,
   ComparisonEstamentoRow,
   ComparisonMovement,
   ComparisonReport,
@@ -44,6 +45,7 @@ import type {
   ExportScope,
   GroupSummary,
   ReportTemplate,
+  VacationPlan,
   VacationRecord,
   WorkerExtraProfile,
   ImportExecutionOptions,
@@ -841,17 +843,19 @@ export const dataAdapter = {
     }
 
     const cleanPlaza = (worker.plaza || (worker.vinculo === 'Pluriempleo' ? 'Pluriempleo' : 'Plantilla')).trim();
+    const cleanArea = worker.estamento.trim().toLowerCase();
     const list = db.workersByMonth[worker.monthId] ?? [];
     if (cleanCi) {
       const duplicate = list.find(
         (w) =>
           w.ci === cleanCi &&
           w.plaza.trim().toLowerCase() === cleanPlaza.toLowerCase() &&
+          w.estamento.trim().toLowerCase() === cleanArea &&
           w.id !== worker.id
       );
       if (duplicate) {
         throw new Error(
-          `Ya existe el CI ${cleanCi} en la plaza "${cleanPlaza}" (${duplicate.nombre}). Para pluriempleo indique una plaza distinta.`
+          `Ya existe el CI ${cleanCi} en la plaza "${cleanPlaza}" del área "${worker.estamento}" (${duplicate.nombre}).`
         );
       }
     }
@@ -889,6 +893,20 @@ export const dataAdapter = {
       list.push(saved);
     }
     db.workersByMonth[worker.monthId] = list;
+    // En vista previa, sincroniza foto y contacto entre meses para el mismo carné.
+    if (cleanCi && (saved.plazaOcupada || saved.vinculo === 'Pluriempleo')) {
+      for (const rows of Object.values(db.workersByMonth)) {
+        for (const r of rows) {
+          if (r.ci === cleanCi) {
+            r.photoData = saved.photoData ?? null;
+            r.direccion = saved.direccion ?? '';
+            r.movil1 = saved.movil1 ?? '';
+            r.movil2 = saved.movil2 ?? '';
+            r.telefonoFijo = saved.telefonoFijo ?? '';
+          }
+        }
+      }
+    }
     savePreviewDb(db);
     return saved;
   },
@@ -1264,38 +1282,50 @@ export const dataAdapter = {
     return db.catalogs;
   },
 
+  async getCatalogUsage(id: string): Promise<CatalogUsage> {
+    if (IS_TAURI_RUNTIME) {
+      return tauriInvoke<CatalogUsage>('cmd_get_catalog_usage', { id });
+    }
+    const db = loadPreviewDb();
+    const target = db.catalogs.find((c) => c.id === id);
+    if (!target) {
+      throw new Error(`Elemento de catálogo '${id}' no encontrado.`);
+    }
+    const colField =
+      target.catalogKey === 'estamentos'
+        ? 'estamento'
+        : target.catalogKey === 'categorias'
+          ? 'categoria'
+          : target.catalogKey === 'grupos'
+            ? 'grupo'
+            : target.catalogKey === 'vinculos'
+              ? 'vinculo'
+              : target.catalogKey === 'plazas'
+                ? 'plaza'
+                : 'cargo';
+    const workersCount = Object.values(db.workersByMonth)
+      .flat()
+      .filter((w) => w[colField] === target.label || (target.code && w[colField] === target.code)).length;
+    const approvedCount =
+      target.catalogKey === 'estamentos'
+        ? db.approvedPositions.filter((a) => a.areaLabel === target.label).length
+        : target.catalogKey === 'cargos'
+          ? db.approvedPositions.filter((a) => a.cargoLabel === target.label).length
+          : 0;
+    return { id: target.id, label: target.label, workersCount, approvedCount };
+  },
+
   async deleteCatalogItem(id: string): Promise<CatalogItem[]> {
     if (IS_TAURI_RUNTIME) {
       return tauriInvoke<CatalogItem[]>('cmd_delete_catalog_item', { id });
     }
-    const db = loadPreviewDb();
-    const target = db.catalogs.find((c) => c.id === id);
-    if (target) {
-      const colField =
-        target.catalogKey === 'estamentos'
-          ? 'estamento'
-          : target.catalogKey === 'categorias'
-            ? 'categoria'
-            : target.catalogKey === 'grupos'
-              ? 'grupo'
-              : target.catalogKey === 'vinculos'
-                ? 'vinculo'
-                : 'cargo';
-      const usedCount = Object.values(db.workersByMonth)
-        .flat()
-        .filter((w) => w[colField] === target.label || (target.code && w[colField] === target.code)).length;
-      const aprCount =
-        target.catalogKey === 'estamentos'
-          ? db.approvedPositions.filter((a) => a.areaLabel === target.label).length
-          : target.catalogKey === 'cargos'
-            ? db.approvedPositions.filter((a) => a.cargoLabel === target.label).length
-            : 0;
-      if (usedCount + aprCount > 0) {
-        throw new Error(
-          `No se puede eliminar '${target.label}' porque está en uso por ${usedCount} registro(s) y ${aprCount} cuota(s) aprobada(s). Desactívelo en lugar de eliminarlo.`
-        );
-      }
+    const usage = await this.getCatalogUsage(id);
+    if (usage.workersCount > 0 || usage.approvedCount > 0) {
+      throw new Error(
+        `No se puede eliminar '${usage.label}' porque está en uso por ${usage.workersCount} registro(s) y ${usage.approvedCount} cuota(s) aprobada(s). Desactívelo en lugar de eliminarlo.`
+      );
     }
+    const db = loadPreviewDb();
     db.catalogs = db.catalogs.filter((c) => c.id !== id);
     savePreviewDb(db);
     return db.catalogs;
@@ -2197,6 +2227,59 @@ export const dataAdapter = {
     const next = (await this.listVacaciones()).filter((x) => x.id !== id);
     localStorage.setItem('rh_salud_preview_vacaciones', JSON.stringify(next));
     return next;
+  },
+
+  async listVacacionPlanes(year?: number): Promise<VacationPlan[]> {
+    if (IS_TAURI_RUNTIME) {
+      return tauriInvoke<VacationPlan[]>('cmd_list_vacacion_planes', { year: year ?? null });
+    }
+    try {
+      const raw = localStorage.getItem('rh_salud_preview_vacaciones_planes');
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      const list = Array.isArray(parsed) ? (parsed as VacationPlan[]) : [];
+      return year ? list.filter((p) => p.year === year) : list;
+    } catch {
+      return [];
+    }
+  },
+
+  async saveVacacionPlan(plan: VacationPlan): Promise<VacationPlan[]> {
+    if (IS_TAURI_RUNTIME) {
+      return tauriInvoke<VacationPlan[]>('cmd_save_vacacion_plan', { plan });
+    }
+    const m1 = plan.mes1 <= plan.mes2 ? plan.mes1 : plan.mes2;
+    const q1 = plan.mes1 <= plan.mes2 ? plan.quincena1 : plan.quincena2;
+    const m2 = plan.mes1 <= plan.mes2 ? plan.mes2 : plan.mes1;
+    const q2 = plan.mes1 <= plan.mes2 ? plan.quincena2 : plan.quincena1;
+    const gap = m2 - m1;
+    if (gap < 5 || gap > 7) {
+      throw new Error(`Los dos periodos deben tener entre 5 y 7 meses de diferencia (actualmente ${gap} mes(es)).`);
+    }
+    const all = await this.listVacacionPlanes();
+    const id = plan.id.trim() || uid('vplan');
+    const clean: VacationPlan = {
+      ...plan,
+      id,
+      mes1: m1,
+      quincena1: q1,
+      mes2: m2,
+      quincena2: q2,
+      updatedAt: new Date().toISOString(),
+    };
+    const idx = all.findIndex((p) => p.id === id || (p.year === clean.year && p.ci === clean.ci));
+    const next = idx >= 0 ? all.map((p, i) => (i === idx ? clean : p)) : [...all, clean];
+    localStorage.setItem('rh_salud_preview_vacaciones_planes', JSON.stringify(next));
+    return next.filter((p) => p.year === clean.year);
+  },
+
+  async deleteVacacionPlan(id: string, year?: number): Promise<VacationPlan[]> {
+    if (IS_TAURI_RUNTIME) {
+      return tauriInvoke<VacationPlan[]>('cmd_delete_vacacion_plan', { id, year: year ?? null });
+    }
+    const next = (await this.listVacacionPlanes()).filter((p) => p.id !== id);
+    localStorage.setItem('rh_salud_preview_vacaciones_planes', JSON.stringify(next));
+    return year ? next.filter((p) => p.year === year) : next;
   },
 
   async listWorkerExtraProfiles(): Promise<WorkerExtraProfile[]> {

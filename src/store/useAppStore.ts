@@ -34,7 +34,7 @@ export const INDICATOR_META: Array<{
   { key: 'pluriempleo', label: 'Pluriempleo', shortLabel: 'Pluriempleo', description: 'Segunda plaza activa en la institución', defaultMode: 'tag' },
   { key: 'certificado_medico', label: 'Certificado médico', shortLabel: 'Cert. médico', description: 'Trabajador con certificado médico vigente', defaultMode: 'tag' },
   { key: 'licencia_maternidad', label: 'Licencia de maternidad', shortLabel: 'Maternidad', description: 'Trabajadora en licencia de maternidad', defaultMode: 'tag' },
-  { key: 'contrato_determinado', label: 'Contrato Determinado', shortLabel: 'Contrato Det.', description: 'Vínculo laboral temporal o determinado', defaultMode: 'tag' },
+  { key: 'contrato_determinado', label: 'Contrato Determinado', shortLabel: 'Contrato Det.', description: 'Situación laboral temporal o determinada', defaultMode: 'tag' },
   { key: 'vacante', label: 'Vacante', shortLabel: 'Vacante', description: 'Plaza aprobada sin persona ocupándola', defaultMode: 'tag' },
   { key: 'sin_ci', label: 'Sin CI', shortLabel: 'Sin CI', description: 'Persona en plaza cubierta pendiente de Carné de identidad', defaultMode: 'tag' },
   { key: 'auditoria', label: 'Hallazgo de auditoría', shortLabel: 'Auditoría', description: 'Fila con advertencia o descuadre abierto', defaultMode: 'tag' },

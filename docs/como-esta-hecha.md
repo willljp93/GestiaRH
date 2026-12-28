@@ -11,7 +11,7 @@ La regla arquitectónica principal es que **JavaScript nunca escribe SQL ni cont
 ## 2. Integridad financiera, Pluriempleo y auditoría
 
 - Cada importe monetario se guarda en centavos enteros (`i64`). Se evita cualquier aritmética en coma flotante dentro del dominio.
-- La unicidad de trabajadores en un mes es compuesta por **`(month_id, ci, plaza)`** mediante el índice único parcial `idx_workers_month_ci_plaza WHERE trim(ci) <> ''` (admitiendo múltiples plazas vacantes sin CI) y unicidad mensual de `id_tarjeta` con `idx_workers_month_card_id` (migración `v5`), junto al blindaje `locked_base = 1` de todas las columnas base `A–Z`.
+- La unicidad de trabajadores en un mes es compuesta por **`(month_id, ci, plaza, estamento)`** mediante el índice único parcial `idx_workers_month_ci_plaza_area WHERE trim(ci) <> ''` (migración `v11`), permitiendo pluriempleo entre áreas distintas y múltiples plazas vacantes sin CI. La unicidad de `id_tarjeta` se controla por año y la lectura de filas (`load_month_workers`) hace `LEFT JOIN worker_profiles` para heredar foto, dirección y teléfonos entre meses. Todos los campos base `A–Z` permanecen blindados (`locked_base = 1`).
 - Las columnas ocultas o sin encabezado del formato `FEBRERO` A–AA (`SIUM`, `A.S. DOC`, `G. ELEC`, `Ptes. Hosp`, `I–L`, `R`, `S`) participan igualmente del cálculo del total mediante el modo posicional (y el modo por encabezados exige cobertura monetaria completa antes de activarse). Solo `"X1"` normaliza a `"XI"`; el grupo válido `"X"` se mantiene intacto.
 - El asistente verifica el `SHA-256` del archivo analizado antes de confirmar (`expected_file_sha256`), ejecuta la importación multi-hoja en una sola transacción con respaldo previo único y conserva en estrategia `merge` los `id_tarjeta`, las vacantes y los hallazgos `applied`/`ignored`.
 - La columna `Z` del Excel jamás se importa como valor fijo; al exportar se emiten fórmulas `=SUM(...)` horizontales/verticales con resultados cacheados y columnas ocultas respetando `!visible`.
@@ -51,8 +51,11 @@ La restauración guiada (`cmd_restore_backup` en Zona Peligrosa) valida existenc
 - **SQL externo (PostgreSQL)**: nueva implementación del almacenamiento detrás de los modelos de `rh-core`.
 
 
-## GestiaRH: informes, vacaciones, cumpleaños y migración v10
+## GestiaRH: informes, vacaciones, cumpleaños y migraciones v10–v11
 
 - **Generador PDF (`crates/rh-core/src/pdf.rs`)**: codificación WinAnsi con escapes octales (`\ooo`) para emitir archivos ASCII seguros con `xref` exacto conservando `ñ`, acentos y signos españoles (`Cumpleaños · Estomatólogos · años`), banda institucional, tablas con encabezados `TH|`, filas alternas, firmas y paginación `Página X de Y · GestiaRH`.
-- **Persistencia SQLite (`v9` y `v10`)**: tablas `vacaciones` (con `CHECK` de días 7/10/15/20/30 y estado) y `report_templates`, además de columnas `fecha_nacimiento` y `fecha_ingreso` en `worker_profiles`. Los comandos Rust aplican permisos (`require_admin` en vacaciones y fechas; administrador o `can_export` en plantillas y PDF). La primera vez que un usuario autorizado abre esas vistas en la app instalada, se trasladan los datos previos de `localStorage` solo tras confirmar el guardado.
+- **Persistencia SQLite (`v9`, `v10` y `v11`)**:
+  - `report_templates` y columnas `fecha_nacimiento` / `fecha_ingreso` en `worker_profiles` (con permisos: `require_admin` en vacaciones y fechas; administrador o `can_export` en plantillas y PDF).
+  - Migración `v11`: crea `vacaciones_planes` (plan anual único por `(year, ci)` con dos quincenas validadas entre 5 y 7 meses de diferencia), reconstruye `vacaciones` preservando filas previas con `CHECK(dias BETWEEN 1 AND 60)` y las columnas `fecha_fin`, `plan_id` y `periodo_num`, sustituye `idx_workers_month_ci_plaza` por `idx_workers_month_ci_plaza_area` y actualiza etiquetas guardadas de «Vínculo» a «Situación laboral».
+  - `get_catalog_usage` consulta `workers` y `approved_positions` antes de permitir eliminar un elemento de catálogo y se reutiliza desde `delete_catalog_item`.
 - **Icono y ejecutables**: icono vectorial puro (equipo, base de datos y expediente con verificación, sin texto) rasterizado a `16`, `32`, `48` y `256 px` en `icon.ico` y PNG correspondientes. El flujo de CI entrega `GestiaRH (portable).exe`, `GestiaRH (setup).exe` y `GestiaRH (setup sin internet).exe` (segunda compilación con `src-tauri/tauri.webview2.conf.json`, modo `offlineInstaller` de Tauri, comprobando que exista y supere en más de 80 MB al instalador normal) manteniendo `cu.rhsalud.desktop`.

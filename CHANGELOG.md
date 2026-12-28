@@ -2,6 +2,15 @@
 
 ## Sin publicar
 
+### Correcciones aprobadas (13 puntos y migración v11)
+- **Catálogos**: alta rápida habilitada al escribir (incluyendo código opcional para Categorías y Escala salarial y envío con Enter) con mensajes claros en los seis catálogos; eliminar abre un diálogo de confirmación que indica el elemento y si está en uso por trabajadores o plazas aprobadas.
+- **Situación laboral y filtros**: «Vínculo» renombrado a **«Situación laboral»** en toda la interfaz, gráficos y migración de etiquetas guardadas; el filtro incluye todas las opciones (`Plantilla`, `Pluriempleo`, `Contrato Determinado`, `Misión`, `Cert. médico` y `Lic. maternidad`) además de los valores personalizados del catálogo.
+- **Pluriempleo entre áreas**: se permite la misma persona y carné en dos plazas de áreas distintas (unicidad `(month_id, ci, plaza, estamento)`), sin que auditoría lo marque como duplicado erróneo, sumando ambas plazas en nómina y sin duplicar personas en Cumpleaños ni Vacaciones.
+- **Vacaciones (plan anual y disfrute real)**: nueva tabla `vacaciones_planes` (dos quincenas por trabajador al año separadas entre 5 y 7 meses) y tabla `vacaciones` ampliada con `fecha_fin`, `plan_id`, `periodo_num` y duración flexible (`1..=60` días), manteniendo los registros previos; avisos de coincidencia en la misma área y estado vacío compacto.
+- **Cumpleaños, Campanita e Informes**: «Total del mes» muestra todos los cumpleaños con desplazamiento interno y bloques desplegables completos para Calendario y Sin fecha; el panel de la campanita amplía su ancho con salto de línea y desplazamiento; `Informe personalizado` deja de recortarse y la vista previa ajusta cargos largos sin desbordar.
+- **Plantilla y Configurar vista de tabla**: el aviso de plazas «Sin clasificar» ahora es descartable y se recuerda por mes; filtros rápidos ajustados al contenido; rueda horizontal activa únicamente sobre el pie de la tabla; ventana **Configurar vista de tabla** rediseñada con bloques diferenciados y **Alternar código / nombre** para Categorías, Escala salarial, Situación laboral, Cargos y Plaza.
+- **Foto del trabajador, foco y Tarjeta exportada**: recorte, guardado y visualización real de la foto circular en la ficha del trabajador y persistencia entre meses mediante `worker_profiles`; halo de foco fino con el acento en controles y formularios; **Tarjeta del trabajador** con altura dinámica sin recortes inferiores y foto circular dibujada en la imagen exportada; etiquetas del gráfico circular de Resumen ajustadas para no cortarse.
+
 ### GestiaRH — Gestión Integral de Recursos Humanos
 - **Nuevo nombre e icono**: la aplicación pasa a llamarse GestiaRH en ventana, instalador, documentación e interfaz, conservando el identificador interno y la carpeta de datos para no perder información ni ajustes.
 - **Tabla**: tachuela por columna en «Columnas y alineación» (Mostrar | Columna | Fijar | Alineación), sin zona de radios repetida; «Configurar vista de tabla» compacto sin espacio muerto; categoría con nombre completo y escala como «Grupo N» por defecto; encabezado siguiendo el acento elegido.

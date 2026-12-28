@@ -16,18 +16,22 @@ use crate::money::MoneyCents;
 /// - Total calculado no cuadra contra columna Z de Excel
 /// - Plaza ocupada sin CI (`missing_ci`) o CI inválido (`invalid_ci`); las vacantes con CI vacío son válidas
 /// - Grupo escala normalizado (`X1` / `x`)
-/// - Duplicado exacto de `(CI, plaza)` en el mismo mes (con CI no vacío)
+/// - Duplicado exacto de `(CI, plaza, área)` en el mismo mes (con CI no vacío)
 /// - Duplicado de `id_tarjeta` en el mismo mes
 pub fn audit_month_workers(month_id: &str, workers: &[WorkerRecord]) -> Vec<AuditItem> {
     let mut items = Vec::new();
-    let mut slot_counts: HashMap<(String, String), usize> = HashMap::new();
+    let mut slot_counts: HashMap<(String, String, String), usize> = HashMap::new();
     let mut card_counts: HashMap<i64, usize> = HashMap::new();
     let now = Utc::now().to_rfc3339();
 
     for w in workers {
         let trimmed_ci = w.ci.trim();
         if !trimmed_ci.is_empty() {
-            let key = (trimmed_ci.to_string(), w.plaza.trim().to_string());
+            let key = (
+                trimmed_ci.to_string(),
+                w.plaza.trim().to_string(),
+                w.estamento.trim().to_string(),
+            );
             *slot_counts.entry(key).or_insert(0) += 1;
         }
         if let Some(cid) = w.id_tarjeta {
@@ -116,18 +120,26 @@ pub fn audit_month_workers(month_id: &str, workers: &[WorkerRecord]) -> Vec<Audi
         }
     }
 
-    for ((ci, plaza), count) in slot_counts {
+    for ((ci, plaza, area), count) in slot_counts {
         if count > 1 && !ci.is_empty() {
+            let area_lbl = if area.is_empty() {
+                "Sin área"
+            } else {
+                area.as_str()
+            };
             items.push(AuditItem {
                 id: Uuid::new_v4().to_string(),
                 month_id: month_id.to_string(),
                 worker_id: None,
-                worker_name: format!("{count} registros comparten CI y plaza ({plaza})"),
+                worker_name: format!(
+                    "{count} registros comparten CI, plaza ({plaza}) y área ({area_lbl})"
+                ),
                 ci: ci.clone(),
                 kind: "duplicate_ci".to_string(),
                 severity: AuditSeverity::Error,
                 message: format!(
-                    "El CI '{ci}' aparece duplicado {count} veces en la misma plaza '{plaza}'."
+                    "El CI '{ci}' aparece duplicado {count} veces en la misma plaza '{plaza}' \
+                     del área '{area_lbl}'."
                 ),
                 field_key: Some("ci".to_string()),
                 current_value: ci,

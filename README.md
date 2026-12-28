@@ -6,7 +6,7 @@ Aplicación de escritorio Windows profesional, no comercial y bajo licencia **MI
 
 - **Shell de escritorio**: Tauri 2 (`src-tauri/`)
 - **Núcleo de dominio sin UI**: Rust (`crates/rh-core/`) — reutilizable por un futuro cliente Slint
-  - SQLite embebido (`rusqlite` bundled) con `PRAGMA foreign_keys = ON`, modo WAL y migraciones versionadas idempotentes (v1 a v10, incluyendo `worker_profiles`, `vacaciones` y `report_templates`)
+  - SQLite embebido (`rusqlite` bundled) con `PRAGMA foreign_keys = ON`, modo WAL y migraciones versionadas idempotentes (v1 a v11, incluyendo `worker_profiles`, `vacaciones_planes`, `vacaciones` y `report_templates`)
   - Excel lectura real (`calamine`) y escritura real (`rust_xlsxwriter`) con soporte dual (hoja `FEBRERO 2026` con separadores limpios y formato heredado)
   - Autenticación Argon2id, sesiones con expiración (`sessions`), códigos de recuperación de un solo uso con regeneración automática y bitácora `auth_audit_logs`
 - **Interfaz**: React 19 + TypeScript + Vite
@@ -37,7 +37,7 @@ Aplicación de escritorio Windows profesional, no comercial y bajo licencia **MI
    - Detección automática del mes y validación estricta en el Paso 1; herramienta de reclasificación masiva transaccional en meses abiertos.
 3. **Catálogos y Ficha Personal Persistente (v8)**:
    - Pestaña de **Plazas** añadida a catálogos; **Categorías** configuradas estrictamente con `Código` + `Nombre alternativo`.
-   - Ficha del trabajador con foto circular, dirección, dos móviles y teléfono fijo persistidos entre meses y respaldos (`worker_profiles`).
+   - Ficha del trabajador con foto circular recortable, dirección, dos móviles y teléfono fijo persistidos entre meses y respaldos (`worker_profiles`).
    - Bloqueo en vacante (`plaza_ocupada` desmarcada) que limpia y deshabilita automáticamente el carnet, ID de tarjeta y todos los indicadores especiales en UI y Rust.
    - Unicidad anual blindada para el ID de tarjeta RRHH.
 
@@ -64,10 +64,10 @@ npx --yes @tauri-apps/cli@2 build -- --locked
 ## Uso diario
 
 - **Resumen**: totales del mes, avisos y gráficos configurables.
-- **Plantilla**: tabla agrupable por área u otro campo, desplazamiento horizontal con la rueda sobre el pie y la barra inferior, aviso y reclasificación en grupo para plazas «Sin clasificar», columnas configurables desde la tuerquita, categoría siempre con nombre completo y escala como `Grupo N`, y tarjeta del trabajador exportable como imagen.
-- **Auditoría**: diferencias contra la columna Z, carnés faltantes o repetidos, números de tarjeta repetidos y valores fuera de catálogo resumidos por valor con su conteo.
+- **Plantilla**: tabla agrupable por área u otro campo, desplazamiento horizontal con la rueda sobre el pie de la tabla, aviso descartable por mes para plazas «Sin clasificar», filtros rápidos ajustados al contenido (incluyendo todas las opciones de **Situación laboral**), ventana **Configurar vista de tabla** con **Alternar código / nombre** para categorías, escala salarial, situación laboral, cargos y plaza, y tarjeta del trabajador exportable como imagen con altura ajustada y foto circular.
+- **Auditoría**: diferencias contra la columna Z, carnés faltantes o repetidos en la misma plaza y área, números de tarjeta repetidos y valores fuera de catálogo resumidos por valor con su conteo.
 - **Meses**: crear, copiar, cerrar y reabrir meses; los meses cerrados no se editan.
-- **Administración** (solo administrador): catálogos (áreas, categorías `Código | Nombre`, escala salarial `Código | Nombre`, vínculos, cargos y plazas), importes de la escala salarial, esquema fijo, usuarios, importar/exportar Excel (con **Fusionar** capaz de reparar áreas «Sin clasificar» sin duplicar) y zona peligrosa con copia de seguridad previa y contraseña.
+- **Administración** (solo administrador): catálogos (áreas, categorías `Código | Nombre`, escala salarial `Código | Nombre`, **Situación laboral**, cargos y plazas) con alta directa y confirmación detallada al eliminar (muestra el nombre y si está en uso), importes de la escala salarial, esquema fijo, usuarios, importar/exportar Excel (con **Fusionar** capaz de reparar áreas «Sin clasificar» sin duplicar) y zona peligrosa con copia de seguridad previa y contraseña.
 - **Ajustes**: 1. Configuración institucional, inicio de sesión y tarjetas; 2. Apariencia y notificaciones; 3. Mi perfil y cuenta.
 
 ## Datos y seguridad
@@ -75,12 +75,13 @@ npx --yes @tauri-apps/cli@2 build -- --locked
 - Los datos reales viven solo en la PC donde se usa la aplicación; el repositorio y las vistas de prueba usan datos ficticios.
 - El dinero se guarda en centavos enteros y el carné como texto de 11 dígitos; una plaza vacante puede no tener persona ni carné.
 - Cuadro es un marcador de dirigente dentro de un área, no un área. El número de tarjeta es único dentro del año.
-- Importar Excel no cambia la estructura fija: mapea las columnas, reconoce separadores de área y de vínculo, y fusionar no duplica registros ni borra foto, dirección o teléfonos ya guardados.
+- Se admite **pluriempleo entre áreas distintas**: una misma persona y carné puede ocupar dos plazas en áreas diferentes sin que auditoría lo marque como duplicado erróneo; la nómina suma ambas plazas, y Cumpleaños y Vacaciones no duplican a la persona.
+- Importar Excel no cambia la estructura fija: mapea las columnas, reconoce separadores de área y de situación laboral, y fusionar no duplica registros ni borra foto, dirección o teléfonos ya guardados.
 
 
 ## GestiaRH: informes, vacaciones y cumpleaños
 
-- **Informes**: lista compacta con bloque plegable para el informe personalizado, modal grande de vista previa (primera página completa con Descargar, Imprimir y Cerrar) y PDF con codificación WinAnsi que conserva la `ñ` y los acentos, banda institucional, tablas con filas alternas, paginación y firmas. Plantillas guardadas en la base de datos.
-- **Vacaciones**: persistidas en la base de datos (solo el administrador edita; exportar según permiso) según la norma cubana (30 días naturales por cada 11 meses efectivos, acumulado al 9,09 %, periodos de 30/20/15/10/7 días desde día laborable), con aviso de coincidencias en la misma área y plan en PDF.
-- **Cumpleaños**: hoy, próximos 3 días y calendario mensual desde el carné (con correcciones guardadas en la base de datos), avisos en la campanita el mismo día y 3 días antes, y PDF del mes en tabla `Día | Nombre | Área | Cumple`.
+- **Informes**: lista compacta con bloque plegable desplegable sin recortes para el informe personalizado, modal grande de vista previa (primera página completa con ajuste de texto en cargos largos, Descargar, Imprimir y Cerrar) y PDF con codificación WinAnsi que conserva la `ñ` y los acentos, banda institucional, tablas con filas alternas, paginación y firmas. Plantillas guardadas en la base de datos.
+- **Vacaciones**: plan anual por trabajador (dos periodos en 1.ª o 2.ª quincena del mes con 5 a 7 meses de diferencia) y registro manual del disfrute real (fechas de inicio y fin enlazadas al periodo del plan), saldo acumulado, avisos de coincidencias en la misma área y plan en PDF. Solo el administrador edita; exportar según permiso.
+- **Cumpleaños**: hoy, próximos 3 días, «Total del mes» con desplazamiento interno para mostrar todos los registros sin duplicar personas con pluriempleo, y bloques desplegables claros para Calendario y Sin fecha; avisos en la campanita (con ancho y salto de línea ajustados) el mismo día y 3 días antes, y PDF del mes en tabla `Día | Nombre | Área | Cumple`.
 - **Ejecutables Windows**: `GestiaRH (portable).exe` (ejecutable directo sin instalar), `GestiaRH (setup).exe` (instalador ligero; descarga WebView2 si falta en el equipo) y `GestiaRH (setup sin internet).exe` (instalador con WebView2 integrado, pensado para equipos sin acceso a internet). El identificador interno (`cu.rhsalud.desktop`) y la carpeta de datos se conservan sin cambios.

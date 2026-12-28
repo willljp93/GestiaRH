@@ -566,11 +566,36 @@ export interface VacationRecord {
   nombre: string;
   area: string;
   fechaInicio: string;
+  fechaFin?: string;
   dias: number;
   estado: 'Solicitado' | 'Aprobado' | 'Disfrutado' | 'Pospuesto';
   motivo: string;
+  planId?: string | null;
+  periodoNum?: number | null;
   createdAt?: string;
   updatedAt?: string;
+}
+
+export interface VacationPlan {
+  id: string;
+  year: number;
+  ci: string;
+  nombre: string;
+  area: string;
+  mes1: number;
+  quincena1: number;
+  mes2: number;
+  quincena2: number;
+  notas: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface CatalogUsage {
+  id: string;
+  label: string;
+  workersCount: number;
+  approvedCount: number;
 }
 
 export interface WorkerExtraProfile {

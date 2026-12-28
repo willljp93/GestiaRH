@@ -724,14 +724,49 @@ pub struct VacationRecord {
     pub nombre: String,
     pub area: String,
     pub fecha_inicio: String,
+    #[serde(default)]
+    pub fecha_fin: String,
     pub dias: i64,
     pub estado: String,
     #[serde(default)]
     pub motivo: String,
     #[serde(default)]
+    pub plan_id: Option<String>,
+    #[serde(default)]
+    pub periodo_num: Option<i64>,
+    #[serde(default)]
     pub created_at: String,
     #[serde(default)]
     pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VacationPlan {
+    pub id: String,
+    pub year: i64,
+    pub ci: String,
+    pub nombre: String,
+    pub area: String,
+    pub mes_1: i64,
+    pub quincena_1: i64,
+    pub mes_2: i64,
+    pub quincena_2: i64,
+    #[serde(default)]
+    pub notas: String,
+    #[serde(default)]
+    pub created_at: String,
+    #[serde(default)]
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CatalogUsage {
+    pub id: String,
+    pub label: String,
+    pub workers_count: i64,
+    pub approved_count: i64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

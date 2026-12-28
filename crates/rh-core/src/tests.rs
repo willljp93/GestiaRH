@@ -2667,9 +2667,12 @@ fn test_vacaciones_extra_profiles_and_report_templates_rbac() {
         nombre: "Laura Ficticia".into(),
         area: "Médicos".into(),
         fecha_inicio: "2026-04-06".into(), // lunes
+        fecha_fin: String::new(),
         dias: 15,
         estado: "Aprobado".into(),
         motivo: String::new(),
+        plan_id: None,
+        periodo_num: None,
         created_at: String::new(),
         updated_at: String::new(),
     };
@@ -2690,9 +2693,9 @@ fn test_vacaciones_extra_profiles_and_report_templates_rbac() {
     sunday.fecha_inicio = "2026-04-05".into(); // domingo
     assert!(save_vacacion(&conn, &admin, sunday).is_err());
 
-    // Duración inválida rechazada
+    // Duración fuera de 1..=60 días rechazada
     let mut bad_days = vac.clone();
-    bad_days.dias = 12;
+    bad_days.dias = 65;
     assert!(save_vacacion(&conn, &admin, bad_days).is_err());
 
     // Admin sí persiste y elimina
@@ -2815,4 +2818,224 @@ fn test_merge_import_repairs_unclassified_area_without_duplicating() {
 
     drop(conn);
     let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn test_pluriempleo_across_distinct_areas_allowed_and_same_area_blocked() {
+    use crate::service::load_month_workers;
+
+    let mut conn = Connection::open_in_memory().unwrap();
+    run_migrations(&conn).unwrap();
+    let admin = bootstrap_admin(&mut conn, "adm_pluri", "Admin Pluri", "ClaveSegura2025")
+        .unwrap()
+        .session
+        .user;
+
+    let m_base = create_empty_month(&conn, &admin, "2026-01", "Enero 2026").unwrap();
+    let m_target = create_empty_month(&conn, &admin, "2026-02", "Febrero 2026").unwrap();
+
+    let mut w1 = sample_worker(
+        "w-med",
+        &m_target.month_id,
+        "86030312345",
+        "Plantilla",
+        "Plantilla",
+    );
+    w1.estamento = "Médicos".into();
+    w1.nombre = "Elena Ficticia".into();
+    save_worker(&mut conn, &admin, w1).unwrap();
+
+    // Misma persona y plaza en área distinta (pluriempleo entre áreas)
+    let mut w2 = sample_worker(
+        "w-est",
+        &m_target.month_id,
+        "86030312345",
+        "Plantilla",
+        "Pluriempleo",
+    );
+    w2.estamento = "Estomatólogos".into();
+    w2.nombre = "Elena Ficticia".into();
+    w2.plaza_ocupada = true;
+    save_worker(&mut conn, &admin, w2).unwrap();
+
+    let loaded = load_month_workers(&conn, &m_target.month_id).unwrap();
+    assert_eq!(loaded.len(), 2);
+
+    let findings = audit_month_workers(&m_target.month_id, &loaded);
+    assert!(
+        !findings.iter().any(|f| f.kind == "duplicate_ci"),
+        "No debe marcar duplicado cuando el área es distinta"
+    );
+
+    let cmp = compare_months(&m_base.month_id, &m_target.month_id, &[], &loaded);
+    assert_eq!(cmp.target_count, 2);
+    assert_eq!(cmp.target_total_cents, MoneyCents(970_000));
+
+    // Duplicado exacto en misma área, plaza y CI debe seguir bloqueado
+    let mut dup = sample_worker(
+        "w-dup",
+        &m_target.month_id,
+        "86030312345",
+        "Plantilla",
+        "Plantilla",
+    );
+    dup.estamento = "Médicos".into();
+    let err = save_worker(&mut conn, &admin, dup).unwrap_err();
+    assert!(matches!(err, RhError::Conflict(_)));
+}
+
+#[test]
+fn test_worker_photo_and_contacts_persist_across_months() {
+    use crate::service::load_month_workers;
+
+    let mut conn = Connection::open_in_memory().unwrap();
+    run_migrations(&conn).unwrap();
+    let admin = bootstrap_admin(&mut conn, "adm_foto", "Admin Foto", "ClaveSegura2025")
+        .unwrap()
+        .session
+        .user;
+
+    let m1 = create_empty_month(&conn, &admin, "2026-01", "Enero 2026").unwrap();
+    let m2 = create_empty_month(&conn, &admin, "2026-02", "Febrero 2026").unwrap();
+    let sample_photo = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB";
+
+    let mut w_jan = sample_worker("wf-1", &m1.month_id, "87040412345", "Plantilla", "Plantilla");
+    w_jan.direccion = "Calle Ficticia #10".into();
+    w_jan.movil_1 = "51112233".into();
+    w_jan.movil_2 = "52223344".into();
+    w_jan.telefono_fijo = "78889900".into();
+    w_jan.photo_data = Some(sample_photo.to_string());
+    save_worker(&mut conn, &admin, w_jan).unwrap();
+
+    // Mes siguiente sin foto ni contactos en la fila del mes: debe heredar del perfil
+    let w_feb = sample_worker("wf-2", &m2.month_id, "87040412345", "Plantilla", "Plantilla");
+    save_worker(&mut conn, &admin, w_feb).unwrap();
+
+    let feb_rows = load_month_workers(&conn, &m2.month_id).unwrap();
+    assert_eq!(feb_rows.len(), 1);
+    assert_eq!(feb_rows[0].direccion, "Calle Ficticia #10");
+    assert_eq!(feb_rows[0].movil_1, "51112233");
+    assert_eq!(feb_rows[0].movil_2, "52223344");
+    assert_eq!(feb_rows[0].telefono_fijo, "78889900");
+    assert_eq!(feb_rows[0].photo_data.as_deref(), Some(sample_photo));
+}
+
+#[test]
+fn test_vacation_plan_5_to_7_month_gap_and_flexible_disfrute() {
+    use crate::models::{VacationPlan, VacationRecord};
+    use crate::service::{
+        delete_vacacion_plan, list_vacacion_planes, save_vacacion, save_vacacion_plan,
+    };
+
+    let mut conn = Connection::open_in_memory().unwrap();
+    run_migrations(&conn).unwrap();
+    let admin = bootstrap_admin(&mut conn, "adm_plan", "Admin Plan", "ClaveSegura2025")
+        .unwrap()
+        .session
+        .user;
+
+    let make_plan = |m1: i64, q1: i64, m2: i64, q2: i64| VacationPlan {
+        id: String::new(),
+        year: 2026,
+        ci: "85050512345".into(),
+        nombre: "Rosa Ficticia".into(),
+        area: "Médicos".into(),
+        mes_1: m1,
+        quincena_1: q1,
+        mes_2: m2,
+        quincena_2: q2,
+        notas: "Plan anual".into(),
+        created_at: String::new(),
+        updated_at: String::new(),
+    };
+
+    // Separación menor a 5 meses o mayor a 7 meses debe fallar
+    assert!(save_vacacion_plan(&conn, &admin, make_plan(2, 1, 5, 1)).is_err());
+    assert!(save_vacacion_plan(&conn, &admin, make_plan(1, 1, 10, 2)).is_err());
+
+    // Orden invertido con diferencia válida (6 meses): debe aceptarse y normalizar el orden
+    let plans = save_vacacion_plan(&conn, &admin, make_plan(9, 2, 3, 1)).unwrap();
+    assert_eq!(plans.len(), 1);
+    assert_eq!(plans[0].mes_1, 3);
+    assert_eq!(plans[0].quincena_1, 1);
+    assert_eq!(plans[0].mes_2, 9);
+    assert_eq!(plans[0].quincena_2, 2);
+
+    // Registro manual de disfrute real flexible (14 días exactos) enlazado al periodo 1
+    let disfrute = VacationRecord {
+        id: String::new(),
+        ci: "85050512345".into(),
+        nombre: "Rosa Ficticia".into(),
+        area: "Médicos".into(),
+        fecha_inicio: "2026-03-02".into(), // lunes
+        fecha_fin: "2026-03-15".into(),    // 14 días naturales
+        dias: 0,
+        estado: "Disfrutado".into(),
+        motivo: "Periodo real".into(),
+        plan_id: Some(plans[0].id.clone()),
+        periodo_num: Some(1),
+        created_at: String::new(),
+        updated_at: String::new(),
+    };
+    let vacs = save_vacacion(&conn, &admin, disfrute).unwrap();
+    assert_eq!(vacs.len(), 1);
+    assert_eq!(vacs[0].dias, 14);
+    assert_eq!(vacs[0].fecha_fin, "2026-03-15");
+    assert_eq!(vacs[0].plan_id.as_deref(), Some(plans[0].id.as_str()));
+    assert_eq!(vacs[0].periodo_num, Some(1));
+
+    let after_del = delete_vacacion_plan(&conn, &admin, &plans[0].id, Some(2026)).unwrap();
+    assert!(after_del.is_empty());
+    assert!(list_vacacion_planes(&conn, Some(2026)).unwrap().is_empty());
+}
+
+#[test]
+fn test_catalog_usage_reports_counts_and_blocks_delete_in_use() {
+    use crate::service::get_catalog_usage;
+
+    let mut conn = Connection::open_in_memory().unwrap();
+    run_migrations(&conn).unwrap();
+    let admin = bootstrap_admin(&mut conn, "adm_cat", "Admin Cat", "ClaveSegura2025")
+        .unwrap()
+        .session
+        .user;
+
+    let m = create_empty_month(&conn, &admin, "2026-04", "Abril 2026").unwrap();
+    let used_item = CatalogItem {
+        id: "cat-area-used".into(),
+        catalog_key: "estamentos".into(),
+        code: "MED-TST".into(),
+        label: "Área En Uso Prueba".into(),
+        short_label: None,
+        sort_order: 90,
+        active: true,
+    };
+    let free_item = CatalogItem {
+        id: "cat-area-free".into(),
+        catalog_key: "estamentos".into(),
+        code: "FREE-TST".into(),
+        label: "Área Libre Prueba".into(),
+        short_label: None,
+        sort_order: 91,
+        active: true,
+    };
+    save_catalog_item(&conn, &admin, used_item.clone()).unwrap();
+    save_catalog_item(&conn, &admin, free_item.clone()).unwrap();
+
+    let mut w = sample_worker("wc-1", &m.month_id, "88060612345", "Plantilla", "Plantilla");
+    w.estamento = "Área En Uso Prueba".into();
+    save_worker(&mut conn, &admin, w).unwrap();
+
+    let usage_used = get_catalog_usage(&conn, &used_item.id).unwrap();
+    assert_eq!(usage_used.workers_count, 1);
+    assert_eq!(usage_used.approved_count, 0);
+    assert!(matches!(
+        delete_catalog_item(&conn, &admin, &used_item.id),
+        Err(RhError::Conflict(_))
+    ));
+
+    let usage_free = get_catalog_usage(&conn, &free_item.id).unwrap();
+    assert_eq!(usage_free.workers_count, 0);
+    assert_eq!(usage_free.approved_count, 0);
+    assert!(delete_catalog_item(&conn, &admin, &free_item.id).is_ok());
 }

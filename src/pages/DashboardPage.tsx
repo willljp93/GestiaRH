@@ -149,7 +149,7 @@ const GROUP_BY_LABELS: Record<NonNullable<DashboardWidget['groupBy']>, string> =
   estamento_con_cuadros: 'Área (Cuadros aparte)',
   categoria: 'Categoría',
   grupo: 'Grupo',
-  vinculo: 'Vínculo laboral',
+  vinculo: 'Situación laboral',
   cargo: 'Cargo',
   plaza: 'Plaza',
 };
@@ -166,7 +166,7 @@ const FILTER_KEY_OPTIONS = [
   { value: 'estamento', label: 'Área' },
   { value: 'categoria', label: 'Categoría' },
   { value: 'grupo', label: 'Escala salarial' },
-  { value: 'vinculo', label: 'Vínculo laboral' },
+  { value: 'vinculo', label: 'Situación laboral' },
   { value: 'plazaOcupada', label: 'Estado de plaza' },
   { value: 'esCuadro', label: 'Es Cuadro' },
   { value: 'enMision', label: 'En misión' },
@@ -401,22 +401,24 @@ export function DashboardPage({ effectiveMode }: { effectiveMode: 'light' | 'dar
     if (w.chartType === 'pie') {
       return {
         color: chartPalette,
-        tooltip: { trigger: 'item' },
+        tooltip: { trigger: 'item', formatter: '{b}: {c} ({d}%)' },
         legend: {
           type: 'plain',
-          bottom: 4,
+          bottom: 2,
           left: 'center',
+          width: '94%',
           itemWidth: 10,
           itemHeight: 10,
-          itemGap: 12,
-          padding: [6, 8, 2, 8],
+          itemGap: 10,
+          padding: [4, 8, 2, 8],
           textStyle: { color: mutedColor, fontSize: 11 },
         },
         series: [
           {
             type: 'pie',
-            radius: ['36%', '62%'],
+            radius: ['30%', '50%'],
             center: ['50%', '39%'],
+            avoidLabelOverlap: true,
             itemStyle: {
               borderRadius: 4,
               borderWidth: 1,
@@ -426,9 +428,10 @@ export function DashboardPage({ effectiveMode }: { effectiveMode: 'light' | 'dar
               color: textColor,
               fontSize: 11,
               formatter: '{b}: {c}',
-              overflow: 'none',
+              overflow: 'break',
+              width: 115,
             },
-            labelLine: { length: 10, length2: 8 },
+            labelLine: { length: 8, length2: 6 },
             data: points.map((p) => ({ name: p.label, value: p.value })),
           },
         ],
@@ -647,10 +650,10 @@ export function DashboardPage({ effectiveMode }: { effectiveMode: 'light' | 'dar
     }
     if (draftFilterKey === 'vinculo') {
       return (
-        <Field label="Vínculo" style={{ minWidth: 0 }}>
+        <Field label="Situación laboral" style={{ minWidth: 0 }}>
           <Dropdown
             size="small"
-            placeholder="Elegir vínculo…"
+            placeholder="Elegir situación laboral…"
             value={draftFilterValue}
             selectedOptions={draftFilterValue ? [draftFilterValue] : []}
             onOptionSelect={(_, d) => d.optionValue && setDraftFilterValue(d.optionValue)}

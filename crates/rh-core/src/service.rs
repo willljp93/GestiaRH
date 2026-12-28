@@ -10,11 +10,11 @@ use crate::db::create_verified_backup;
 use crate::error::{RhError, RhResult};
 use crate::models::{
     ApprovedPosition, ApprovedPositionSummaryRow, ApprovedPositionsOverview, BackupInfo,
-    CatalogItem, ComparisonEstamentoRow, ComparisonMovement, ComparisonReport, DashboardChartData,
-    DashboardChartPoint, DashboardFilter, DashboardKpiValue, DashboardSummaryResponse,
-    DashboardWidget, FieldType, GroupSummary, MonthRecord, ReportTemplate, Role, SalaryScale,
-    SchemaColumn, UserAccount, VacationRecord, WindowStateConfig, WorkerExtraProfile,
-    WorkerPageResult, WorkerQuery, WorkerRecord,
+    CatalogItem, CatalogUsage, ComparisonEstamentoRow, ComparisonMovement, ComparisonReport,
+    DashboardChartData, DashboardChartPoint, DashboardFilter, DashboardKpiValue,
+    DashboardSummaryResponse, DashboardWidget, FieldType, GroupSummary, MonthRecord,
+    ReportTemplate, Role, SalaryScale, SchemaColumn, UserAccount, VacationPlan, VacationRecord,
+    WindowStateConfig, WorkerExtraProfile, WorkerPageResult, WorkerQuery, WorkerRecord,
 };
 use crate::money::MoneyCents;
 
@@ -931,12 +931,7 @@ pub fn save_catalog_item(
     get_catalogs(conn)
 }
 
-pub fn delete_catalog_item(
-    conn: &Connection,
-    actor: &UserAccount,
-    id: &str,
-) -> RhResult<Vec<CatalogItem>> {
-    require_admin(actor)?;
+pub fn get_catalog_usage(conn: &Connection, id: &str) -> RhResult<CatalogUsage> {
     let meta: Option<(String, String, String)> = conn
         .query_row(
             "SELECT catalog_key, code, label FROM catalogs WHERE id = ?1",
@@ -949,7 +944,7 @@ pub fn delete_catalog_item(
         return Err(RhError::NotFound(msg));
     };
 
-    let usage: i64 = match catalog_key.as_str() {
+    let workers_count: i64 = match catalog_key.as_str() {
         "estamentos" => conn.query_row(
             "SELECT COUNT(*) FROM workers WHERE estamento = ?1",
             params![label],
@@ -983,15 +978,7 @@ pub fn delete_catalog_item(
         _ => 0,
     };
 
-    if usage > 0 {
-        let msg = format!(
-            "No se puede eliminar '{label}' porque está en uso por {usage} trabajador(es). \
-             Desactívelo en su lugar."
-        );
-        return Err(RhError::Conflict(msg));
-    }
-
-    let approved_usage: i64 = match catalog_key.as_str() {
+    let approved_count: i64 = match catalog_key.as_str() {
         "estamentos" => conn.query_row(
             "SELECT COUNT(*) FROM approved_positions WHERE lower(trim(area_label)) = lower(?1)",
             params![label],
@@ -1004,10 +991,34 @@ pub fn delete_catalog_item(
         )?,
         _ => 0,
     };
-    if approved_usage > 0 {
+
+    Ok(CatalogUsage {
+        id: id.to_string(),
+        label,
+        workers_count,
+        approved_count,
+    })
+}
+
+pub fn delete_catalog_item(
+    conn: &Connection,
+    actor: &UserAccount,
+    id: &str,
+) -> RhResult<Vec<CatalogItem>> {
+    require_admin(actor)?;
+    let usage = get_catalog_usage(conn, id)?;
+    if usage.workers_count > 0 {
         let msg = format!(
-            "No se puede eliminar '{label}' porque tiene {approved_usage} definición(es) en \
-             Plazas aprobadas."
+            "No se puede eliminar '{}' porque está en uso por {} trabajador(es). \
+             Desactívelo en su lugar.",
+            usage.label, usage.workers_count
+        );
+        return Err(RhError::Conflict(msg));
+    }
+    if usage.approved_count > 0 {
+        let msg = format!(
+            "No se puede eliminar '{}' porque tiene {} definición(es) en Plazas aprobadas.",
+            usage.label, usage.approved_count
         );
         return Err(RhError::Conflict(msg));
     }
@@ -1162,13 +1173,19 @@ pub fn apply_salary_scales_to_open_months(
 
 pub fn load_month_workers(conn: &Connection, month_id: &str) -> RhResult<Vec<WorkerRecord>> {
     let mut stmt = conn.prepare(
-        "SELECT id, month_id, row_order, id_tarjeta, estamento, nombre, categoria, grupo, ci,
-                plaza, cargo, vinculo, plaza_ocupada, en_mision, es_cuadro,
-                certificado_medico, licencia_maternidad, excel_total_cents, fields_json,
-                calculated_total_cents, updated_at
-         FROM workers
-         WHERE month_id = ?1
-         ORDER BY row_order ASC, nombre ASC",
+        "SELECT w.id, w.month_id, w.row_order, w.id_tarjeta, w.estamento, w.nombre, w.categoria,
+                w.grupo, w.ci, w.plaza, w.cargo, w.vinculo, w.plaza_ocupada, w.en_mision,
+                w.es_cuadro, w.certificado_medico, w.licencia_maternidad, w.excel_total_cents,
+                w.fields_json, w.calculated_total_cents, w.updated_at,
+                COALESCE(NULLIF(w.direccion, ''), wp.direccion, ''),
+                COALESCE(NULLIF(w.movil_1, ''), wp.movil_1, ''),
+                COALESCE(NULLIF(w.movil_2, ''), wp.movil_2, ''),
+                COALESCE(NULLIF(w.telefono_fijo, ''), wp.telefono_fijo, ''),
+                COALESCE(NULLIF(w.photo_data, ''), wp.photo_data)
+         FROM workers w
+         LEFT JOIN worker_profiles wp ON trim(w.ci) <> '' AND wp.ci = w.ci
+         WHERE w.month_id = ?1
+         ORDER BY w.row_order ASC, w.nombre ASC",
     )?;
     let rows = stmt
         .query_map(params![month_id], |r| {
@@ -1202,11 +1219,11 @@ pub fn load_month_workers(conn: &Connection, month_id: &str) -> RhResult<Vec<Wor
                 fields,
                 calculated_total_cents: MoneyCents(r.get(19)?),
                 updated_at: r.get(20)?,
-                direccion: String::new(),
-                movil_1: String::new(),
-                movil_2: String::new(),
-                telefono_fijo: String::new(),
-                photo_data: None,
+                direccion: r.get(21)?,
+                movil_1: r.get(22)?,
+                movil_2: r.get(23)?,
+                telefono_fijo: r.get(24)?,
+                photo_data: r.get(25)?,
             })
         })?
         .collect::<Result<Vec<_>, _>>()?;
@@ -1246,8 +1263,26 @@ fn worker_matches_filters(w: &WorkerRecord, f: &ActiveFilters<'_>) -> bool {
     if !f.estamentos.is_empty() && !f.estamentos.contains(&w.estamento) {
         return false;
     }
-    if !f.vinculos.is_empty() && !f.vinculos.contains(&w.vinculo) {
-        return false;
+    if !f.vinculos.is_empty() {
+        let matched = f.vinculos.iter().any(|v| {
+            let vl = v.trim().to_lowercase();
+            if w.vinculo.eq_ignore_ascii_case(v.trim()) {
+                return true;
+            }
+            if (vl == "misión" || vl == "mision" || vl == "en misión") && w.en_mision {
+                return true;
+            }
+            if (vl.starts_with("cert") || vl == "certificado médico") && w.certificado_medico {
+                return true;
+            }
+            if (vl.starts_with("lic") || vl.contains("maternidad")) && w.licencia_maternidad {
+                return true;
+            }
+            false
+        });
+        if !matched {
+            return false;
+        }
     }
     if !f.grupos.is_empty() && !f.grupos.contains(&w.grupo) {
         return false;
@@ -1765,21 +1800,27 @@ pub fn save_worker(
         }
     }
 
-    // Validación explícita de unicidad compuesta (month_id, ci, plaza) solo cuando CI no está vacío:
-    // las plazas vacantes pueden compartir CI vacío sin colisión.
+    // Validación explícita de unicidad compuesta (month_id, ci, plaza, estamento):
+    // permite pluriempleo del mismo trabajador en otra área y vacantes con CI vacío.
     if !worker.ci.is_empty() {
         let dup: Option<String> = conn
             .query_row(
                 "SELECT nombre FROM workers
-                 WHERE month_id = ?1 AND ci = ?2 AND plaza = ?3 AND id != ?4",
-                params![worker.month_id, worker.ci, worker.plaza, worker.id],
+                 WHERE month_id = ?1 AND ci = ?2 AND plaza = ?3 AND estamento = ?4 AND id != ?5",
+                params![
+                    worker.month_id,
+                    worker.ci,
+                    worker.plaza,
+                    worker.estamento,
+                    worker.id
+                ],
                 |r| r.get(0),
             )
             .ok();
         if let Some(existing_name) = dup {
             let msg = format!(
-                "Ya existe un registro con CI {} en la plaza '{}' ({existing_name}). Use otra plaza.",
-                worker.ci, worker.plaza
+                "Ya existe un registro con CI {} en la plaza '{}' del área '{}' ({existing_name}).",
+                worker.ci, worker.plaza, worker.estamento
             );
             return Err(RhError::Conflict(msg));
         }
@@ -1895,6 +1936,24 @@ pub fn save_worker(
         worker.row_order = max_order + 1;
     }
 
+    worker.direccion = worker.direccion.trim().to_string();
+    worker.movil_1 = worker.movil_1.trim().to_string();
+    worker.movil_2 = worker.movil_2.trim().to_string();
+    worker.telefono_fijo = worker.telefono_fijo.trim().to_string();
+    if let Some(photo) = worker.photo_data.as_deref() {
+        let trimmed = photo.trim();
+        if trimmed.is_empty() {
+            worker.photo_data = None;
+        } else if !trimmed.starts_with("data:image/") || trimmed.len() > 220_000 {
+            return Err(RhError::Validation(
+                "La foto del trabajador no tiene un formato válido o supera el tamaño permitido."
+                    .into(),
+            ));
+        } else {
+            worker.photo_data = Some(trimmed.to_string());
+        }
+    }
+
     let fields_json = serde_json::to_string(&worker.fields)?;
     let tx = conn.transaction()?;
     tx.execute(
@@ -1902,10 +1961,12 @@ pub fn save_worker(
             id, month_id, row_order, id_tarjeta, estamento, nombre, categoria, grupo, ci,
             plaza, cargo, vinculo, plaza_ocupada, en_mision, es_cuadro,
             certificado_medico, licencia_maternidad, excel_total_cents, fields_json,
-            calculated_total_cents, updated_at
+            calculated_total_cents, updated_at,
+            direccion, movil_1, movil_2, telefono_fijo, photo_data
         ) VALUES (
             ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10,
-            ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21
+            ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21,
+            ?22, ?23, ?24, ?25, ?26
         )
         ON CONFLICT(id) DO UPDATE SET
             row_order = excluded.row_order,
@@ -1926,7 +1987,12 @@ pub fn save_worker(
             excel_total_cents = excluded.excel_total_cents,
             fields_json = excluded.fields_json,
             calculated_total_cents = excluded.calculated_total_cents,
-            updated_at = excluded.updated_at",
+            updated_at = excluded.updated_at,
+            direccion = excluded.direccion,
+            movil_1 = excluded.movil_1,
+            movil_2 = excluded.movil_2,
+            telefono_fijo = excluded.telefono_fijo,
+            photo_data = excluded.photo_data",
         params![
             worker.id,
             worker.month_id,
@@ -1948,9 +2014,39 @@ pub fn save_worker(
             worker.excel_total_cents.map(|m| m.0),
             fields_json,
             worker.calculated_total_cents.0,
-            worker.updated_at
+            worker.updated_at,
+            worker.direccion,
+            worker.movil_1,
+            worker.movil_2,
+            worker.telefono_fijo,
+            worker.photo_data
         ],
     )?;
+
+    if !worker.ci.is_empty() && (worker.plaza_ocupada || worker.vinculo == "Pluriempleo") {
+        tx.execute(
+            "INSERT INTO worker_profiles (
+                ci, photo_data, direccion, movil_1, movil_2, telefono_fijo, updated_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+             ON CONFLICT(ci) DO UPDATE SET
+                photo_data = excluded.photo_data,
+                direccion = excluded.direccion,
+                movil_1 = excluded.movil_1,
+                movil_2 = excluded.movil_2,
+                telefono_fijo = excluded.telefono_fijo,
+                updated_at = excluded.updated_at",
+            params![
+                worker.ci,
+                worker.photo_data,
+                worker.direccion,
+                worker.movil_1,
+                worker.movil_2,
+                worker.telefono_fijo,
+                worker.updated_at
+            ],
+        )?;
+    }
+
     tx.commit()?;
     Ok(worker)
 }
@@ -2174,14 +2270,15 @@ pub fn bulk_reclassify_workers(
     let detail = match (trimmed_area, trimmed_vinculo) {
         (Some(a), Some(v)) => {
             format!(
-                "Reclasificación masiva de {updated} trabajadores a Área '{a}' y Vínculo '{v}'."
+                "Reclasificación masiva de {updated} trabajadores a Área '{a}' \
+                 y Situación laboral '{v}'."
             )
         }
         (Some(a), None) => {
             format!("Reclasificación masiva de {updated} trabajadores a Área '{a}'.")
         }
         (None, Some(v)) => {
-            format!("Reclasificación masiva de {updated} trabajadores a Vínculo '{v}'.")
+            format!("Reclasificación masiva de {updated} trabajadores a Situación laboral '{v}'.")
         }
         (None, None) => String::new(),
     };
@@ -2555,8 +2652,8 @@ pub fn compare_months(
     target_workers: &[WorkerRecord],
 ) -> ComparisonReport {
     let mut est_map: BTreeMap<String, ComparisonEstamentoRow> = BTreeMap::new();
-    let mut base_by_slot: HashMap<(&str, &str), &WorkerRecord> = HashMap::new();
-    let mut target_by_slot: HashMap<(&str, &str), &WorkerRecord> = HashMap::new();
+    let mut base_by_slot: HashMap<(&str, &str, &str), &WorkerRecord> = HashMap::new();
+    let mut target_by_slot: HashMap<(&str, &str, &str), &WorkerRecord> = HashMap::new();
 
     let mut base_total = MoneyCents::ZERO;
     let mut target_total = MoneyCents::ZERO;
@@ -2568,7 +2665,7 @@ pub fn compare_months(
         if w.plaza_ocupada {
             base_occupied_count += 1;
             if !w.ci.trim().is_empty() {
-                base_by_slot.insert((w.ci.as_str(), w.plaza.as_str()), w);
+                base_by_slot.insert((w.ci.as_str(), w.plaza.as_str(), w.estamento.as_str()), w);
             }
         }
         let default_row = ComparisonEstamentoRow {
@@ -2592,7 +2689,7 @@ pub fn compare_months(
         if w.plaza_ocupada {
             target_occupied_count += 1;
             if !w.ci.trim().is_empty() {
-                target_by_slot.insert((w.ci.as_str(), w.plaza.as_str()), w);
+                target_by_slot.insert((w.ci.as_str(), w.plaza.as_str(), w.estamento.as_str()), w);
             }
         }
         let default_row = ComparisonEstamentoRow {
@@ -2621,16 +2718,16 @@ pub fn compare_months(
         .collect();
 
     let mut movements = Vec::new();
-    for ((ci, plaza), tw) in &target_by_slot {
-        match base_by_slot.get(&(*ci, *plaza)) {
+    for ((ci, plaza, area), tw) in &target_by_slot {
+        match base_by_slot.get(&(*ci, *plaza, *area)) {
             None => movements.push(ComparisonMovement {
-                id: format!("mov-alta-{ci}-{plaza}"),
+                id: format!("mov-alta-{ci}-{plaza}-{area}"),
                 ci: (*ci).to_string(),
                 plaza: (*plaza).to_string(),
                 nombre: tw.nombre.clone(),
                 estamento: tw.estamento.clone(),
                 kind: "alta".to_string(),
-                detail: format!("Ingreso en {} ({})", tw.cargo, plaza),
+                detail: format!("Ingreso en {} ({} · {})", tw.cargo, plaza, area),
                 base_total_cents: MoneyCents::ZERO,
                 target_total_cents: tw.calculated_total_cents,
                 delta_cents: tw.calculated_total_cents,
@@ -2642,7 +2739,7 @@ pub fn compare_months(
                 {
                     let delta = tw.calculated_total_cents - bw.calculated_total_cents;
                     movements.push(ComparisonMovement {
-                        id: format!("mov-chg-{ci}-{plaza}"),
+                        id: format!("mov-chg-{ci}-{plaza}-{area}"),
                         ci: (*ci).to_string(),
                         plaza: (*plaza).to_string(),
                         nombre: tw.nombre.clone(),
@@ -2661,16 +2758,16 @@ pub fn compare_months(
         }
     }
 
-    for ((ci, plaza), bw) in &base_by_slot {
-        if !target_by_slot.contains_key(&(*ci, *plaza)) {
+    for ((ci, plaza, area), bw) in &base_by_slot {
+        if !target_by_slot.contains_key(&(*ci, *plaza, *area)) {
             movements.push(ComparisonMovement {
-                id: format!("mov-baja-{ci}-{plaza}"),
+                id: format!("mov-baja-{ci}-{plaza}-{area}"),
                 ci: (*ci).to_string(),
                 plaza: (*plaza).to_string(),
                 nombre: bw.nombre.clone(),
                 estamento: bw.estamento.clone(),
                 kind: "baja".to_string(),
-                detail: format!("Baja desde {} ({})", bw.cargo, plaza),
+                detail: format!("Baja desde {} ({} · {})", bw.cargo, plaza, area),
                 base_total_cents: bw.calculated_total_cents,
                 target_total_cents: MoneyCents::ZERO,
                 delta_cents: MoneyCents(-bw.calculated_total_cents.0),
@@ -2955,7 +3052,8 @@ fn validate_optional_iso_date(raw: &str, label: &str) -> RhResult<String> {
 
 pub fn list_vacaciones(conn: &Connection) -> RhResult<Vec<VacationRecord>> {
     let mut stmt = conn.prepare(
-        "SELECT id, ci, nombre, area, fecha_inicio, dias, estado, motivo, created_at, updated_at
+        "SELECT id, ci, nombre, area, fecha_inicio, fecha_fin, dias, estado, motivo,
+                plan_id, periodo_num, created_at, updated_at
          FROM vacaciones
          ORDER BY fecha_inicio ASC, nombre ASC",
     )?;
@@ -2967,11 +3065,14 @@ pub fn list_vacaciones(conn: &Connection) -> RhResult<Vec<VacationRecord>> {
                 nombre: r.get(2)?,
                 area: r.get(3)?,
                 fecha_inicio: r.get(4)?,
-                dias: r.get(5)?,
-                estado: r.get(6)?,
-                motivo: r.get(7)?,
-                created_at: r.get(8)?,
-                updated_at: r.get(9)?,
+                fecha_fin: r.get(5)?,
+                dias: r.get(6)?,
+                estado: r.get(7)?,
+                motivo: r.get(8)?,
+                plan_id: r.get(9)?,
+                periodo_num: r.get(10)?,
+                created_at: r.get(11)?,
+                updated_at: r.get(12)?,
             })
         })?
         .collect::<Result<Vec<_>, _>>()?;
@@ -2999,11 +3100,32 @@ pub fn save_vacacion(
             "Las vacaciones deben comenzar en día laborable (no domingo).".into(),
         ));
     }
-    if !matches!(item.dias, 7 | 10 | 15 | 20 | 30) {
-        return Err(RhError::Validation(
-            "La duración debe ser de 30, 20, 15, 10 o 7 días naturales.".into(),
-        ));
-    }
+    let raw_fin = item.fecha_fin.trim();
+    let (fecha_fin, dias) = if !raw_fin.is_empty() {
+        let end_date = NaiveDate::parse_from_str(raw_fin, "%Y-%m-%d").map_err(|_| {
+            RhError::Validation("La fecha de fin de vacaciones no es válida.".into())
+        })?;
+        if end_date < start_date {
+            return Err(RhError::Validation(
+                "La fecha de fin debe ser igual o posterior a la fecha de inicio.".into(),
+            ));
+        }
+        let span = (end_date - start_date).num_days() + 1;
+        if !(1..=60).contains(&span) {
+            return Err(RhError::Validation(
+                "La duración real debe estar entre 1 y 60 días naturales.".into(),
+            ));
+        }
+        (raw_fin.to_string(), span)
+    } else {
+        if !(1..=60).contains(&item.dias) {
+            return Err(RhError::Validation(
+                "La duración debe estar entre 1 y 60 días naturales.".into(),
+            ));
+        }
+        let end_date = start_date + chrono::Duration::days(item.dias - 1);
+        (end_date.format("%Y-%m-%d").to_string(), item.dias)
+    };
     let estado = item.estado.trim();
     if !matches!(
         estado,
@@ -3013,6 +3135,19 @@ pub fn save_vacacion(
             "Estado de vacaciones no válido.".into(),
         ));
     }
+    if let Some(pnum) = item.periodo_num {
+        if !matches!(pnum, 1 | 2) {
+            return Err(RhError::Validation(
+                "El periodo enlazado debe ser 1 o 2.".into(),
+            ));
+        }
+    }
+    let plan_id = item
+        .plan_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
     let id = if item.id.trim().is_empty() {
         format!("vac-{}", Uuid::new_v4())
     } else {
@@ -3026,16 +3161,20 @@ pub fn save_vacacion(
     };
     conn.execute(
         "INSERT INTO vacaciones (
-            id, ci, nombre, area, fecha_inicio, dias, estado, motivo, created_at, updated_at
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+            id, ci, nombre, area, fecha_inicio, fecha_fin, dias, estado, motivo,
+            plan_id, periodo_num, created_at, updated_at
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
          ON CONFLICT(id) DO UPDATE SET
             ci = excluded.ci,
             nombre = excluded.nombre,
             area = excluded.area,
             fecha_inicio = excluded.fecha_inicio,
+            fecha_fin = excluded.fecha_fin,
             dias = excluded.dias,
             estado = excluded.estado,
             motivo = excluded.motivo,
+            plan_id = excluded.plan_id,
+            periodo_num = excluded.periodo_num,
             updated_at = excluded.updated_at",
         params![
             id,
@@ -3043,9 +3182,12 @@ pub fn save_vacacion(
             item.nombre.trim(),
             item.area.trim(),
             fecha_inicio,
-            item.dias,
+            fecha_fin,
+            dias,
             estado,
             item.motivo.trim(),
+            plan_id,
+            item.periodo_num,
             created,
             now
         ],
@@ -3061,6 +3203,143 @@ pub fn delete_vacacion(
     require_admin(actor)?;
     conn.execute("DELETE FROM vacaciones WHERE id = ?1", params![id.trim()])?;
     list_vacaciones(conn)
+}
+
+pub fn list_vacacion_planes(conn: &Connection, year: Option<i64>) -> RhResult<Vec<VacationPlan>> {
+    let mapper = |r: &rusqlite::Row<'_>| {
+        Ok(VacationPlan {
+            id: r.get(0)?,
+            year: r.get(1)?,
+            ci: r.get(2)?,
+            nombre: r.get(3)?,
+            area: r.get(4)?,
+            mes_1: r.get(5)?,
+            quincena_1: r.get(6)?,
+            mes_2: r.get(7)?,
+            quincena_2: r.get(8)?,
+            notas: r.get(9)?,
+            created_at: r.get(10)?,
+            updated_at: r.get(11)?,
+        })
+    };
+    let rows = if let Some(y) = year {
+        let mut stmt = conn.prepare(
+            "SELECT id, year, ci, nombre, area, mes_1, quincena_1, mes_2, quincena_2,
+                    notas, created_at, updated_at
+             FROM vacaciones_planes
+             WHERE year = ?1
+             ORDER BY area ASC, nombre ASC",
+        )?;
+        let collected = stmt.query_map(params![y], mapper)?;
+        collected.collect::<Result<Vec<_>, _>>()?
+    } else {
+        let mut stmt = conn.prepare(
+            "SELECT id, year, ci, nombre, area, mes_1, quincena_1, mes_2, quincena_2,
+                    notas, created_at, updated_at
+             FROM vacaciones_planes
+             ORDER BY year DESC, area ASC, nombre ASC",
+        )?;
+        let collected = stmt.query_map([], mapper)?;
+        collected.collect::<Result<Vec<_>, _>>()?
+    };
+    Ok(rows)
+}
+
+pub fn save_vacacion_plan(
+    conn: &Connection,
+    actor: &UserAccount,
+    plan: VacationPlan,
+) -> RhResult<Vec<VacationPlan>> {
+    require_admin(actor)?;
+    let ci = plan.ci.trim();
+    if ci.is_empty() {
+        return Err(RhError::Validation(
+            "El carné o identificador del trabajador es obligatorio.".into(),
+        ));
+    }
+    if !(2000..=2100).contains(&plan.year) {
+        return Err(RhError::Validation(
+            "El año del plan anual debe estar entre 2000 y 2100.".into(),
+        ));
+    }
+    if !(1..=12).contains(&plan.mes_1) || !(1..=12).contains(&plan.mes_2) {
+        return Err(RhError::Validation(
+            "Los meses de los dos periodos deben estar entre 1 (enero) y 12 (diciembre).".into(),
+        ));
+    }
+    if !matches!(plan.quincena_1, 1 | 2) || !matches!(plan.quincena_2, 1 | 2) {
+        return Err(RhError::Validation(
+            "Cada periodo debe ubicarse en la 1.ª o 2.ª quincena del mes.".into(),
+        ));
+    }
+    let (m1, q1, m2, q2) = if (plan.mes_1, plan.quincena_1) <= (plan.mes_2, plan.quincena_2) {
+        (plan.mes_1, plan.quincena_1, plan.mes_2, plan.quincena_2)
+    } else {
+        (plan.mes_2, plan.quincena_2, plan.mes_1, plan.quincena_1)
+    };
+    let month_gap = m2 - m1;
+    if !(5..=7).contains(&month_gap) {
+        let msg = format!(
+            "Los dos periodos deben tener entre 5 y 7 meses de diferencia \
+             (actualmente {month_gap} mes(es))."
+        );
+        return Err(RhError::Validation(msg));
+    }
+    let id = if plan.id.trim().is_empty() {
+        format!("vplan-{}", Uuid::new_v4())
+    } else {
+        plan.id.trim().to_string()
+    };
+    let now = Utc::now().to_rfc3339();
+    let created = if plan.created_at.trim().is_empty() {
+        now.clone()
+    } else {
+        plan.created_at.trim().to_string()
+    };
+    conn.execute(
+        "INSERT INTO vacaciones_planes (
+            id, year, ci, nombre, area, mes_1, quincena_1, mes_2, quincena_2,
+            notas, created_at, updated_at
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+         ON CONFLICT(year, ci) DO UPDATE SET
+            nombre = excluded.nombre,
+            area = excluded.area,
+            mes_1 = excluded.mes_1,
+            quincena_1 = excluded.quincena_1,
+            mes_2 = excluded.mes_2,
+            quincena_2 = excluded.quincena_2,
+            notas = excluded.notas,
+            updated_at = excluded.updated_at",
+        params![
+            id,
+            plan.year,
+            ci,
+            plan.nombre.trim(),
+            plan.area.trim(),
+            m1,
+            q1,
+            m2,
+            q2,
+            plan.notas.trim(),
+            created,
+            now
+        ],
+    )?;
+    list_vacacion_planes(conn, Some(plan.year))
+}
+
+pub fn delete_vacacion_plan(
+    conn: &Connection,
+    actor: &UserAccount,
+    id: &str,
+    year: Option<i64>,
+) -> RhResult<Vec<VacationPlan>> {
+    require_admin(actor)?;
+    conn.execute(
+        "DELETE FROM vacaciones_planes WHERE id = ?1",
+        params![id.trim()],
+    )?;
+    list_vacacion_planes(conn, year)
 }
 
 pub fn list_worker_extra_profiles(conn: &Connection) -> RhResult<Vec<WorkerExtraProfile>> {
