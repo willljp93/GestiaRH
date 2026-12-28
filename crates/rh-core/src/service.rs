@@ -1693,7 +1693,7 @@ pub fn save_worker(
     }
     if !worker.plaza_ocupada {
         worker.ci = String::new();
-        worker.id_tarjeta = String::new();
+        worker.id_tarjeta = None;
         worker.en_mision = false;
         worker.certificado_medico = false;
         worker.licencia_maternidad = false;
