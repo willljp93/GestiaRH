@@ -204,7 +204,7 @@ async function captureTheme(browser, theme, results) {
       }
     });
 
-    await page.goto(BASE_URL, { waitUntil: 'networkidle' });
+    await page.goto(BASE_URL, { waitUntil: 'domcontentloaded' });
     await page.getByText('Seleccione su cuenta de la aplicación para continuar:').waitFor();
 
     // 2. Login estilo Windows (tarjetas con avatares circulares)
