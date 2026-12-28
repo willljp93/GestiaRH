@@ -61,21 +61,22 @@ jobs:
       - name: Stage portable and normal NSIS installer
         shell: pwsh
         run: |
-          $stage = "artifacts/windows-dist"
-          Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $stage
-          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          $portableStage = "artifacts/windows-portable"
+          $installersStage = "artifacts/windows-installers"
+          Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $portableStage, $installersStage
+          New-Item -ItemType Directory -Force -Path $portableStage, $installersStage | Out-Null
 
           $portable = "target/release/rh-salud-tauri.exe"
           if (-not (Test-Path $portable)) {
             throw "No se encontró el ejecutable portable en $portable"
           }
-          Copy-Item -Path $portable -Destination "$stage/GestiaRH (portable).exe"
+          Copy-Item -Path $portable -Destination "$portableStage/GestiaRH (portable).exe"
 
           $setup = Get-ChildItem -Path "target/release/bundle/nsis" -Filter "*-setup.exe" | Select-Object -First 1
           if (-not $setup) {
             throw "No se encontró el instalador NSIS normal en target/release/bundle/nsis"
           }
-          Copy-Item -Path $setup.FullName -Destination "$stage/GestiaRH (setup).exe"
+          Copy-Item -Path $setup.FullName -Destination "$installersStage/GestiaRH (setup).exe"
 
       - name: Clean previous NSIS output before offline build
         shell: pwsh
@@ -88,16 +89,17 @@ jobs:
       - name: Stage and verify Windows deliverables
         shell: pwsh
         run: |
-          $stage = "artifacts/windows-dist"
+          $portableStage = "artifacts/windows-portable"
+          $installersStage = "artifacts/windows-installers"
           $offline = Get-ChildItem -Path "target/release/bundle/nsis" -Filter "*-setup.exe" | Select-Object -First 1
           if (-not $offline) {
             throw "No se encontró el instalador NSIS sin internet en target/release/bundle/nsis"
           }
-          Copy-Item -Path $offline.FullName -Destination "$stage/GestiaRH (setup sin internet).exe"
+          Copy-Item -Path $offline.FullName -Destination "$installersStage/GestiaRH (setup sin internet).exe"
 
-          $portablePath = "$stage/GestiaRH (portable).exe"
-          $normalPath = "$stage/GestiaRH (setup).exe"
-          $offlinePath = "$stage/GestiaRH (setup sin internet).exe"
+          $portablePath = "$portableStage/GestiaRH (portable).exe"
+          $normalPath = "$installersStage/GestiaRH (setup).exe"
+          $offlinePath = "$installersStage/GestiaRH (setup sin internet).exe"
 
           foreach ($f in @($portablePath, $normalPath, $offlinePath)) {
             if (-not (Test-Path $f)) {
@@ -120,13 +122,20 @@ jobs:
             throw "El instalador sin internet ($offlineMB MB) no parece incluir WebView2 integrado; solo supera en $diffMB MB al normal ($normalMB MB). Se esperaba al menos +80 MB."
           }
 
-          Get-ChildItem -Path $stage | Format-Table Name, Length, @{Name="MB"; Expression={[math]::Round($_.Length / 1MB, 2)}} -AutoSize
+          Get-ChildItem -Path $portableStage, $installersStage | Format-Table DirectoryName, Name, Length, @{Name="MB"; Expression={[math]::Round($_.Length / 1MB, 2)}} -AutoSize
+
+      - name: Upload portable executable artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: gestiarh-windows-portable
+          path: artifacts/windows-portable/*.exe
+          if-no-files-found: error
 
       - name: Upload installer artifacts
         uses: actions/upload-artifact@v6
         with:
           name: gestiarh-windows-installers
-          path: artifacts/windows-dist/*.exe
+          path: artifacts/windows-installers/*.exe
           if-no-files-found: error
 
   ui-screenshots:
