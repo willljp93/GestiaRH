@@ -796,12 +796,14 @@ pub fn run_migrations(conn: &Connection) -> RhResult<()> {
     if current < 9 {
         let tx = conn.unchecked_transaction()?;
         // GestiaRH: deduplicar Categorías por código (conserva la primera, sin tocar trabajadores).
-        tx.execute(
-            "DELETE FROM catalogs WHERE catalog_key = 'categorias' AND rowid NOT IN (
+        if has_table(&tx, "catalogs")? {
+            tx.execute(
+                "DELETE FROM catalogs WHERE catalog_key = 'categorias' AND rowid NOT IN (
                 SELECT MIN(rowid) FROM catalogs WHERE catalog_key = 'categorias' GROUP BY upper(trim(code))
-            )",
-            [],
-        )?;
+                )",
+                [],
+            )?;
+        }
         tx.execute_batch(
             "CREATE TABLE IF NOT EXISTS vacaciones (
                 id TEXT PRIMARY KEY,
@@ -818,12 +820,19 @@ pub fn run_migrations(conn: &Connection) -> RhResult<()> {
             CREATE INDEX IF NOT EXISTS idx_vacaciones_ci ON vacaciones(ci);
             CREATE INDEX IF NOT EXISTS idx_vacaciones_inicio ON vacaciones(fecha_inicio);",
         )?;
-        let _ = tx.execute("ALTER TABLE worker_profiles ADD COLUMN fecha_nacimiento TEXT NOT NULL DEFAULT ''", []);
-        let _ = tx.execute("ALTER TABLE worker_profiles ADD COLUMN fecha_ingreso TEXT NOT NULL DEFAULT ''", []);
+        let _ = tx.execute(
+            "ALTER TABLE worker_profiles ADD COLUMN fecha_nacimiento TEXT NOT NULL DEFAULT ''",
+            [],
+        );
+        let _ = tx.execute(
+            "ALTER TABLE worker_profiles ADD COLUMN fecha_ingreso TEXT NOT NULL DEFAULT ''",
+            [],
+        );
         // Textos llanos y gráfico de barras en instalaciones existentes.
         let _ = tx.execute("UPDATE dashboard_widgets SET subtitle = 'Total del mes, incluidas columnas ocultas' WHERE subtitle LIKE 'Fuente única SQL%'", []);
         let _ = tx.execute("UPDATE dashboard_widgets SET title = 'Masa salarial por escala salarial', subtitle = 'Grupo 4 al 25', chart_type = 'bar' WHERE id = 'chart-grp'", []);
-        let description = "GestiaRH: vacaciones, cumpleaños, fecha de ingreso y categorías sin duplicados v9";
+        let description =
+            "GestiaRH: vacaciones, cumpleaños, fecha de ingreso y categorías sin duplicados v9";
         let applied_at = Utc::now().to_rfc3339();
         tx.execute(
             "INSERT INTO schema_migrations (version, description, applied_at) VALUES (?1, ?2, ?3)",

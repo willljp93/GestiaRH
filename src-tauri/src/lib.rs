@@ -937,11 +937,29 @@ fn pdf_escape(s: &str) -> String {
     let mut out = String::new();
     for ch in s.chars() {
         let c = match ch {
-            'á'|'à' => "a", 'é'|'è' => "e", 'í'|'ì' => "i", 'ó'|'ò' => "o", 'ú'|'ù'|'ü' => "u",
-            'Á' => "A", 'É' => "E", 'Í' => "I", 'Ó' => "O", 'Ú'|'Ü' => "U",
-            'ñ' => "n", 'Ñ' => "N", '—'|'–' => "-", '·' => "-", '“'|'”' => "\"", '‘'|'’' => "'",
-            '(' => "\\(", ')' => "\\)", '\\' => "\\\\",
-            c if (c as u32) < 128 => { out.push(c); continue; }
+            'á' | 'à' => "a",
+            'é' | 'è' => "e",
+            'í' | 'ì' => "i",
+            'ó' | 'ò' => "o",
+            'ú' | 'ù' | 'ü' => "u",
+            'Á' => "A",
+            'É' => "E",
+            'Í' => "I",
+            'Ó' => "O",
+            'Ú' | 'Ü' => "U",
+            'ñ' => "n",
+            'Ñ' => "N",
+            '—' | '–' => "-",
+            '·' => "-",
+            '“' | '”' => "\"",
+            '‘' | '’' => "'",
+            '(' => "\\(",
+            ')' => "\\)",
+            '\\' => "\\\\",
+            c if (c as u32) < 128 => {
+                out.push(c);
+                continue;
+            }
             _ => "?",
         };
         out.push_str(c);
@@ -951,31 +969,57 @@ fn pdf_escape(s: &str) -> String {
 
 fn build_report_pdf(institution: &str, title: &str, subtitle: &str, lines: &[String]) -> Vec<u8> {
     let per_page = 42usize;
-    let pages: Vec<&[String]> = if lines.is_empty() { vec![&[]] } else { lines.chunks(per_page).collect() };
+    let pages: Vec<&[String]> = if lines.is_empty() {
+        vec![&[]]
+    } else {
+        lines.chunks(per_page).collect()
+    };
     let total = pages.len();
     let mut objects: Vec<String> = Vec::new();
     // 1 catalog, 2 pages, 3 font; page/content pairs from 4
     let mut kids = String::new();
-    for i in 0..total { kids.push_str(&format!("{} 0 R ", 4 + i * 2)); }
+    for i in 0..total {
+        kids.push_str(&format!("{} 0 R ", 4 + i * 2));
+    }
     objects.push("<< /Type /Catalog /Pages 2 0 R >>".into());
     objects.push(format!("<< /Type /Pages /Kids [{kids}] /Count {total} >>"));
-    objects.push("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>".into());
+    objects.push(
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>".into(),
+    );
     for (i, chunk) in pages.iter().enumerate() {
         let content_id = 5 + i * 2;
         objects.push(format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents {content_id} 0 R >>"));
         let mut s = String::new();
-        s.push_str(&format!("BT /F1 15 Tf 40 800 Td ({}) Tj ET\n", pdf_escape(institution)));
-        s.push_str(&format!("BT /F1 13 Tf 40 778 Td ({}) Tj ET\n", pdf_escape(title)));
-        s.push_str(&format!("BT /F1 10 Tf 40 762 Td ({}) Tj ET\n", pdf_escape(subtitle)));
+        s.push_str(&format!(
+            "BT /F1 15 Tf 40 800 Td ({}) Tj ET\n",
+            pdf_escape(institution)
+        ));
+        s.push_str(&format!(
+            "BT /F1 13 Tf 40 778 Td ({}) Tj ET\n",
+            pdf_escape(title)
+        ));
+        s.push_str(&format!(
+            "BT /F1 10 Tf 40 762 Td ({}) Tj ET\n",
+            pdf_escape(subtitle)
+        ));
         s.push_str("0.6 w 40 752 m 555 752 l S\n");
         let mut y = 734;
         for line in chunk.iter() {
             let bold = line.starts_with("## ");
             let text = line.trim_start_matches("## ");
-            s.push_str(&format!("BT /F1 {} Tf 40 {} Td ({}) Tj ET\n", if bold { 11 } else { 9.5 }, y, pdf_escape(&text.chars().take(118).collect::<String>())));
+            s.push_str(&format!(
+                "BT /F1 {} Tf 40 {} Td ({}) Tj ET\n",
+                if bold { 11 } else { 9.5 },
+                y,
+                pdf_escape(&text.chars().take(118).collect::<String>())
+            ));
             y -= 16;
         }
-        s.push_str(&format!("BT /F1 9 Tf 40 36 Td (Pagina {} de {} - GestiaRH) Tj ET\n", i + 1, total));
+        s.push_str(&format!(
+            "BT /F1 9 Tf 40 36 Td (Pagina {} de {} - GestiaRH) Tj ET\n",
+            i + 1,
+            total
+        ));
         objects.push(format!("<< /Length {} >>\nstream\n{}endstream", s.len(), s));
     }
     let mut pdf = String::from("%PDF-1.4\n");
@@ -985,9 +1029,18 @@ fn build_report_pdf(institution: &str, title: &str, subtitle: &str, lines: &[Str
         pdf.push_str(&format!("{} 0 obj\n{}\nendobj\n", i + 1, obj));
     }
     let xref = pdf.len();
-    pdf.push_str(&format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1));
-    for off in offsets { pdf.push_str(&format!("{off:010} 00000 n \n")); }
-    pdf.push_str(&format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{}\n%%EOF\n", objects.len() + 1, xref));
+    pdf.push_str(&format!(
+        "xref\n0 {}\n0000000000 65535 f \n",
+        objects.len() + 1
+    ));
+    for off in offsets {
+        pdf.push_str(&format!("{off:010} 00000 n \n"));
+    }
+    pdf.push_str(&format!(
+        "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{}\n%%EOF\n",
+        objects.len() + 1,
+        xref
+    ));
     pdf.into_bytes()
 }
 
@@ -1006,15 +1059,31 @@ async fn cmd_generate_report_pdf(
         let conn = lock_conn_arc(&conn_arc)?;
         let actor = require_session(&conn, token)?;
         if format!("{:?}", actor.role) != "Admin" && !actor.can_export {
-            return Err(ErrorPayload { code: "FORBIDDEN", message: "No tiene permiso para exportar informes. Pida al administrador que lo active.".into() });
+            return Err(ErrorPayload {
+                code: "FORBIDDEN",
+                message:
+                    "No tiene permiso para exportar informes. Pida al administrador que lo active."
+                        .into(),
+            });
         }
         drop(conn);
         let path = validate_file_path(&output_path, false, &["pdf"])?;
         let bytes = build_report_pdf(&institution, &title, &subtitle, &lines);
         let tmp = path.with_extension(format!("pdf.{}.tmp", Uuid::new_v4()));
-        fs::write(&tmp, &bytes).map_err(|e| ErrorPayload { code: "IO_ERROR", message: format!("No se pudo escribir el informe PDF: {e}") })?;
-        fs::rename(&tmp, &path).map_err(|e| { let _ = fs::remove_file(&tmp); ErrorPayload { code: "IO_ERROR", message: format!("No se pudo guardar el informe PDF: {e}") } })
-    }).await.map_err(join_err)?
+        fs::write(&tmp, &bytes).map_err(|e| ErrorPayload {
+            code: "IO_ERROR",
+            message: format!("No se pudo escribir el informe PDF: {e}"),
+        })?;
+        fs::rename(&tmp, &path).map_err(|e| {
+            let _ = fs::remove_file(&tmp);
+            ErrorPayload {
+                code: "IO_ERROR",
+                message: format!("No se pudo guardar el informe PDF: {e}"),
+            }
+        })
+    })
+    .await
+    .map_err(join_err)?
 }
 
 #[tauri::command]
