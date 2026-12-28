@@ -3018,21 +3018,23 @@ fn test_catalog_usage_reports_counts_and_blocks_delete_in_use() {
         catalog_key: "estamentos".into(),
         code: "MED-TST".into(),
         label: "Área En Uso Prueba".into(),
-        short_label: None,
         sort_order: 90,
         active: true,
+        description: String::new(),
+        alt_name: String::new(),
     };
     let free_item = CatalogItem {
         id: "cat-area-free".into(),
         catalog_key: "estamentos".into(),
         code: "FREE-TST".into(),
         label: "Área Libre Prueba".into(),
-        short_label: None,
         sort_order: 91,
         active: true,
+        description: String::new(),
+        alt_name: String::new(),
     };
-    save_catalog_item(&conn, &admin, used_item.clone()).unwrap();
-    save_catalog_item(&conn, &admin, free_item.clone()).unwrap();
+    save_catalog_item(&mut conn, &admin, used_item.clone()).unwrap();
+    save_catalog_item(&mut conn, &admin, free_item.clone()).unwrap();
 
     let mut w = sample_worker("wc-1", &m.month_id, "88060612345", "Plantilla", "Plantilla");
     w.estamento = "Área En Uso Prueba".into();
