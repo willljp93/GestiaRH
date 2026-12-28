@@ -27,7 +27,7 @@ use rh_core::models::{
     AuditBatchResult, AuditItem, AuditStatus, AuthAuditEntry, BackupInfo, BootstrapResult,
     CatalogItem, ComparisonReport, DashboardFilter, DashboardSummaryResponse, DashboardWidget,
     ExcelSheetAnalysis, ExportScope, ImportExecutionOptions, ImportSheetMapping, ImportSummary,
-    LoginUserProfile, MonthRecord, PasswordResetResult, RestoreBackupResult, SalaryScale,
+    LoginUserProfile, MonthRecord, PasswordResetResult, RestoreBackupResult, Role, SalaryScale,
     SchemaColumn, SessionInfo, SheetPreview, SystemUiSettings, UserAccount, UserNotification,
     WindowStateConfig, WorkerPageResult, WorkerQuery, WorkerRecord,
 };
@@ -1058,7 +1058,7 @@ async fn cmd_generate_report_pdf(
     tauri::async_runtime::spawn_blocking(move || {
         let conn = lock_conn_arc(&conn_arc)?;
         let actor = require_session(&conn, token)?;
-        if format!("{:?}", actor.role) != "Admin" && !actor.can_export {
+        if actor.role != Role::Admin && !actor.can_export {
             return Err(ErrorPayload {
                 code: "FORBIDDEN",
                 message:
