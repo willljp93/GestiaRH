@@ -1692,7 +1692,7 @@ pub fn save_worker(
         worker.nombre = "Vacante".to_string();
     }
     if !worker.plaza_ocupada && !worker.vinculo.eq_ignore_ascii_case("Pluriempleo") { 
-        worker.ci = String::new();
+                worker.ci = String::new();
         worker.id_tarjeta = None;
         worker.en_mision = false;
         worker.certificado_medico = false;
@@ -2888,4 +2888,4 @@ pub fn save_window_state(conn: &Connection, state: &WindowStateConfig) -> RhResu
     )?;
     Ok(())
 }
- 
+
