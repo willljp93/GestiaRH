@@ -66,7 +66,7 @@ jobs:
           Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $portableStage, $installersStage
           New-Item -ItemType Directory -Force -Path $portableStage, $installersStage | Out-Null
 
-          $portable = "target/release/rh-salud-tauri.exe"
+          $portable = "target/release/GestiaRH.exe"
           if (-not (Test-Path $portable)) {
             throw "No se encontró el ejecutable portable en $portable"
           }
@@ -166,7 +166,7 @@ jobs:
       - name: Upload UI screenshot artifacts
         uses: actions/upload-artifact@v6
         with:
-          name: rh-salud-tauri-ui-screenshots
+          name: gestiarh-ui-screenshots
           path: artifacts/screenshots/
           if-no-files-found: error
           retention-days: 14
