@@ -1691,6 +1691,13 @@ pub fn save_worker(
     if !worker.plaza_ocupada && worker.nombre.is_empty() {
         worker.nombre = "Vacante".to_string();
     }
+    if !worker.plaza_ocupada {
+        worker.ci = String::new();
+        worker.card_id = String::new();
+        worker.en_mision = false;
+        worker.certificado_medico = false;
+        worker.licencia_maternidad = false;
+    }
     worker.categoria = worker.categoria.trim().to_string();
     let (grupo_norm, _) = normalize_grupo(&worker.grupo);
     worker.grupo = grupo_norm;
