@@ -809,7 +809,7 @@ export function ExcelImportWizardModal({
                     </Text>
                     <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
                       {analyses.length === 0
-                        ? 'Revisaremos las áreas, las plazas vacantes, el total de la columna Z y las escalas salariales antes de guardar cualquier dato.'
+                        ? 'Revisaremos las áreas, las plazas vacantes, el total escrito en el archivo y las escalas salariales antes de guardar cualquier dato.'
                         : 'La única hoja encontrada es «Revisar», que es de trabajo interno y no se importa. Seleccione otro archivo.'}
                     </Text>
                     {analyses.length === 0 && (
@@ -917,7 +917,7 @@ export function ExcelImportWizardModal({
 
                         <Text size={200} className="mono-num" style={{ color: tokens.colorNeutralForeground2 }}>
                           Suma calculada: {formatCubanCents(sh.totalCalculatedCents, true)} · Total
-                          escrito en el archivo (columna Z): {formatCubanCents(sh.totalExcelCents, true)}
+                          escrito en el archivo: {formatCubanCents(sh.totalExcelCents, true)}
                         </Text>
                         {diffMoney === 0 ? (
                           <Text size={200} style={{ color: tokens.colorPaletteGreenForeground1 }}>
@@ -928,8 +928,8 @@ export function ExcelImportWizardModal({
                             <MessageBarBody>
                               La suma calculada es{' '}
                               <strong>{formatCubanCents(Math.abs(diffMoney), true)}</strong>{' '}
-                              {diffMoney > 0 ? 'mayor' : 'menor'} que el total escrito en la
-                              columna Z. Suele ser un redondeo o una fórmula distinta en el
+                              {diffMoney > 0 ? 'mayor' : 'menor'} que el total escrito en el
+                              archivo. Suele ser un redondeo o una fórmula distinta en el
                               archivo. Puede continuar; la diferencia quedará señalada para
                               revisar.
                             </MessageBarBody>

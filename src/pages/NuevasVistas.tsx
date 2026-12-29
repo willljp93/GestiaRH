@@ -673,11 +673,17 @@ export function CumpleanosPage() {
                     <Text size={200}>{w.nombre}</Text>
                     <Input
                       size="small"
-                      type="date"
+                      type="text"
+                      inputMode="numeric"
+                      placeholder="dd/mm/aaaa"
                       disabled={!ctx.isAdmin}
-                      aria-label={`Fecha de nacimiento de ${w.nombre}`}
-                      onChange={(_, d) => {
-                        if (d.value) void saveBirthDate(w, d.value);
+                      aria-label={`Fecha de nacimiento de ${w.nombre}, día mes y año`}
+                      onBlur={(e) => {
+                        const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(e.target.value.trim());
+                        if (m) {
+                          const iso = `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
+                          void saveBirthDate(w, iso);
+                        }
                       }}
                     />
                   </div>

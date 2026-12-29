@@ -133,7 +133,7 @@ const HEADER_TOOLTIPS: Record<string, string> = {
   sal_escala: 'Salario escala básico mensual en pesos cubanos (CUP)',
   sal_cargo: 'Salario por el cargo desempeñado (CUP)',
   antig_anios: 'Antigüedad acumulada del historial laboral en formato años.meses',
-  antiguedad: 'Bonificación por años de servicio según Resolución 17/2026 MTSS (CUP)',
+  antiguedad: 'Bonificación por años de servicio (CUP)',
   cond_lab: 'Pago por condiciones laborales especiales (CUP)',
   pac_hosp: 'Pago por atención directa a pacientes hospitalizados (CUP)',
   nocturnidad: 'Pago adicional por trabajo en horario nocturno (CUP)',
@@ -557,7 +557,7 @@ export function PlantillaPage() {
           header: col.label || '# Tarj.',
           meta: {
             label: col.label || '# Tarjeta',
-            defaultWidth: col.width || 72,
+            defaultWidth: 64,
             align: 'center',
             tooltip: HEADER_TOOLTIPS.id_tarjeta,
           } satisfies DataTableColumnMeta,
@@ -574,7 +574,8 @@ export function PlantillaPage() {
           header: col.label,
           meta: {
             label: col.label,
-            defaultWidth: col.width || 240,
+            defaultWidth: 225,
+            minWidth: 195,
             isName: true,
           } satisfies DataTableColumnMeta,
           cell: ({ row }) => {
@@ -635,7 +636,7 @@ export function PlantillaPage() {
           id: 'cargo',
           accessorKey: 'cargo',
           header: col.label,
-          meta: { label: col.label, defaultWidth: col.width, isCargo: true } satisfies DataTableColumnMeta,
+          meta: { label: col.label, defaultWidth: 195, minWidth: 175, isCargo: true } satisfies DataTableColumnMeta,
           cell: ({ row }) => {
             const raw = row.original.cargo || '';
             const item = catalogLookup.get(`cargos:${raw.trim().toUpperCase()}`);
@@ -659,7 +660,8 @@ export function PlantillaPage() {
           header: col.label,
           meta: {
             label: col.label,
-            defaultWidth: col.width,
+            defaultWidth: 120,
+            minWidth: 118,
             align: 'center',
             tooltip: HEADER_TOOLTIPS.ci,
           } satisfies DataTableColumnMeta,
@@ -686,7 +688,8 @@ export function PlantillaPage() {
           header: 'Cat.',
           meta: {
             label: col.label || 'Categoría',
-            defaultWidth: Math.max(col.width || 90, 128),
+            defaultWidth: 102,
+            minWidth: 100,
             align: 'left',
             tooltip: HEADER_TOOLTIPS.categoria,
           } satisfies DataTableColumnMeta,
@@ -728,7 +731,7 @@ export function PlantillaPage() {
             header: 'Grupo',
             meta: {
               label: 'Grupo (decimal)',
-              defaultWidth: 76,
+              defaultWidth: 66,
               align: 'center',
               tooltip: HEADER_TOOLTIPS.grupo,
             } satisfies DataTableColumnMeta,
@@ -759,7 +762,7 @@ export function PlantillaPage() {
             enableSorting: false,
             meta: {
               label: 'Grupo (romano)',
-              defaultWidth: 84,
+              defaultWidth: 74,
               align: 'center',
               tooltip: HEADER_TOOLTIPS.grupo_romano,
             } satisfies DataTableColumnMeta,
@@ -794,7 +797,8 @@ export function PlantillaPage() {
           header: displayLabel,
           meta: {
             label: displayLabel,
-            defaultWidth: col.key === 'vinculo' ? Math.max(col.width || 130, 150) : col.width,
+            defaultWidth: col.key === 'vinculo' ? Math.max(col.width || 130, 170) : 145,
+            minWidth: 140,
             align: 'left',
             tooltip: HEADER_TOOLTIPS[col.key],
           } satisfies DataTableColumnMeta,

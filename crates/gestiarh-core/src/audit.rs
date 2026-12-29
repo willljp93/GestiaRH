@@ -343,7 +343,7 @@ pub fn audit_month_workers(month_id: &str, workers: &[WorkerRecord]) -> Vec<Audi
                     kind: "total_mismatch".to_string(),
                     severity: AuditSeverity::Error,
                     message: format!(
-                        "Total calculado ({}) difiere de columna Z ({}). Diferencia: {}.",
+                        "El total calculado ({}) no cuadra con el total escrito en el archivo ({}). Diferencia: {}.",
                         w.calculated_total_cents.format_cuban(),
                         excel_total.format_cuban(),
                         MoneyCents(diff.0).format_cuban()

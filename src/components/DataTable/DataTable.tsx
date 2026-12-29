@@ -65,6 +65,7 @@ export interface DataTableColumnMeta {
   label: string;
   align?: ColumnAlign;
   defaultWidth?: number;
+  minWidth?: number;
   hideable?: boolean;
   isCargo?: boolean;
   isName?: boolean;
@@ -292,7 +293,7 @@ const useStyles = makeStyles({
     alignItems: 'center',
     justifyContent: 'flex-end',
     gap: '2px',
-    padding: '0 6px',
+    padding: '0 14px 0 8px',
     flexShrink: 0,
     borderLeftWidth: '1px',
     borderLeftStyle: 'solid',
@@ -507,7 +508,7 @@ export function DataTable<T extends { id: string }>({
     overscan: 12,
   });
 
-  const actionsColWidth = onViewRow ? 152 : 120;
+  const actionsColWidth = onViewRow ? 156 : 128;
   const hasActionsColumn = Boolean(onViewRow || onEditRow || onCopyRow || onDeleteRow);
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
   const hasFullFilteredList =
@@ -605,7 +606,8 @@ export function DataTable<T extends { id: string }>({
     onResizeColumn(colId, Math.min(420, Math.max(72, computed)));
   };
 
-  const getColWidth = (colId: string, defaultWidth = 130) => columnWidths[colId] ?? defaultWidth;
+  const getColWidth = (colId: string, defaultWidth = 130, minWidth = 0) =>
+    Math.max(columnWidths[colId] ?? defaultWidth, minWidth);
 
   const pinnedOffsets = useMemo(() => {
     const map = new Map<string, number>();
@@ -618,7 +620,7 @@ export function DataTable<T extends { id: string }>({
       if (!ids.includes(colId)) continue;
       const meta = col.meta as DataTableColumnMeta | undefined;
       map.set(colId, cursor);
-      cursor += getColWidth(colId, meta?.defaultWidth ?? 130);
+      cursor += getColWidth(colId, meta?.defaultWidth ?? 130, meta?.minWidth ?? 0);
     }
     return map;
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -635,7 +637,7 @@ export function DataTable<T extends { id: string }>({
     for (const col of visibleColumns) {
       const colId = col.id ?? ('accessorKey' in col ? String(col.accessorKey) : '');
       const meta = col.meta as DataTableColumnMeta | undefined;
-      sum += getColWidth(colId, meta?.defaultWidth ?? 130);
+      sum += getColWidth(colId, meta?.defaultWidth ?? 130, meta?.minWidth ?? 0);
     }
     if (hasActionsColumn) sum += actionsColWidth;
     return sum;
@@ -852,7 +854,7 @@ export function DataTable<T extends { id: string }>({
               hg.headers.map((header) => {
                 const colId = header.column.id;
                 const meta = header.column.columnDef.meta as DataTableColumnMeta | undefined;
-                const width = getColWidth(colId, meta?.defaultWidth ?? 130);
+                const width = getColWidth(colId, meta?.defaultWidth ?? 130, meta?.minWidth ?? 0);
                 const align = columnAligns[colId] ?? meta?.align ?? 'left';
                 const sorted = header.column.getIsSorted();
                 const pinLeft = pinnedOffsets.get(colId);
@@ -924,6 +926,7 @@ export function DataTable<T extends { id: string }>({
                   borderLeftColor: tokens.colorNeutralStroke2,
                   borderRightWidth: 0,
                   justifyContent: 'flex-end',
+                  paddingRight: '14px',
                   zIndex: 8,
                 }}
               >
@@ -1072,7 +1075,7 @@ export function DataTable<T extends { id: string }>({
                     {rowObj.getVisibleCells().map((cell) => {
                       const colId = cell.column.id;
                       const meta = cell.column.columnDef.meta as DataTableColumnMeta | undefined;
-                      const width = getColWidth(colId, meta?.defaultWidth ?? 130);
+                      const width = getColWidth(colId, meta?.defaultWidth ?? 130, meta?.minWidth ?? 0);
                       const align = columnAligns[colId] ?? meta?.align ?? 'left';
                       const pinLeft = pinnedOffsets.get(colId);
                       const isPinned = pinLeft !== undefined;

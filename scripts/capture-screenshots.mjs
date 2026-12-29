@@ -254,6 +254,16 @@ async function captureTheme(browser, theme, results) {
       await dismissOpenDialogs(page);
     }
 
+    // 4c. Editar trabajador (vista por secciones)
+    const editBtn = page.getByRole('button', { name: 'Editar', exact: true }).first();
+    if ((await editBtn.count()) > 0) {
+      await editBtn.click();
+      await page.getByText('Persona y plaza').first().waitFor();
+      await page.waitForTimeout(400);
+      await saveShot(page, theme.folder, '04c-editar-trabajador.png', results);
+      await dismissOpenDialogs(page);
+    }
+
     // 5. Nómina (vista plana sin agrupar)
     const groupDropdown = page.getByRole('combobox', { name: 'Agrupar por' });
     await groupDropdown.click();
@@ -279,7 +289,7 @@ async function captureTheme(browser, theme, results) {
 
     // 7. Auditoría
     await page.getByRole('button', { name: 'Auditoría', exact: true }).click();
-    await page.getByText('Revisión de diferencias con la columna Z').waitFor();
+    await page.getByText('Revisión de diferencias con el total escrito en el archivo').waitFor();
     await page.waitForTimeout(400);
     await saveShot(page, theme.folder, '07-auditoria.png', results);
 
@@ -296,6 +306,24 @@ async function captureTheme(browser, theme, results) {
     await page.getByText(/Plazas aprobadas por Área y Cargo/i).waitFor();
     await page.waitForTimeout(450);
     await saveShot(page, theme.folder, '09-administracion-catalogos.png', results);
+
+    // 9b. Escala salarial (decimal y romano)
+    await page.getByRole('button', { name: 'Escala salarial', exact: true }).click();
+    await page.getByText('Salario escala (CUP)').first().waitFor();
+    await page.waitForTimeout(400);
+    await saveShot(page, theme.folder, '09b-escala-salarial.png', results);
+
+    // 9c. Plazas aprobadas por Área y Cargo
+    await page.getByText('Plazas aprobadas por Área y Cargo', { exact: true }).first().click();
+    await page.getByText(/Vigencia \d{4}/).first().waitFor();
+    await page.waitForTimeout(400);
+    await saveShot(page, theme.folder, '09c-plazas-aprobadas.png', results);
+
+    // 9d. Esquema fijo
+    await page.getByText('Esquema fijo', { exact: true }).first().click();
+    await page.getByText('Nombre y apellidos').first().waitFor();
+    await page.waitForTimeout(400);
+    await saveShot(page, theme.folder, '09d-esquema-fijo.png', results);
 
     // 10. Ajustes
     await page.getByRole('button', { name: 'Ajustes', exact: true }).click();

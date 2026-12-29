@@ -31,7 +31,7 @@ export const DEFAULT_SCHEMA_COLUMNS: SchemaColumn[] = [
   { key: 'vinculo', label: 'Situación laboral', fieldType: 'catalog', note: 'Plantilla, Pluriempleo, Contrato Determinado, Misión, Prestación Económica/Social, Subsidio, Peritaje, Licencia sin Sueldo', sortOrder: 58, visible: true, sumsToTotal: false, excelCol: null, required: true, uniqueInMonth: false, defaultValue: 'Plantilla', catalogKey: 'vinculos', formula: null, format: null, width: 165, editableByRole: 'admin', exportable: true, lockedBase: true },
   { key: 'sal_escala', label: 'Sal. Escala', fieldType: 'money', note: 'Columna F Excel (desde escala salarial)', sortOrder: 60, visible: true, sumsToTotal: true, excelCol: 'F', required: false, uniqueInMonth: false, defaultValue: '0', catalogKey: null, formula: null, format: 'CUP', width: 118, editableByRole: 'admin', exportable: true, lockedBase: true },
   { key: 'antig_anios', label: 'Antig. años', fieldType: 'text', note: 'Total del historial laboral en formato años.meses', sortOrder: 70, visible: false, sumsToTotal: false, excelCol: 'G', required: false, uniqueInMonth: false, defaultValue: '0.00', catalogKey: null, formula: null, format: 'años.meses', width: 98, editableByRole: 'admin', exportable: true, lockedBase: true },
-  { key: 'antiguedad', label: 'Antigüedad', fieldType: 'money', note: 'Bonificación Resolución 17/2026 MTSS (Columna H)', sortOrder: 80, visible: true, sumsToTotal: true, excelCol: 'H', required: false, uniqueInMonth: false, defaultValue: '0', catalogKey: null, formula: null, format: 'CUP', width: 112, editableByRole: 'admin', exportable: true, lockedBase: true },
+  { key: 'antiguedad', label: 'Antigüedad', fieldType: 'money', note: 'Bonificación por años de servicio', sortOrder: 80, visible: true, sumsToTotal: true, excelCol: 'H', required: false, uniqueInMonth: false, defaultValue: '0', catalogKey: null, formula: null, format: 'CUP', width: 112, editableByRole: 'admin', exportable: true, lockedBase: true },
   { key: 'antig_1', label: 'Cond. esp. 1', fieldType: 'money', note: 'Columna I Excel (condición especial 1)', sortOrder: 90, visible: false, sumsToTotal: true, excelCol: 'I', required: false, uniqueInMonth: false, defaultValue: '0', catalogKey: null, formula: null, format: 'CUP', width: 110, editableByRole: 'admin', exportable: true, lockedBase: true },
   { key: 'antig_2', label: 'Cond. esp. 2', fieldType: 'money', note: 'Columna J Excel (condición especial 2)', sortOrder: 100, visible: false, sumsToTotal: true, excelCol: 'J', required: false, uniqueInMonth: false, defaultValue: '0', catalogKey: null, formula: null, format: 'CUP', width: 110, editableByRole: 'admin', exportable: true, lockedBase: true },
   { key: 'antig_3', label: 'Cond. esp. GB', fieldType: 'money', note: 'Columna K Excel (condición especial GB)', sortOrder: 110, visible: false, sumsToTotal: true, excelCol: 'K', required: false, uniqueInMonth: false, defaultValue: '0', catalogKey: null, formula: null, format: 'CUP', width: 112, editableByRole: 'admin', exportable: true, lockedBase: true },
@@ -53,7 +53,7 @@ export const DEFAULT_SCHEMA_COLUMNS: SchemaColumn[] = [
   { key: 'certificado_medico', label: 'Cert. médico', fieldType: 'boolean', note: 'Certificado médico vigente', sortOrder: 252, visible: false, sumsToTotal: false, excelCol: null, required: false, uniqueInMonth: false, defaultValue: 'No', catalogKey: null, formula: null, format: null, width: 104, editableByRole: 'admin', exportable: true, lockedBase: true },
   { key: 'licencia_maternidad', label: 'Lic. maternidad', fieldType: 'boolean', note: 'Licencia de maternidad activa', sortOrder: 254, visible: false, sumsToTotal: false, excelCol: null, required: false, uniqueInMonth: false, defaultValue: 'No', catalogKey: null, formula: null, format: null, width: 114, editableByRole: 'admin', exportable: true, lockedBase: true },
   { key: 'vac_acumuladas', label: 'Vac. Acumuladas', fieldType: 'integer', note: 'Días acumulados de vacaciones (entero)', sortOrder: 256, visible: true, sumsToTotal: false, excelCol: null, required: false, uniqueInMonth: false, defaultValue: '0', catalogKey: null, formula: null, format: '0', width: 120, editableByRole: 'admin', exportable: true, lockedBase: true },
-  { key: 'total_calculado', label: 'Total a cobrar', fieldType: 'calculated', note: 'Suma de todas las columnas monetarias (incluye ocultas). Audita contra columna Z.', sortOrder: 260, visible: true, sumsToTotal: false, excelCol: 'Z', required: false, uniqueInMonth: false, defaultValue: null, catalogKey: null, formula: 'SUM(sumsToTotal)', format: 'CUP', width: 138, editableByRole: 'none', exportable: true, lockedBase: true },
+  { key: 'total_calculado', label: 'Total a cobrar', fieldType: 'calculated', note: 'Suma de todos los importes, incluidos los ocultos. Se compara con el total escrito en el archivo.', sortOrder: 260, visible: true, sumsToTotal: false, excelCol: 'Z', required: false, uniqueInMonth: false, defaultValue: null, catalogKey: null, formula: 'SUM(sumsToTotal)', format: 'CUP', width: 138, editableByRole: 'none', exportable: true, lockedBase: true },
 ];
 
 const PRESET_SCALES: Record<string, { cents: number; description: string }> = {
@@ -534,7 +534,7 @@ export function buildInitialAuditItems(workersMap: Record<string, WorkerRecord[]
         ci: w.ci,
         kind: 'total_mismatch',
         severity: 'error',
-        message: 'Total calculado (incluye columnas ocultas SIUM/A.S. DOC) no cuadra con la columna Z de Excel.',
+        message: 'El total calculado, incluidos los importes ocultos, no cuadra con el total escrito en el archivo.',
         fieldKey: 'total_calculado',
         currentValue: `${(w.excelTotalCents / 100).toFixed(2)}`,
         suggestedValue: `${(w.calculatedTotalCents / 100).toFixed(2)}`,
@@ -554,7 +554,7 @@ export function buildInitialAuditItems(workersMap: Record<string, WorkerRecord[]
       ci: sample.ci,
       kind: 'invalid_money',
       severity: 'error',
-      message: 'Celda origen M27 contenía texto inválido "45O,00" (letra O). No se asignó cero silencioso.',
+      message: 'Un importe venía escrito como «45O,00», con letra O en vez de cero. No se cambió sin avisar.',
       fieldKey: 'cond_laborables',
       currentValue: '45O,00',
       suggestedValue: '450,00',

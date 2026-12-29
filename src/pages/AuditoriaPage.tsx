@@ -43,14 +43,14 @@ const useStyles = makeStyles({
 });
 
 const KIND_LABELS: Record<string, string> = {
-  total_mismatch: 'Total no cuadra (Z)',
+  total_mismatch: 'Total no cuadra con el archivo',
   invalid_ci: 'CI inválido',
   missing_ci: 'Sin CI',
   group_normalized: 'Escala salarial corregida',
   invalid_money: 'Importe inválido',
   duplicate_ci: 'CI y plaza duplicados',
   duplicate_card_id: 'ID de tarjeta duplicado',
-  antiguedad_mismatch: 'Diferencia en antigüedad (Res. 17/2026)',
+  antiguedad_mismatch: 'Diferencia en bonificación por años de servicio',
   unknown_catalog: 'Valor fuera de catálogo',
 };
 
@@ -219,7 +219,7 @@ export function AuditoriaPage() {
             Auditoría
           </Text>
           <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
-            Revisión de diferencias con la columna Z, bonificación de antigüedad (Res. 17/2026), plazas cubiertas sin carné, tarjetas repetidas y escalas salariales
+            Revisión de diferencias con el total escrito en el archivo, bonificación por años de servicio, plazas cubiertas sin carné, tarjetas repetidas y escalas salariales
           </Text>
         </div>
 

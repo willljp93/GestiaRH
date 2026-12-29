@@ -2621,7 +2621,7 @@ fn parse_sheet_rows_positional(
                     kind: "total_mismatch".to_string(),
                     severity: AuditSeverity::Error,
                     message: format!(
-                        "Calculado ({}) difiere de columna Z ({}).",
+                        "El total calculado ({}) no cuadra con el total escrito en el archivo ({}).",
                         row_calc.format_cuban(),
                         et.format_cuban()
                     ),

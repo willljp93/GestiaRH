@@ -486,7 +486,7 @@ function syncPreviewAntigAuditForWorker(
       ci: worker.ci,
       kind: 'antiguedad_mismatch',
       severity: 'warning',
-      message: `Antigüedad manual (${(actualCents / 100).toFixed(2)} CUP) difiere de Res. 17/2026 MTSS (${(expectedCents / 100).toFixed(2)} CUP para ${summary.formattedYearsMonths} años).`,
+      message: `Antigüedad manual (${(actualCents / 100).toFixed(2)} CUP) difiere de la bonificación por años de servicio que corresponde (${(expectedCents / 100).toFixed(2)} CUP para ${summary.formattedYearsMonths} años).`,
       fieldKey: 'antiguedad',
       currentValue: `${(actualCents / 100).toFixed(2)}`,
       suggestedValue: `${(expectedCents / 100).toFixed(2)}`,

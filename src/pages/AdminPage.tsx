@@ -812,6 +812,7 @@ export function AdminPage() {
             columns={catCols}
             getSearchText={(c) => `${c.code} ${c.label} ${c.altName ?? ''} ${c.description ?? ''}`}
             canEdit
+            rowHeight={46}
             onEditRow={(c) => setCatModal(c)}
             onDeleteRow={
               catFilter === 'grupos'
