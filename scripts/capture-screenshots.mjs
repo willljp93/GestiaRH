@@ -291,6 +291,7 @@ async function captureTheme(browser, theme, results) {
 
     // 9. Administración / Catálogos
     await page.getByRole('button', { name: 'Administración', exact: true }).click();
+    await page.getByText('Datos', { exact: true }).first().click();
     await page.getByText('Catálogos', { exact: true }).first().click();
     await page.getByText(/Plazas aprobadas por Área y Cargo/i).waitFor();
     await page.waitForTimeout(450);
