@@ -4,7 +4,7 @@ use thiserror::Error;
 /// Errores explícitos de dominio y persistencia. Nunca se enmascaran fallos.
 #[derive(Debug, Error)]
 pub enum RhError {
-    #[error("Error de base de datos SQLite: {0}")]
+    #[error("No se pudieron guardar los datos: {0}")]
     Database(#[from] rusqlite::Error),
 
     #[error("Error de entrada/salida: {0}")]
@@ -25,19 +25,19 @@ pub enum RhError {
     #[error("Permiso denegado: {0}")]
     PermissionDenied(String),
 
-    #[error("Validación fallida: {0}")]
+    #[error("Revise los datos: {0}")]
     Validation(String),
 
     #[error("Registro no encontrado: {0}")]
     NotFound(String),
 
-    #[error("Conflicto de integridad: {0}")]
+    #[error("No se pudo guardar porque ese dato ya existe o choca con otro registro: {0}")]
     Conflict(String),
 
     #[error("El mes '{0}' está cerrado y no permite modificaciones.")]
     MonthClosed(String),
 
-    #[error("Verificación de respaldo fallida: {0}")]
+    #[error("La copia de seguridad no pasó la comprobación: {0}")]
     BackupFailed(String),
 
     #[error("Cambio de contraseña obligatorio: {0}")]

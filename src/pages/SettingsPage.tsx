@@ -36,6 +36,7 @@ import {
   DEFAULT_TABLE_STYLE,
   useAppStore,
   type DashboardColorPreset,
+  type WindowMaterial,
 } from '../store/useAppStore';
 import {
   ACCENT_LABELS,
@@ -155,6 +156,10 @@ export function SettingsPage({ onOpenPasswordDialog }: SettingsPageProps) {
     setAccentPreset,
     reduceTransparency,
     setReduceTransparency,
+    windowMaterial,
+    setWindowMaterial,
+    materialIntensity,
+    setMaterialIntensity,
     zebraRows,
     setZebraRows,
     notificationTimeoutMs,
@@ -372,6 +377,27 @@ export function SettingsPage({ onOpenPasswordDialog }: SettingsPageProps) {
               onChange={(_, d) => setReduceTransparency(d.checked)}
             />
           </div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '12px', alignItems: 'center' }}>
+            <Field label="Material del fondo y los menús">
+              <Dropdown size="small" disabled={reduceTransparency}
+                value={{ mica: 'Cristal suave (recomendado)', acrilico: 'Cristal marcado', desenfoque: 'Desenfocado', solido: 'Sólido' }[windowMaterial ?? 'mica']}
+                selectedOptions={[windowMaterial ?? 'mica']}
+                onOptionSelect={(_, d) => d.optionValue && setWindowMaterial(d.optionValue as WindowMaterial)}>
+                <Option value="mica">Cristal suave (recomendado)</Option>
+                <Option value="acrilico">Cristal marcado</Option>
+                <Option value="desenfoque">Desenfocado</Option>
+                <Option value="solido">Sólido</Option>
+              </Dropdown>
+            </Field>
+            <Field label={`Intensidad del cristal (${materialIntensity ?? 60}%)`}>
+              <Slider size="small" min={0} max={100} step={5} disabled={reduceTransparency || windowMaterial === 'solido'}
+                aria-label="Intensidad del cristal" value={materialIntensity ?? 60}
+                onChange={(_, d) => setMaterialIntensity(d.value)} />
+            </Field>
+          </div>
+          <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
+            El cristal se aplica al fondo, la barra lateral y los menús desplegables. Las tablas quedan siempre legibles. Si el equipo no lo admite, se usa fondo sólido solo.
+          </Text>
 
           <Divider />
           <Text size={200} weight="semibold" style={{ color: tokens.colorNeutralForeground3 }}>

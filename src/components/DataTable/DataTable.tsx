@@ -29,6 +29,7 @@ import {
   Popover,
   PopoverSurface,
   PopoverTrigger,
+  Switch,
   Text,
   tokens,
   Tooltip,
@@ -46,6 +47,8 @@ import {
   SearchRegular,
   PinRegular,
   SettingsRegular,
+  ReOrderDotsVerticalRegular,
+  ChevronUpRegular,
   TextAlignCenterRegular,
   TextAlignLeftRegular,
   TextAlignRightRegular,
@@ -129,6 +132,8 @@ export interface DataTableProps<T extends { id: string }> {
   onSortingChange?: (next: SortingState) => void;
   manualSorting?: boolean;
   footerLeftExtra?: React.ReactNode;
+  /** Texto acomodado en líneas según el ancho (Auditoría). */
+  wrapText?: boolean;
 }
 
 const useStyles = makeStyles({
@@ -404,6 +409,8 @@ interface DataRowProps<T extends { id: string }> {
   lastPinnedColId: string | null;
   columnAligns: Record<string, ColumnAlign>;
   columnWidths: Record<string, number>;
+  columnBold: Record<string, boolean>;
+  wrapText: boolean;
   hasActionsColumn: boolean;
   actionsColWidth: number;
   canEdit: boolean;
@@ -438,6 +445,8 @@ function DataRowInner<T extends { id: string }>({
   lastPinnedColId,
   columnAligns,
   columnWidths,
+  columnBold,
+  wrapText,
   hasActionsColumn,
   actionsColWidth,
   canEdit,
@@ -520,6 +529,12 @@ function DataRowInner<T extends { id: string }>({
               zIndex: isPinned ? 3 : undefined,
               backgroundColor: isPinned ? 'var(--dt-row-bg)' : undefined,
               boxShadow: isLastPinned ? '2px 0 6px -2px rgba(0,0,0,0.16)' : undefined,
+              fontWeight: columnBold[colId] ? 700 : 400,
+              whiteSpace: wrapText ? 'normal' : undefined,
+              overflowWrap: wrapText ? 'anywhere' : undefined,
+              lineHeight: wrapText ? 1.3 : undefined,
+              paddingTop: wrapText ? '4px' : undefined,
+              paddingBottom: wrapText ? '4px' : undefined,
             }}
           >
             {flexRender(cell.column.columnDef.cell, cell.getContext())}
@@ -590,6 +605,7 @@ function DataRowInner<T extends { id: string }>({
 const DataRow = memo(DataRowInner) as typeof DataRowInner;
 
 export function DataTable<T extends { id: string }>({
+  tableId,
   rows,
   columns,
   searchPlaceholder = 'Buscar en la tabla…',
@@ -642,11 +658,25 @@ export function DataTable<T extends { id: string }>({
   onSortingChange: onSortingChangeProp,
   manualSorting = false,
   footerLeftExtra,
+  wrapText = false,
 }: DataTableProps<T>) {
   const styles = useStyles();
   const scrollRef = useRef<HTMLDivElement>(null);
   const storeZebraRows = useAppStore((s) => s.zebraRows);
   const tableStyle = useAppStore((s) => s.tableStyle) ?? DEFAULT_TABLE_STYLE;
+  const storedPrefs = useAppStore((s) => s.tablePrefs[tableId]);
+  const updateTablePrefs = useAppStore((s) => s.updateTablePrefs);
+  const columnOrder = storedPrefs?.columnOrder ?? [];
+  const columnBold = storedPrefs?.columnBold ?? {};
+  const effectiveWidths = useMemo(
+    () => ({ ...(storedPrefs?.columnWidths ?? {}), ...columnWidths }),
+    [storedPrefs?.columnWidths, columnWidths]
+  );
+  const effectiveResize = (colId: string, width: number) => {
+    if (onResizeColumn) onResizeColumn(colId, width);
+    else updateTablePrefs(tableId, { columnWidths: { ...(storedPrefs?.columnWidths ?? {}), [colId]: width } });
+  };
+  const [dragColId, setDragColId] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const zebraRows = zebraRowsProp ?? storeZebraRows;
 
@@ -673,14 +703,39 @@ export function DataTable<T extends { id: string }>({
 
   const hiddenSet = useMemo(() => new Set(hiddenColumns), [hiddenColumns]);
 
+  const orderedColumns = useMemo(() => {
+    if (!columnOrder.length) return columns;
+    const rank = new Map(columnOrder.map((id, i) => [id, i]));
+    return [...columns].sort((a, b) => {
+      const ai = a.id ?? ('accessorKey' in a ? String(a.accessorKey) : '');
+      const bi = b.id ?? ('accessorKey' in b ? String(b.accessorKey) : '');
+      return (rank.get(ai) ?? 9999) - (rank.get(bi) ?? 9999);
+    });
+  }, [columns, columnOrder]);
+  const moveColumn = (colId: string, dir: -1 | 1) => {
+    const ids = orderedColumns.map((c) => c.id ?? ('accessorKey' in c ? String(c.accessorKey) : ''));
+    const i = ids.indexOf(colId); const j = i + dir;
+    if (i < 0 || j < 0 || j >= ids.length) return;
+    [ids[i], ids[j]] = [ids[j], ids[i]];
+    updateTablePrefs(tableId, { columnOrder: ids });
+  };
+  const dropColumn = (targetId: string) => {
+    if (!dragColId || dragColId === targetId) return;
+    const ids = orderedColumns.map((c) => c.id ?? ('accessorKey' in c ? String(c.accessorKey) : ''));
+    const from = ids.indexOf(dragColId); const to = ids.indexOf(targetId);
+    if (from < 0 || to < 0) return;
+    ids.splice(to, 0, ids.splice(from, 1)[0]);
+    updateTablePrefs(tableId, { columnOrder: ids });
+    setDragColId(null);
+  };
   const visibleColumns = useMemo(() => {
-    return columns.filter((col) => {
+    return orderedColumns.filter((col) => {
       const id = col.id ?? ('accessorKey' in col ? String(col.accessorKey) : '');
       const meta = col.meta as DataTableColumnMeta | undefined;
       if (meta?.isCargo && cargoMode && cargoMode !== 'column') return false;
       return !hiddenSet.has(id);
     });
-  }, [columns, hiddenSet, cargoMode]);
+  }, [orderedColumns, hiddenSet, cargoMode]);
 
   const table = useLegacyTable({
     data: filteredRows,
@@ -812,7 +867,7 @@ export function DataTable<T extends { id: string }>({
     const onMove = (ev: MouseEvent) => {
       const delta = ev.clientX - startX;
       const next = Math.max(floor, Math.round(startWidth + delta));
-      onResizeColumn?.(colId, next);
+      effectiveResize(colId, next);
     };
     const onUp = () => {
       window.removeEventListener('mousemove', onMove);
@@ -825,7 +880,7 @@ export function DataTable<T extends { id: string }>({
   const autoFitColumn = (e: React.MouseEvent, colId: string) => {
     e.preventDefault();
     e.stopPropagation();
-    if (!onResizeColumn) return;
+
     const col = columns.find((c) => (c.id ?? ('accessorKey' in c ? String(c.accessorKey) : '')) === colId);
     const meta = col?.meta as DataTableColumnMeta | undefined;
     const accessorKey = col && 'accessorKey' in col ? String(col.accessorKey) : colId;
@@ -863,11 +918,11 @@ export function DataTable<T extends { id: string }>({
     const headerW = measure(meta?.label ?? colId, headerFont) + 26; // aire + flecha de orden
     const computed = Math.round(Math.max(contentW + 18, headerW));
     const floor = meta?.minWidth && meta.minWidth > 0 ? meta.minWidth : 44;
-    onResizeColumn(colId, Math.min(340, Math.max(floor, computed)));
+    effectiveResize(colId, Math.min(340, Math.max(floor, computed)));
   };
 
   const getColWidth = (colId: string, defaultWidth = 130, minWidth = 0) =>
-    getColumnWidth(columnWidths, colId, defaultWidth, minWidth);
+    getColumnWidth(effectiveWidths, colId, defaultWidth, minWidth);
 
   const pinnedOffsets = useMemo(() => {
     const map = new Map<string, number>();
@@ -884,7 +939,7 @@ export function DataTable<T extends { id: string }>({
     }
     return map;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pinnedLeftCount, pinnedColumnIds, enableSelection, visibleColumns, columnWidths]);
+  }, [pinnedLeftCount, pinnedColumnIds, enableSelection, visibleColumns, effectiveWidths]);
 
   const lastPinnedColId = useMemo(() => {
     const pinned = visibleColumns.filter((c) => pinnedOffsets.has(c.id ?? ('accessorKey' in c ? String(c.accessorKey) : '')));
@@ -902,9 +957,9 @@ export function DataTable<T extends { id: string }>({
     if (hasActionsColumn) sum += actionsColWidth;
     return sum;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visibleColumns, columnWidths, enableSelection, hasActionsColumn, actionsColWidth]);
+  }, [visibleColumns, effectiveWidths, enableSelection, hasActionsColumn, actionsColWidth]);
 
-  const showSettingsGear = Boolean(onToggleColumn || settingsPopoverExtra);
+  const showSettingsGear = Boolean(onToggleColumn || settingsPopoverExtra || wrapText);
   const headerBg = tableStyle.headerBackground || tokens.colorBrandBackground;
   const headerFg = tableStyle.headerBackground
     ? contrastTextForHex(tableStyle.headerBackground)
@@ -1003,137 +1058,58 @@ export function DataTable<T extends { id: string }>({
                       <Divider />
                     </>
                   )}
-                  {onToggleColumn && (
+                  {(onToggleColumn || wrapText) && (
                     <>
                       <Text weight="semibold" size={300}>
                         Columnas y alineación
                       </Text>
-                      <div style={{ display: 'flex', alignItems: 'stretch', gap: '16px' }}>
-                        {[
-                          columns.slice(0, Math.ceil(columns.length / 2)),
-                          columns.slice(Math.ceil(columns.length / 2)),
-                        ].map((half, halfIdx) => (
-                          <Fragment key={halfIdx}>
-                            {halfIdx > 0 && (
-                              <div
-                                aria-hidden="true"
-                                style={{
-                                  width: '2px',
-                                  borderRadius: '2px',
-                                  backgroundColor: tokens.colorNeutralStroke1,
-                                  flexShrink: 0,
-                                }}
-                              />
-                            )}
-                            <div
-                              style={{ flex: '1 1 0', minWidth: 0, display: 'flex', flexDirection: 'column', gap: '2px' }}
-                            >
-                              <div
-                                style={{
-                                  display: 'grid',
-                                  gridTemplateColumns: '52px minmax(0, 1fr) 40px auto',
-                                  gap: '8px',
-                                  fontSize: '12px',
-                                  fontWeight: 600,
-                                  color: tokens.colorNeutralForeground3,
-                                  padding: '0 4px',
-                                }}
-                              >
-                                <span>Mostrar</span>
-                                <span>Columna</span>
-                                <span>Fijar</span>
-                                <span>Alineación</span>
-                              </div>
-                              {half.map((col) => {
-                                const colId =
-                                  col.id ?? ('accessorKey' in col ? String(col.accessorKey) : '');
-                                const meta = col.meta as DataTableColumnMeta | undefined;
-                                const label = meta?.label ?? colId;
-                                const visible = !hiddenSet.has(colId);
-                                const align = columnAligns[colId] ?? meta?.align ?? 'left';
-                                const pinned = Boolean(pinnedColumnIds?.includes(colId));
-                                return (
-                                  <div
-                                    key={colId}
-                                    style={{
-                                      display: 'grid',
-                                      gridTemplateColumns: '52px minmax(0, 1fr) 40px auto',
-                                      alignItems: 'center',
-                                      gap: '8px',
-                                      padding: '2px 4px',
-                                    }}
-                                  >
-                                    <Checkbox
-                                      checked={visible}
-                                      aria-label={`Mostrar columna ${label}`}
-                                      onChange={() => onToggleColumn(colId)}
-                                    />
-                                    <span
-                                      title={label}
-                                      style={{
-                                        fontSize: '13px',
-                                        overflow: 'hidden',
-                                        textOverflow: 'ellipsis',
-                                        whiteSpace: 'nowrap',
-                                      }}
-                                    >
-                                      {label}
-                                    </span>
-                                    <Tooltip
-                                      content={
-                                        pinned
-                                          ? 'Quitar tachuela'
-                                          : 'Fijar con tachuela al desplazar a la derecha'
-                                      }
-                                      relationship="label"
-                                    >
-                                      <Button
-                                        size="small"
-                                        appearance={pinned ? 'primary' : 'subtle'}
-                                        icon={<PinRegular />}
-                                        aria-label={`Fijar columna ${label}`}
-                                        aria-pressed={pinned}
-                                        onClick={() => onTogglePinColumn?.(colId)}
-                                        style={{ minWidth: '28px', width: '28px', padding: 0 }}
-                                      />
-                                    </Tooltip>
-                                    {onChangeColumnAlign ? (
-                                      <SegmentedControl
-                                        ariaLabel={`Alineación de ${label}`}
-                                        options={[
-                                          {
-                                            value: 'left',
-                                            label: <TextAlignLeftRegular />,
-                                            tooltip: 'Izquierda',
-                                            ariaLabel: 'Izquierda',
-                                          },
-                                          {
-                                            value: 'center',
-                                            label: <TextAlignCenterRegular />,
-                                            tooltip: 'Centro',
-                                            ariaLabel: 'Centro',
-                                          },
-                                          {
-                                            value: 'right',
-                                            label: <TextAlignRightRegular />,
-                                            tooltip: 'Derecha',
-                                            ariaLabel: 'Derecha',
-                                          },
-                                        ]}
-                                        value={align}
-                                        onChange={(v) =>
-                                          onChangeColumnAlign(colId, v as ColumnAlign)
-                                        }
-                                      />
-                                    ) : (
-                                      <span />
-                                    )}
-                                  </div>
-                                );
-                              })}
+                      <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
+                        Arrastre una columna para cambiar el orden en que sale en la tabla. Marque «Negrita» para destacar una columna.
+                      </Text>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+                        <div style={{ display: 'grid', gridTemplateColumns: '28px 52px minmax(0, 1fr) 40px 76px auto', gap: '8px', fontSize: '12px', fontWeight: 600, color: tokens.colorNeutralForeground3, padding: '0 4px' }}>
+                          <span /><span>Mostrar</span><span>Columna</span><span>Fijar</span><span>Negrita</span><span>Alineación</span>
+                        </div>
+                        {orderedColumns.map((col) => {
+                          const colId = col.id ?? ('accessorKey' in col ? String(col.accessorKey) : '');
+                          const meta = col.meta as DataTableColumnMeta | undefined;
+                          const label = meta?.label ?? colId;
+                          const visible = !hiddenSet.has(colId);
+                          const align = columnAligns[colId] ?? meta?.align ?? 'left';
+                          const pinned = Boolean(pinnedColumnIds?.includes(colId));
+                          return (
+                            <div key={colId} draggable
+                              onDragStart={() => setDragColId(colId)}
+                              onDragEnd={() => setDragColId(null)}
+                              onDragOver={(e) => e.preventDefault()}
+                              onDrop={(e) => { e.preventDefault(); dropColumn(colId); }}
+                              style={{ display: 'grid', gridTemplateColumns: '28px 52px minmax(0, 1fr) 40px 76px auto', alignItems: 'center', gap: '8px', padding: '2px 4px', borderRadius: '6px', opacity: dragColId === colId ? 0.45 : 1, backgroundColor: dragColId && dragColId !== colId ? tokens.colorSubtleBackgroundHover : undefined }}>
+                              <span title="Arrastrar para ordenar" aria-label={`Arrastrar columna ${label}`} style={{ cursor: 'grab', display: 'inline-flex', color: tokens.colorNeutralForeground3 }}>
+                                <ReOrderDotsVerticalRegular fontSize={18} />
+                                <span style={{ display: 'inline-flex', flexDirection: 'column' }}>
+                                  <button type="button" aria-label={`Subir columna ${label}`} onClick={() => moveColumn(colId, -1)} style={{ border: 'none', background: 'transparent', cursor: 'pointer', padding: 0, lineHeight: 0, minHeight: 0, color: 'inherit' }}><ChevronUpRegular fontSize={12} /></button>
+                                  <button type="button" aria-label={`Bajar columna ${label}`} onClick={() => moveColumn(colId, 1)} style={{ border: 'none', background: 'transparent', cursor: 'pointer', padding: 0, lineHeight: 0, minHeight: 0, color: 'inherit' }}><ChevronDownRegular fontSize={12} /></button>
+                                </span>
+                              </span>
+                              <Checkbox checked={visible} aria-label={`Mostrar columna ${label}`} onChange={() => onToggleColumn?.(colId)} />
+                              <span title={label} style={{ fontSize: '13px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontWeight: columnBold[colId] ? 700 : 400 }}>{label}</span>
+                              <Tooltip content={pinned ? 'Quitar tachuela' : 'Fijar con tachuela al desplazar a la derecha'} relationship="label">
+                                <Button size="small" appearance={pinned ? 'primary' : 'subtle'} icon={<PinRegular />} aria-label={`Fijar columna ${label}`} aria-pressed={pinned} onClick={() => onTogglePinColumn?.(colId)} style={{ minWidth: '28px', width: '28px', padding: 0 }} />
+                              </Tooltip>
+                              <Switch checked={Boolean(columnBold[colId])} aria-label={`Negrita en columna ${label}`}
+                                onChange={(_, d) => updateTablePrefs(tableId, { columnBold: { ...columnBold, [colId]: d.checked } })} />
+                              {onChangeColumnAlign ? (
+                                <SegmentedControl ariaLabel={`Alineación de ${label}`}
+                                  options={[
+                                    { value: 'left', label: <TextAlignLeftRegular />, tooltip: 'Izquierda', ariaLabel: 'Izquierda' },
+                                    { value: 'center', label: <TextAlignCenterRegular />, tooltip: 'Centro', ariaLabel: 'Centro' },
+                                    { value: 'right', label: <TextAlignRightRegular />, tooltip: 'Derecha', ariaLabel: 'Derecha' },
+                                  ]}
+                                  value={align} onChange={(v) => onChangeColumnAlign(colId, v as ColumnAlign)} />
+                              ) : <span />}
                             </div>
-                          </Fragment>
-                        ))}
+                          );
+                        })}
                       </div>
                     </>
                   )}
@@ -1438,7 +1414,9 @@ export function DataTable<T extends { id: string }>({
                     pinnedOffsets={pinnedOffsets}
                     lastPinnedColId={lastPinnedColId}
                     columnAligns={columnAligns}
-                    columnWidths={columnWidths}
+                    columnWidths={effectiveWidths}
+                    columnBold={columnBold}
+                    wrapText={wrapText}
                     hasActionsColumn={hasActionsColumn}
                     actionsColWidth={actionsColWidth}
                     canEdit={canEdit}

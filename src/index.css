@@ -211,3 +211,27 @@ select:focus-visible,
   margin: 4px 6px;
   background: var(--colorNeutralStroke2, rgba(0, 0, 0, 0.12));
 }
+
+/* CI #104 — foco: solo línea inferior Fluent, sin recuadro alrededor */
+button:focus-visible, [role="button"]:focus-visible, [tabindex]:focus-visible { box-shadow: none; }
+input:focus-visible, textarea:focus-visible, select:focus-visible { box-shadow: none; outline: none; }
+.fui-Input:focus-within, .fui-Textarea:focus-within, .fui-Dropdown:focus-within, .fui-Combobox:focus-within {
+  outline: none !important; box-shadow: inset 0 -2px 0 var(--accent-hex) !important;
+}
+.fui-Input::after, .fui-Textarea::after, .fui-Dropdown::after { border-bottom-color: var(--accent-hex); }
+
+/* CI #104 — materiales de ventana y superficies acrílicas */
+:root { --material-alpha: 0.6; --material-blur: 18px; }
+.material-solido { --material-alpha: 1; --material-blur: 0px; }
+.material-mica { --material-blur: 14px; }
+.material-acrilico { --material-blur: 24px; }
+.material-desenfoque { --material-blur: 34px; }
+.material-on .fui-PopoverSurface, .material-on .fui-MenuPopover, .material-on .fui-DialogSurface,
+.material-on .fui-Dropdown__listbox, .material-on [role="listbox"], .material-on [role="menu"] {
+  backdrop-filter: blur(var(--material-blur)) saturate(140%);
+  background-color: color-mix(in srgb, var(--colorNeutralBackground1, #fff) calc(100% - var(--material-alpha) * 42%), transparent) !important;
+}
+.material-on .gestiarh-context-menu {
+  backdrop-filter: blur(var(--material-blur)) saturate(140%);
+  background: color-mix(in srgb, var(--colorNeutralBackground1, #fff) calc(100% - var(--material-alpha) * 42%), transparent);
+}

@@ -2998,27 +2998,72 @@ pub fn verify_backup_file(
 /// Crea un respaldo consistente mediante `VACUUM INTO`, verifica integridad + tablas + conteos
 /// y guarda el registro verificado en `backups_log`. Obligatorio antes de operaciones destructivas.
 pub fn create_verified_backup(conn: &Connection, db_path: &Path) -> RhResult<BackupInfo> {
-    let backup_dir = default_backup_dir(db_path);
-    fs::create_dir_all(&backup_dir)?;
-    let ts = Utc::now().format("%Y%m%d_%H%M%S_%3f");
-    let backup_path = backup_dir.join(gestiarh_backup_file_name(&ts.to_string()));
+    create_backup_kind(conn, db_path, "previa", None, 0)
+}
+
+/// Copia verificada por tipo: rapida/automatica en la carpeta de la app,
+/// elegida en la ruta que escogió el usuario. `keep` limita cuántas se
+/// guardan de ese tipo en la carpeta de la app (0 = sin límite).
+pub fn create_backup_kind(
+    conn: &Connection,
+    db_path: &Path,
+    kind: &str,
+    dest: Option<&Path>,
+    keep: usize,
+) -> RhResult<BackupInfo> {
+    let kind = match kind {
+        "rapida" | "automatica" | "elegida" => kind,
+        _ => "previa",
+    };
+    let backup_path = if let Some(dest) = dest {
+        let parent = dest.parent().ok_or_else(|| {
+            RhError::BackupFailed("La carpeta elegida no es válida.".into())
+        })?;
+        if !parent.exists() {
+            return Err(RhError::BackupFailed(
+                "La carpeta elegida no existe.".into(),
+            ));
+        }
+        let ext_ok = dest
+            .extension()
+            .map(|e| e.eq_ignore_ascii_case("sqlite") || e.eq_ignore_ascii_case("db"))
+            .unwrap_or(false);
+        if !ext_ok {
+            return Err(RhError::BackupFailed(
+                "El nombre de la copia debe terminar en .sqlite.".into(),
+            ));
+        }
+        let canon_db = fs::canonicalize(db_path).unwrap_or_else(|_| db_path.to_path_buf());
+        let canon_dest = fs::canonicalize(dest).unwrap_or_else(|_| dest.to_path_buf());
+        if canon_db == canon_dest {
+            return Err(RhError::BackupFailed(
+                "No se puede guardar la copia encima de los datos en uso.".into(),
+            ));
+        }
+        if dest.exists() {
+            fs::remove_file(dest)?;
+        }
+        dest.to_path_buf()
+    } else {
+        let backup_dir = default_backup_dir(db_path);
+        fs::create_dir_all(&backup_dir)?;
+        let ts = Utc::now().format("%Y%m%d_%H%M%S_%3f");
+        backup_dir.join(format!("gestiarh_copia_{kind}_{ts}.sqlite"))
+    };
     let escaped = backup_path.to_string_lossy().replace('\'', "''");
-
     conn.execute_batch(&format!("VACUUM INTO '{escaped}';"))?;
-
     let (sha256, byte_len, verified_tables) = verify_backup_file(conn, &backup_path)?;
     let id = Uuid::new_v4().to_string();
     let created_at = Utc::now().to_rfc3339();
     let path_str = backup_path.to_string_lossy().to_string();
-
-    let sz = byte_len as i64;
     conn.execute(
-        "INSERT INTO backups_log (
-            id, path, sha256, bytes, integrity_ok, verified_tables, created_at
-         ) VALUES (?1, ?2, ?3, ?4, 1, ?5, ?6)",
-        params![id, path_str, sha256, sz, verified_tables, created_at],
+        "INSERT INTO backups_log (id, path, sha256, bytes, integrity_ok, verified_tables, created_at)
+         VALUES (?1, ?2, ?3, ?4, 1, ?5, ?6)",
+        params![id, path_str, sha256, byte_len as i64, verified_tables, created_at],
     )?;
-
+    if keep > 0 && dest.is_none() {
+        prune_backups(conn, kind, keep);
+    }
     Ok(BackupInfo {
         id,
         path: path_str,
@@ -3027,7 +3072,42 @@ pub fn create_verified_backup(conn: &Connection, db_path: &Path) -> RhResult<Bac
         integrity_ok: true,
         verified_tables,
         created_at,
+        kind: kind.to_string(),
     })
+}
+
+fn backup_kind_of(path: &str) -> String {
+    let name = path.rsplit(['\\', '/']).next().unwrap_or(path);
+    for k in ["rapida", "automatica", "elegida"] {
+        if name.contains(&format!("copia_{k}_")) {
+            return k.to_string();
+        }
+    }
+    "previa".to_string()
+}
+
+/// Borra copias viejas de un tipo dejando las `keep` más recientes.
+fn prune_backups(conn: &Connection, kind: &str, keep: usize) {
+    let Ok(mut stmt) = conn.prepare(
+        "SELECT id, path FROM backups_log ORDER BY created_at DESC LIMIT 200",
+    ) else {
+        return;
+    };
+    let rows: Vec<(String, String)> = stmt
+        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+        .map(|it| it.filter_map(|r| r.ok()).collect())
+        .unwrap_or_default();
+    let mut seen = 0usize;
+    for (id, path) in rows {
+        if backup_kind_of(&path) != kind {
+            continue;
+        }
+        seen += 1;
+        if seen > keep {
+            let _ = fs::remove_file(&path);
+            let _ = conn.execute("DELETE FROM backups_log WHERE id = ?1", params![id]);
+        }
+    }
 }
 
 pub fn list_backups(conn: &Connection) -> RhResult<Vec<BackupInfo>> {
@@ -3045,6 +3125,7 @@ pub fn list_backups(conn: &Connection) -> RhResult<Vec<BackupInfo>> {
                 integrity_ok: r.get::<_, i64>(4)? != 0,
                 verified_tables: r.get(5)?,
                 created_at: r.get(6)?,
+                kind: backup_kind_of(&r.get::<_, String>(1)?),
             })
         })?
         .collect::<Result<Vec<_>, _>>()?;

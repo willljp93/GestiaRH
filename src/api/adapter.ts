@@ -198,7 +198,8 @@ function createMockBackup(reason: string): BackupInfo {
   const hex = (h >>> 0).toString(16).padStart(8, '0').repeat(8);
   return {
     id: uid('bkp'),
-    path: `%LOCALAPPDATA%\\GestiaRH\\backups\\gestiarh_backup_${ts}.sqlite`,
+    path: `%LOCALAPPDATA%\\GestiaRH\\backups\\gestiarh_copia_${reason === 'manual' ? 'rapida' : reason}_${ts}.sqlite`,
+    kind: reason === 'manual' ? 'rapida' : reason,
     sha256: hex,
     bytes: 284160,
     integrityOk: true,
@@ -2205,15 +2206,35 @@ export const dataAdapter = {
     return loadPreviewDb().backups;
   },
 
-  async createVerifiedBackupNow(): Promise<BackupInfo> {
+  async createVerifiedBackupNow(kind: 'rapida' | 'automatica' = 'rapida', keep = 0): Promise<BackupInfo> {
     if (IS_TAURI_RUNTIME) {
-      return tauriInvoke<BackupInfo>('cmd_create_backup');
+      return tauriInvoke<BackupInfo>('cmd_create_backup', { kind, keep });
     }
     const db = loadPreviewDb();
-    const backup = createMockBackup('manual');
-    db.backups.unshift(backup);
+    const backup = createMockBackup(kind);
+    db.backups = [backup, ...db.backups.filter((b) => (b.kind ?? 'previa') !== kind || keep <= 0)].slice(0, 50);
+    if (keep > 0) {
+      let seen = 0;
+      db.backups = db.backups.filter((b) => (b.kind ?? 'previa') !== kind || ++seen <= keep);
+    }
     savePreviewDb(db);
     return backup;
+  },
+
+  /** Copia en la carpeta que elija el usuario. Devuelve null si cancela. */
+  async createBackupWhereChosen(): Promise<BackupInfo | null> {
+    if (!IS_TAURI_RUNTIME) throw new Error('Guardar la copia donde usted elija está disponible en la aplicación instalada.');
+    const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
+    const chosen = await saveDialog({
+      defaultPath: `GestiaRH-copia-${stamp}.sqlite`,
+      filters: [{ name: 'Copia de seguridad de GestiaRH', extensions: ['sqlite'] }],
+    });
+    if (!chosen) return null;
+    return tauriInvoke<BackupInfo>('cmd_create_backup_to', { outputPath: chosen });
+  },
+
+  async setWindowMaterial(material: string): Promise<void> {
+    if (IS_TAURI_RUNTIME) await tauriInvoke<void>('cmd_set_window_material', { material });
   },
 
   async pickBackupFile(): Promise<string | null> {

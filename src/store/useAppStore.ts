@@ -20,6 +20,9 @@ export type NavRoute =
 export type CargoDisplayMode = 'column' | 'under-name' | 'hidden';
 export type ColumnAlign = 'left' | 'center' | 'right';
 export type DashboardColorPreset = 'accent' | 'clinical' | 'ocean' | 'contrast';
+export type WindowMaterial = 'mica' | 'acrilico' | 'desenfoque' | 'solido';
+export interface BackupPrefs { autoOnOpen: boolean; intervalHours: number; keepCount: number; }
+export const DEFAULT_BACKUP_PREFS: BackupPrefs = { autoOnOpen: true, intervalHours: 4, keepCount: 10 };
 
 export const INDICATOR_META: Array<{
   key: IndicatorKey;
@@ -69,6 +72,8 @@ export interface TablePreferences {
   hiddenColumns: string[] | null;
   columnWidths: Record<string, number>;
   columnAligns: Record<string, ColumnAlign>;
+  columnOrder: string[];
+  columnBold: Record<string, boolean>;
   groupBy: string; // 'estamento' | 'estamento_con_cuadros' | 'categoria' | 'grupo' | 'cargo' | 'vinculo' | 'none'
   cargoMode: CargoDisplayMode;
   showVacantes: boolean;
@@ -110,6 +115,9 @@ export interface UserVisualPrefs {
   themeMode: ThemeMode;
   accentPreset: AccentPreset;
   reduceTransparency: boolean;
+  windowMaterial: WindowMaterial;
+  materialIntensity: number;
+  backupPrefs: BackupPrefs;
   zebraRows: boolean;
   notificationTimeoutMs: number;
   dashboardColorPreset: DashboardColorPreset;
@@ -148,6 +156,12 @@ interface AppStoreState {
   setAccentPreset: (accent: AccentPreset) => void;
   reduceTransparency: boolean;
   setReduceTransparency: (val: boolean) => void;
+  windowMaterial: WindowMaterial;
+  setWindowMaterial: (val: WindowMaterial) => void;
+  materialIntensity: number;
+  setMaterialIntensity: (val: number) => void;
+  backupPrefs: BackupPrefs;
+  setBackupPrefs: (patch: Partial<BackupPrefs>) => void;
   zebraRows: boolean;
   setZebraRows: (val: boolean) => void;
   notificationTimeoutMs: number;
@@ -195,6 +209,8 @@ export const DEFAULT_TABLE_PREFS: TablePreferences = {
   hiddenColumns: null,
   columnWidths: {},
   columnAligns: {},
+  columnOrder: [],
+  columnBold: {},
   groupBy: 'estamento',
   cargoMode: 'column',
   showVacantes: true,
@@ -209,6 +225,9 @@ const DEFAULT_USER_VISUAL_PREFS: UserVisualPrefs = {
   themeMode: 'system',
   accentPreset: 'system',
   reduceTransparency: false,
+  windowMaterial: 'mica',
+  materialIntensity: 60,
+  backupPrefs: { ...DEFAULT_BACKUP_PREFS },
   zebraRows: true,
   notificationTimeoutMs: 5000,
   dashboardColorPreset: 'accent',
@@ -229,6 +248,9 @@ function snapshotVisualPrefs(s: AppStoreState): UserVisualPrefs {
     themeMode: s.themeMode,
     accentPreset: s.accentPreset,
     reduceTransparency: s.reduceTransparency,
+    windowMaterial: s.windowMaterial ?? 'mica',
+    materialIntensity: s.materialIntensity ?? 60,
+    backupPrefs: s.backupPrefs ?? { ...DEFAULT_BACKUP_PREFS },
     zebraRows: s.zebraRows,
     notificationTimeoutMs: s.notificationTimeoutMs,
     dashboardColorPreset: s.dashboardColorPreset,
@@ -295,6 +317,9 @@ export const useAppStore = create<AppStoreState>()(
                   tablePrefs: { plantilla: { ...DEFAULT_TABLE_PREFS } },
                 };
           if (!loaded.tableStyle) loaded.tableStyle = { ...DEFAULT_TABLE_STYLE };
+          if (!loaded.windowMaterial) loaded.windowMaterial = 'mica';
+          if (loaded.materialIntensity === undefined) loaded.materialIntensity = 60;
+          if (!loaded.backupPrefs) loaded.backupPrefs = { ...DEFAULT_BACKUP_PREFS };
           if (!Array.isArray(loaded.workerCardFields)) {
             loaded.workerCardFields = [...DEFAULT_WORKER_CARD_FIELDS];
           }
@@ -323,6 +348,9 @@ export const useAppStore = create<AppStoreState>()(
                   tablePrefs: { plantilla: { ...DEFAULT_TABLE_PREFS } },
                 };
           if (!loaded.tableStyle) loaded.tableStyle = { ...DEFAULT_TABLE_STYLE };
+          if (!loaded.windowMaterial) loaded.windowMaterial = 'mica';
+          if (loaded.materialIntensity === undefined) loaded.materialIntensity = 60;
+          if (!loaded.backupPrefs) loaded.backupPrefs = { ...DEFAULT_BACKUP_PREFS };
           if (!Array.isArray(loaded.workerCardFields)) {
             loaded.workerCardFields = [...DEFAULT_WORKER_CARD_FIELDS];
           }
@@ -351,6 +379,12 @@ export const useAppStore = create<AppStoreState>()(
       reduceTransparency: false,
       setReduceTransparency: (reduceTransparency) =>
         set((s) => applyVisualPatch(s, { reduceTransparency })),
+      windowMaterial: 'mica',
+      setWindowMaterial: (windowMaterial) => set((s) => applyVisualPatch(s, { windowMaterial })),
+      materialIntensity: 60,
+      setMaterialIntensity: (materialIntensity) => set((s) => applyVisualPatch(s, { materialIntensity })),
+      backupPrefs: { ...DEFAULT_BACKUP_PREFS },
+      setBackupPrefs: (patch) => set((s) => applyVisualPatch(s, { backupPrefs: { ...DEFAULT_BACKUP_PREFS, ...(s.backupPrefs ?? {}), ...patch } })),
       zebraRows: true,
       setZebraRows: (zebraRows) => set((s) => applyVisualPatch(s, { zebraRows })),
       notificationTimeoutMs: 5000,
@@ -476,7 +510,7 @@ export const useAppStore = create<AppStoreState>()(
     }),
     {
       name: 'gestiarh_ui_prefs_v2',
-      version: 9,
+      version: 10,
       migrate: (persistedState: unknown, fromVersion: number) => {
         const st = (persistedState ?? {}) as Partial<AppStoreState>;
         if (fromVersion < 3 && st.tablePrefs?.plantilla) {
@@ -533,6 +567,9 @@ export const useAppStore = create<AppStoreState>()(
         themeMode: state.themeMode,
         accentPreset: state.accentPreset,
         reduceTransparency: state.reduceTransparency,
+        windowMaterial: state.windowMaterial,
+        materialIntensity: state.materialIntensity,
+        backupPrefs: state.backupPrefs,
         zebraRows: state.zebraRows,
         notificationTimeoutMs: state.notificationTimeoutMs,
         dashboardColorPreset: state.dashboardColorPreset,

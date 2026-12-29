@@ -16,7 +16,12 @@ import {
   MessageBar,
   MessageBarBody,
   Option,
+  Popover,
+  PopoverSurface,
+  PopoverTrigger,
+  Switch,
   Text,
+  Tooltip,
   tokens,
 } from '@fluentui/react-components';
 import {
@@ -280,6 +285,15 @@ export function DashboardPage({ effectiveMode }: { effectiveMode: 'light' | 'dar
   const [draftFilterKey, setDraftFilterKey] = useState<string>('');
   const [draftFilterValue, setDraftFilterValue] = useState<string>('');
   const [savingEditor, setSavingEditor] = useState(false);
+  type ChartPref = { showValues?: boolean; palette?: DashboardColorPreset; orientation?: 'vertical' | 'horizontal'; sort?: 'original' | 'desc' | 'asc'; limit?: number };
+  const [chartPrefs, setChartPrefs] = useState<Record<string, ChartPref>>(() => {
+    try { return JSON.parse(localStorage.getItem('gestiarh-chart-prefs') ?? '{}') as Record<string, ChartPref>; } catch { return {}; }
+  });
+  const setChartPref = (id: string, patch: ChartPref) => setChartPrefs((prev) => {
+    const next = { ...prev, [id]: { ...(prev[id] ?? {}), ...patch } };
+    try { localStorage.setItem('gestiarh-chart-prefs', JSON.stringify(next)); } catch { /* sin persistencia */ }
+    return next;
+  });
 
   const openEditor = () => {
     setDraftWidgets(widgets.map((w) => ({ ...w })));
@@ -363,9 +377,19 @@ export function DashboardPage({ effectiveMode }: { effectiveMode: 'light' | 'dar
     return [accentHex, '#0284c7', '#0f766e', '#d97706', '#7c3aed', '#db2777', '#15803d', '#b91c1c', '#4f46e5', '#64748b'];
   }, [accentHex, dashboardColorPreset, effectiveMode]);
 
+  const paletteFor = (preset: DashboardColorPreset) => {
+    if (preset === 'clinical') return ['#0f766e', '#0284c7', '#15803d', '#d97706', '#7c3aed', '#db2777', '#0d9488', '#4f46e5', '#b45309', '#64748b'];
+    if (preset === 'ocean') return ['#0067c0', '#d97706', '#15803d', '#7c3aed', '#db2777', '#0f766e', '#b91c1c', '#0284c7', '#65a30d', '#475569'];
+    if (preset === 'contrast') return effectiveMode === 'dark'
+      ? ['#38bdf8', '#fbbf24', '#4ade80', '#f472b6', '#c084fc', '#fb7185', '#2dd4bf', '#facc15', '#93c5fd', '#fdba74']
+      : ['#0f172a', '#b91c1c', '#15803d', '#1d4ed8', '#7e22ce', '#b45309', '#0f766e', '#be185d', '#0369a1', '#4d7c0f'];
+    return chartPalette;
+  };
   const buildChartOption = (w: DashboardWidget) => {
+    const pref = chartPrefs[w.id] ?? {};
+    const palette = paletteFor(pref.palette ?? dashboardColorPreset);
     const rawPoints = chartPointsMap.get(w.id) ?? [];
-    const points =
+    let points =
       w.groupBy === 'grupo'
         ? (() => {
             const byNum = new Map<string, { num: number; label: string; value: number; rawValue: number }>();
@@ -393,18 +417,21 @@ export function DashboardPage({ effectiveMode }: { effectiveMode: 'light' | 'dar
             );
           })()
         : rawPoints;
+    if (pref.sort === 'desc') points = [...points].sort((a, b) => b.value - a.value);
+    if (pref.sort === 'asc') points = [...points].sort((a, b) => a.value - b.value);
+    if (pref.limit && pref.limit > 0) points = points.slice(0, pref.limit);
     const labels = points.map((p) => p.label);
     const values = points.map((p) => p.value);
     const isMoney = (w.metric === 'sum' || w.metric === 'avg') && isMoneyColumn(w.columnKey);
-    const primaryColor = chartPalette[0] ?? accentHex;
-    const colorAt = (i: number) => chartPalette[i % chartPalette.length] ?? primaryColor;
+    const primaryColor = palette[0] ?? accentHex;
+    const colorAt = (i: number) => palette[i % palette.length] ?? primaryColor;
     // El valor del gráfico viene en pesos; el dinero se muestra en CUP.
     const formatValue = (val: number) =>
       isMoney ? formatCubanCents(Math.round(val * 100), true) : formatIntegerLocale(val);
     const formatValueShort = (val: number) => {
       if (!isMoney) return formatIntegerLocale(val);
       // Etiquetas cortas para que no se solapen: «189,4 mil CUP».
-      if (Math.abs(val) >= 10000) return `${(val / 1000).toFixed(1).replace('.', ',')} mil CUP`;
+      if (Math.abs(val) >= 10000) return `${(val / 1000).toFixed(1).replace('.', ',')} mil`;
       return formatCubanCentsCompact(Math.round(val * 100));
     };
     // Tooltip acorde al tema: oscuro en tema oscuro, claro en tema claro.
@@ -416,9 +443,22 @@ export function DashboardPage({ effectiveMode }: { effectiveMode: 'light' | 'dar
       extraCssText: 'border-radius:6px;box-shadow:0 4px 16px rgba(0,0,0,0.22);',
     };
 
+    const toolbox = {
+      right: 2, top: 0, itemSize: 14, itemGap: 8,
+      iconStyle: { borderColor: mutedColor },
+      emphasis: { iconStyle: { borderColor: textColor } },
+      feature: {
+        dataZoom: { yAxisIndex: 'none', title: { zoom: 'Acercar', back: 'Alejar' } },
+        dataView: { readOnly: true, title: 'Ver datos', lang: ['Datos del gráfico', 'Cerrar', 'Actualizar'] },
+        restore: { title: 'Restablecer' },
+        saveAsImage: { title: 'Guardar imagen', name: w.title },
+      },
+    };
     if (w.chartType === 'pie') {
+      const totalPie = points.reduce((a, p) => a + Math.abs(p.value), 0) || 1;
       return {
-        color: chartPalette,
+        toolbox,
+        color: palette,
         tooltip: {
           ...tooltipStyle,
           trigger: 'item',
@@ -451,10 +491,11 @@ export function DashboardPage({ effectiveMode }: { effectiveMode: 'light' | 'dar
               borderColor: effectiveMode === 'dark' ? '#1e293b' : '#ffffff',
             },
             label: {
+              show: pref.showValues !== false,
               color: textColor,
               fontSize: 11,
               formatter: (params: { name: string; value: number }) =>
-                `${params.name}: ${formatValueShort(params.value)}`,
+                Math.abs(params.value) / totalPie < 0.03 ? '' : `${params.name}: ${formatValueShort(params.value)}`,
               overflow: 'break',
               width: 130,
             },
@@ -467,8 +508,26 @@ export function DashboardPage({ effectiveMode }: { effectiveMode: 'light' | 'dar
 
     const isLine = w.chartType === 'line';
     const longestLabel = labels.reduce((max, l) => Math.max(max, l.length), 0);
+    const horizontal = !isLine && (pref.orientation === 'horizontal' || (pref.orientation === undefined && labels.length > 12));
+    const showValues = pref.showValues ?? labels.length <= 8;
+    const catAxis = {
+      type: 'category' as const, data: labels, inverse: horizontal,
+      axisTick: { show: false },
+      axisLabel: { color: textColor, fontSize: 11, interval: 0, hideOverlap: true,
+        rotate: !horizontal && (labels.length > 6 || longestLabel > 14) ? 28 : 0,
+        width: horizontal ? 92 : undefined, overflow: horizontal ? 'truncate' as const : undefined },
+      axisLine: { lineStyle: { color: gridLineColor } },
+    };
+    const valAxis = {
+      type: 'value' as const, name: isMoney ? 'CUP' : METRIC_LABELS[w.metric],
+      nameTextStyle: { color: mutedColor, fontSize: 11, align: 'left' as const }, nameGap: 10,
+      axisLabel: { color: mutedColor, fontSize: 11, formatter: (val: number) => formatValueShort(val) },
+      splitLine: { lineStyle: { color: gridLineColor, type: 'dashed' as const } },
+    };
     return {
-      color: chartPalette,
+      toolbox,
+      color: palette,
+      dataZoom: labels.length > 16 ? [{ type: 'inside' as const, [horizontal ? 'yAxisIndex' : 'xAxisIndex']: 0 }] : undefined,
       tooltip: {
         ...tooltipStyle,
         trigger: 'axis',
@@ -476,31 +535,8 @@ export function DashboardPage({ effectiveMode }: { effectiveMode: 'light' | 'dar
         valueFormatter: (val: unknown) => formatValue(Number(val)),
       },
       grid: { left: 8, right: 28, top: 34, bottom: 26, containLabel: true },
-      xAxis: {
-        type: 'category',
-        data: labels,
-        axisTick: { show: false },
-        axisLabel: {
-          color: textColor,
-          fontSize: 11,
-          interval: 0,
-          hideOverlap: true,
-          rotate: labels.length > 6 || longestLabel > 14 ? 28 : 0,
-        },
-        axisLine: { lineStyle: { color: gridLineColor } },
-      },
-      yAxis: {
-        type: 'value',
-        name: isMoney ? 'CUP' : METRIC_LABELS[w.metric],
-        nameTextStyle: { color: mutedColor, fontSize: 11, align: 'left' },
-        nameGap: 10,
-        axisLabel: {
-          color: mutedColor,
-          fontSize: 11,
-          formatter: (val: number) => formatValueShort(val),
-        },
-        splitLine: { lineStyle: { color: gridLineColor, type: 'dashed' } },
-      },
+      xAxis: horizontal ? valAxis : catAxis,
+      yAxis: horizontal ? catAxis : valAxis,
       series: [
         {
           type: isLine ? 'line' : 'bar',
@@ -513,10 +549,10 @@ export function DashboardPage({ effectiveMode }: { effectiveMode: 'light' | 'dar
             itemStyle: { color: colorAt(i) },
           })),
           barMaxWidth: 44,
-          itemStyle: { borderRadius: isLine ? 0 : [6, 6, 0, 0] },
+          itemStyle: { borderRadius: isLine ? 0 : horizontal ? [0, 6, 6, 0] : [6, 6, 0, 0] },
           label: {
-            show: true,
-            position: 'top',
+            show: showValues,
+            position: horizontal ? 'right' : 'top',
             color: textColor,
             fontSize: 11,
             fontWeight: 600,
@@ -961,13 +997,56 @@ export function DashboardPage({ effectiveMode }: { effectiveMode: 'light' | 'dar
             <div className={styles.chartsGrid}>
               {charts.map((chart) => (
                 <div key={chart.id} className={styles.chartCard}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: '8px' }}>
-                    <Text size={400} weight="semibold">
-                      {chart.title}
-                    </Text>
-                    <Text size={100} style={{ color: tokens.colorNeutralForeground3 }}>
-                      {chart.subtitle}
-                    </Text>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+                    <Text size={400} weight="semibold">{chart.title}</Text>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                      <Text size={100} style={{ color: tokens.colorNeutralForeground3 }}>{chart.subtitle}</Text>
+                      <Popover positioning="below-end">
+                        <PopoverTrigger disableButtonEnhancement>
+                          <Tooltip content="Configurar este gráfico" relationship="label">
+                            <Button size="small" appearance="subtle" icon={<SettingsRegular />} aria-label={`Configurar gráfico ${chart.title}`} style={{ minWidth: '28px', width: '28px', padding: 0 }} />
+                          </Tooltip>
+                        </PopoverTrigger>
+                        <PopoverSurface style={{ width: '280px', padding: '12px' }}>
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                            <Text weight="semibold" size={300}>Configurar gráfico</Text>
+                            <Switch label="Mostrar valores" checked={chartPrefs[chart.id]?.showValues ?? true}
+                              onChange={(_, d) => setChartPref(chart.id, { showValues: d.checked })} />
+                            <Field label="Colores">
+                              <Dropdown size="small" value={{ accent: 'Seguir acento', clinical: 'Clínica', ocean: 'Océano', contrast: 'Contraste' }[chartPrefs[chart.id]?.palette ?? dashboardColorPreset]}
+                                selectedOptions={[chartPrefs[chart.id]?.palette ?? dashboardColorPreset]}
+                                onOptionSelect={(_, d) => d.optionValue && setChartPref(chart.id, { palette: d.optionValue as DashboardColorPreset })}>
+                                <Option value="accent">Seguir acento</Option><Option value="clinical">Clínica</Option>
+                                <Option value="ocean">Océano</Option><Option value="contrast">Contraste</Option>
+                              </Dropdown>
+                            </Field>
+                            {chart.chartType !== 'pie' && chart.chartType !== 'line' && (
+                              <Field label="Orientación">
+                                <Dropdown size="small" value={chartPrefs[chart.id]?.orientation === 'horizontal' ? 'Horizontal' : 'Vertical'}
+                                  selectedOptions={[chartPrefs[chart.id]?.orientation ?? 'vertical']}
+                                  onOptionSelect={(_, d) => d.optionValue && setChartPref(chart.id, { orientation: d.optionValue as 'vertical' | 'horizontal' })}>
+                                  <Option value="vertical">Vertical</Option><Option value="horizontal">Horizontal</Option>
+                                </Dropdown>
+                              </Field>
+                            )}
+                            <Field label="Orden">
+                              <Dropdown size="small" value={{ original: 'Como viene', desc: 'Mayor a menor', asc: 'Menor a mayor' }[chartPrefs[chart.id]?.sort ?? 'original']}
+                                selectedOptions={[chartPrefs[chart.id]?.sort ?? 'original']}
+                                onOptionSelect={(_, d) => d.optionValue && setChartPref(chart.id, { sort: d.optionValue as 'original' | 'desc' | 'asc' })}>
+                                <Option value="original">Como viene</Option><Option value="desc">Mayor a menor</Option><Option value="asc">Menor a mayor</Option>
+                              </Dropdown>
+                            </Field>
+                            <Field label="Cuántos mostrar">
+                              <Dropdown size="small" value={chartPrefs[chart.id]?.limit ? String(chartPrefs[chart.id]?.limit) : 'Todos'}
+                                selectedOptions={[String(chartPrefs[chart.id]?.limit ?? 0)]}
+                                onOptionSelect={(_, d) => d.optionValue !== undefined && setChartPref(chart.id, { limit: Number(d.optionValue) })}>
+                                <Option value="0">Todos</Option><Option value="5">5</Option><Option value="10">10</Option><Option value="15">15</Option><Option value="20">20</Option>
+                              </Dropdown>
+                            </Field>
+                          </div>
+                        </PopoverSurface>
+                      </Popover>
+                    </span>
                   </div>
                   <EChartPanel option={buildChartOption(chart)} height={292} />
                 </div>

@@ -5,6 +5,8 @@ import {
   GridComponent,
   LegendComponent,
   TooltipComponent,
+  ToolboxComponent,
+  DataZoomComponent,
 } from 'echarts/components';
 import { CanvasRenderer } from 'echarts/renderers';
 import type { EChartsCoreOption } from 'echarts/core';
@@ -16,6 +18,8 @@ echarts.use([
   GridComponent,
   TooltipComponent,
   LegendComponent,
+  ToolboxComponent,
+  DataZoomComponent,
   CanvasRenderer,
 ]);
 

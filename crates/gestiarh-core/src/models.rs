@@ -724,6 +724,9 @@ pub struct BackupInfo {
     pub integrity_ok: bool,
     pub verified_tables: String,
     pub created_at: String,
+    /// rapida | automatica | elegida | previa
+    #[serde(default)]
+    pub kind: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

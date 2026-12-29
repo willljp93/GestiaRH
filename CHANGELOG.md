@@ -2,6 +2,15 @@
 
 ## Sin publicar
 
+### Paquete prueba CI #103 (2026-12-29)
+- **Columnas y alineación**: arrastrar filas para ordenar qué columna sale primero (solo ahí, no en los encabezados) y negrita por columna con interruptor; todo guardado. Texto de filas en peso normal.
+- **Filtro activo**: la × dentro del filtro en vez de la flecha, fondo suave de acento en todo el control; el botón Auditoría queda como estaba. Campos de entrada sin recuadro de foco: solo la línea inferior.
+- **Resumen**: gráficos sin etiquetas solapadas (valores donde caben, escala en horizontal si hay muchos grupos, dona sin encimes), engranaje de configuración por gráfico (valores, colores, orientación, orden y cantidad) y caja de herramientas (guardar imagen, ver datos, acercar, restablecer).
+- **Apariencia**: material del fondo y los menús configurable (cristal suave, cristal marcado, desenfocado o sólido) con intensidad; menús y desplegables acrílicos; respaldo sólido si el equipo no lo admite; tablas siempre legibles.
+- **Auditoría**: anchos de columna movibles y texto que se acomoda en líneas según el ancho.
+- **Respaldos**: copia rápida en la carpeta de la aplicación, copia guardada donde elija el usuario y copias automáticas configurables (al abrir, cada cuánto y cuántas guardar, con borrado de las viejas). Secciones de crear y restaurar separadas, mostrando la última copia de cada tipo sin lista infinita y sin jerga a la vista.
+- **Avisos**: tarjeta única con altura automática y texto completo, color suave y transparente, misma tarjeta leída o sin leer y mensajes en lenguaje llano.
+
 ### Paquete prueba CI #100 — Fase 2 (2026-12-29)
 - **Edad y Sexo** calculados desde el carné, como columnas en Plantilla y datos de la tarjeta.
 - **Tarjeta de trabajador configurable**: elegir qué datos se ven y en qué orden, con vista previa al momento.

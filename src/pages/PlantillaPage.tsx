@@ -107,12 +107,13 @@ const useStyles = makeStyles({
   activeFilter: {
     display: 'inline-flex',
     alignItems: 'center',
-    gap: '2px',
-    padding: '2px',
+    position: 'relative',
     borderRadius: '6px',
     backgroundColor: tokens.colorBrandBackground2,
-    border: `1px solid ${tokens.colorBrandStroke2}`,
     flexShrink: 0,
+    '& .fui-Dropdown': { backgroundColor: 'transparent', border: 'none', boxShadow: 'none' },
+    '& .fui-Dropdown__expandIcon': { display: 'none' },
+    '& .fui-Dropdown__button': { paddingRight: '26px' },
   },
   inactiveFilter: {
     display: 'inline-flex',
@@ -145,7 +146,7 @@ function FilterShell({
             icon={<DismissRegular fontSize={14} />}
             aria-label={clearLabel}
             onClick={onClear}
-            style={{ minWidth: '22px', width: '22px', height: '24px', padding: 0, flexShrink: 0 }}
+            style={{ position: 'absolute', right: '2px', top: '50%', transform: 'translateY(-50%)', minWidth: '22px', width: '22px', height: '24px', padding: 0, flexShrink: 0, zIndex: 1 }}
           />
         </Tooltip>
       )}
@@ -214,7 +215,7 @@ function formatNameCode(name: string, code?: string | null): string {
 
 /** Ancho ajustado al texto visible del filtro (con tope para no empujar la barra). */
 function filterWidth(text: string, active: boolean, max = 230): number {
-  const base = Math.round(text.length * 6.6) + 40 + (active ? 26 : 0);
+  const base = Math.round(text.length * 6.6) + 40; void active;
   return Math.min(max, Math.max(84, base));
 }
 
@@ -715,7 +716,7 @@ export function PlantillaPage() {
                   )}
                   <span
                     style={{
-                      fontWeight: w.plazaOcupada ? 500 : 400,
+                      fontWeight: 'inherit',
                       fontStyle: w.plazaOcupada ? 'normal' : 'italic',
                       overflow: 'hidden',
                       textOverflow: 'ellipsis',
@@ -1664,11 +1665,7 @@ export function PlantillaPage() {
               </Dropdown>
             </FilterShell>
 
-            <FilterShell
-              active={filterAuditOnly}
-              clearLabel="Limpiar filtro de auditoría"
-              onClear={() => { setFilterAuditOnly(false); setPage(1); }}
-            >
+            <span>
               <Button
                 size="small"
                 appearance={filterAuditOnly ? 'subtle' : 'outline'}
@@ -1680,7 +1677,7 @@ export function PlantillaPage() {
               >
                 Auditoría
               </Button>
-            </FilterShell>
+            </span>
           </div>
         }
         hiddenColumns={effectiveHiddenColumns}

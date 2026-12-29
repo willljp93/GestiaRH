@@ -425,6 +425,9 @@ function WorkspaceShell() {
     themeMode,
     accentPreset,
     reduceTransparency,
+    windowMaterial,
+    materialIntensity,
+    backupPrefs,
     notificationTimeoutMs,
     activeRoute,
     setActiveRoute,
@@ -587,7 +590,29 @@ function WorkspaceShell() {
     : effectiveMode === 'dark'
       ? 'app-mica-dark'
       : 'app-mica-light';
-  const shellClass = reduceTransparency ? baseShellClass : `${baseShellClass} mica-glass-on`;
+  const material = reduceTransparency ? 'solido' : (windowMaterial ?? 'mica');
+  const shellClass = `${baseShellClass} material-${material}${material !== 'solido' ? ' material-on mica-glass-on' : ''}`;
+  useEffect(() => {
+    document.documentElement.style.setProperty('--material-alpha', String((materialIntensity ?? 60) / 100));
+    if (IS_TAURI_RUNTIME) {
+      void dataAdapter.setWindowMaterial(material).catch(() => undefined);
+    }
+  }, [material, materialIntensity]);
+
+  // Copia automática configurable: al abrir (una vez por sesión) y cada cierto tiempo.
+  const autoBackupDoneRef = useRef<string>('');
+  useEffect(() => {
+    if (!sessionUser || sessionUser.role !== 'admin' || !IS_TAURI_RUNTIME) return;
+    const bp = backupPrefs ?? { autoOnOpen: true, intervalHours: 4, keepCount: 10 };
+    const run = () => { void dataAdapter.createVerifiedBackupNow('automatica', bp.keepCount).catch(() => undefined); };
+    if (bp.autoOnOpen && autoBackupDoneRef.current !== sessionUser.id) {
+      autoBackupDoneRef.current = sessionUser.id;
+      run();
+    }
+    if (!bp.intervalHours || bp.intervalHours <= 0) return;
+    const t = window.setInterval(run, bp.intervalHours * 60 * 60 * 1000);
+    return () => window.clearInterval(t);
+  }, [sessionUser, backupPrefs]);
   const accentHex = resolveAccentSwatch(accentPreset);
 
   const sidebarBg = reduceTransparency
@@ -622,7 +647,7 @@ function WorkspaceShell() {
               style={{
                 width: sidebarCollapsed ? '64px' : '232px',
                 backgroundColor: sidebarBg,
-                backdropFilter: reduceTransparency ? undefined : 'blur(20px)',
+                backdropFilter: material === 'solido' ? undefined : 'blur(var(--material-blur)) saturate(140%)',
               }}
             >
               <div className={styles.brandRow}>
@@ -749,7 +774,7 @@ function WorkspaceShell() {
                 className={styles.topHeader}
                 style={{
                   backgroundColor: topBarBg,
-                  backdropFilter: reduceTransparency ? undefined : 'blur(18px)',
+                  backdropFilter: material === 'solido' ? undefined : 'blur(var(--material-blur)) saturate(140%)',
                 }}
               >
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
@@ -884,22 +909,12 @@ function WorkspaceShell() {
               {!(activeRoute === 'plantilla' && plantillaFullscreen) && banners.length > 0 && (
                 <div className={styles.bannersWrap}>
                   {banners.map((b) => (
-                    <MessageBar key={b.id} intent={b.intent}>
-                      <MessageBarBody>
-                        <MessageBarTitle>{b.title}</MessageBarTitle>
-                        {b.body}
-                      </MessageBarBody>
-                      <MessageBarActions
-                        containerAction={
-                          <Button
-                            appearance="transparent"
-                            icon={<DismissRegular />}
-                            aria-label="Cerrar notificación"
-                            onClick={() => dismissBanner(b.id)}
-                          />
-                        }
-                      />
-                    </MessageBar>
+                    <div key={b.id} style={{ position: 'relative' }}>
+                      <AvisoCard intent={b.intent} title={b.title} body={b.body} />
+                      <Button appearance="transparent" icon={<DismissRegular />} aria-label="Cerrar notificación"
+                        onClick={() => dismissBanner(b.id)}
+                        style={{ position: 'absolute', top: '4px', right: '4px', minWidth: '28px', width: '28px', padding: 0 }} />
+                    </div>
                   ))}
                 </div>
               )}

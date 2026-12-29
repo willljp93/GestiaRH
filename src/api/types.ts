@@ -403,6 +403,7 @@ export interface BackupInfo {
   integrityOk: boolean;
   verifiedTables: string;
   createdAt: string;
+  kind?: 'rapida' | 'automatica' | 'elegida' | 'previa' | string;
 }
 
 export interface RestoreBackupResult {

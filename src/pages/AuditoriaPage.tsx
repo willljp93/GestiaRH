@@ -56,7 +56,8 @@ const KIND_LABELS: Record<string, string> = {
 
 export function AuditoriaPage() {
   const styles = useStyles();
-  const { sessionUser, activeMonthId, pushBanner } = useAppStore();
+  const { sessionUser, activeMonthId, pushBanner, tablePrefs, updateTablePrefs } = useAppStore();
+  const auditPrefs = tablePrefs['auditoria'];
   const isAdmin = sessionUser?.role === 'admin';
   const { data: months = [] } = useMonthsQuery();
   const [monthFilter, setMonthFilter] = useState<string>(activeMonthId || '');
@@ -291,6 +292,10 @@ export function AuditoriaPage() {
             </>
           ) : undefined
         }
+        wrapText
+        rowHeight={52}
+        columnAligns={auditPrefs?.columnAligns ?? {}}
+        onChangeColumnAlign={(colId, align) => updateTablePrefs('auditoria', { columnAligns: { ...(auditPrefs?.columnAligns ?? {}), [colId]: align } })}
         emptyTitle="Auditoría limpia"
         emptyDescription="No hay hallazgos pendientes con los filtros seleccionados."
       />

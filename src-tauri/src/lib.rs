@@ -15,7 +15,7 @@ use gestiarh_core::auth::{
     validate_session, verify_admin_password,
 };
 use gestiarh_core::db::{
-    create_verified_backup, default_db_path, list_backups, open_database, restore_verified_backup,
+    create_backup_kind, default_db_path, list_backups, open_database, restore_verified_backup,
 };
 use gestiarh_core::error::{ErrorPayload, RhError};
 use gestiarh_core::excel::{
@@ -698,18 +698,63 @@ fn cmd_list_backups(
 #[tauri::command]
 async fn cmd_create_backup(
     state: State<'_, AppState>,
-    token: Option<String>,
+    kind: Option<String>,
+    keep: Option<usize>,
+    token: String,
 ) -> Result<BackupInfo, ErrorPayload> {
     let conn_arc = Arc::clone(&state.conn);
     let db_path = state.db_path.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let conn = lock_conn_arc(&conn_arc)?;
-        let actor = require_session(&conn, token)?;
+        let actor = require_session(&conn, &token)?;
         require_admin(&actor).map_err(map_err)?;
-        create_verified_backup(&conn, &db_path).map_err(map_err)
+        create_backup_kind(
+            &conn,
+            &db_path,
+            kind.as_deref().unwrap_or("rapida"),
+            None,
+            keep.unwrap_or(0),
+        )
+        .map_err(map_err)
     })
     .await
     .map_err(join_err)?
+}
+
+#[tauri::command]
+async fn cmd_create_backup_to(
+    state: State<'_, AppState>,
+    output_path: String,
+    token: String,
+) -> Result<BackupInfo, ErrorPayload> {
+    let conn_arc = Arc::clone(&state.conn);
+    let db_path = state.db_path.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let conn = lock_conn_arc(&conn_arc)?;
+        let actor = require_session(&conn, &token)?;
+        require_admin(&actor).map_err(map_err)?;
+        let path = validate_file_path(&output_path, false, &["sqlite", "db"])?;
+        create_backup_kind(&conn, &db_path, "elegida", Some(&path), 0).map_err(map_err)
+    })
+    .await
+    .map_err(join_err)?
+}
+
+/// Material de ventana (cristal suave/marcado/desenfocado/sólido).
+/// Si el sistema no lo admite, queda sólido sin error visible.
+#[tauri::command]
+fn cmd_set_window_material(window: tauri::WebviewWindow, material: String) {
+    use tauri::window::{Effect, EffectsBuilder};
+    let effect = match material.as_str() {
+        "mica" => Some(Effect::Mica),
+        "acrilico" => Some(Effect::Acrylic),
+        "desenfoque" => Some(Effect::Blur),
+        _ => None,
+    };
+    let _ = match effect {
+        Some(e) => window.set_effects(Some(EffectsBuilder::new().effect(e).build())),
+        None => window.set_effects(None),
+    };
 }
 
 #[tauri::command]
@@ -1417,6 +1462,8 @@ pub fn run() {
             cmd_compare_months,
             cmd_list_backups,
             cmd_create_backup,
+            cmd_create_backup_to,
+            cmd_set_window_material,
             cmd_restore_backup,
             cmd_preview_excel,
             cmd_analyze_excel,
