@@ -2,6 +2,11 @@
 
 ## Sin publicar
 
+### Paquete prueba CI #100 — Fase 2 (2026-12-29)
+- **Edad y Sexo** calculados desde el carné, como columnas en Plantilla y datos de la tarjeta.
+- **Tarjeta de trabajador configurable**: elegir qué datos se ven y en qué orden, con vista previa al momento.
+- **Informe personalizado potente**: columnas de todos los datos (incluidas Edad y Sexo), filtros por área, categoría, situación laboral, escala y plaza, agrupación, orden, totales por grupo y general, orientación del papel y plantillas reutilizables.
+
 ### Paquete prueba CI #100 — Fase 1 (2026-12-29)
 - **Componentes base**: interruptor segmentado tipo pastilla único en Indicadores, código/nombre, Grupo Número/Romano y alineación; avisos con un solo componente de altura automática (texto completo, sin cortes).
 - **Encabezados sin duplicar** en Resumen, Comparativo, Auditoría, Meses, Informes, Cumpleaños y Ajustes; número de compilación junto a la versión.

@@ -14,12 +14,19 @@ import {
   Text,
   tokens,
 } from '@fluentui/react-components';
-import { ArrowDownloadRegular, DismissRegular } from '@fluentui/react-icons';
+import {
+  ArrowDownloadRegular,
+  ArrowDownRegular,
+  ArrowUpRegular,
+  DismissRegular,
+  SettingsRegular,
+} from '@fluentui/react-icons';
 import type { CatalogItem, SchemaColumn, WorkerRecord } from '../api/types';
 import { formatCubanCents } from '../utils/format';
 import { romanToInt } from '../utils/roman';
 import { dataAdapter, IS_TAURI_RUNTIME } from '../api/adapter';
-import { useAppStore } from '../store/useAppStore';
+import { DEFAULT_WORKER_CARD_FIELDS, useAppStore } from '../store/useAppStore';
+import { ageFromCi, birthDateFromCi, sexFromCi } from '../utils/ci';
 
 interface WorkerCardModalProps {
   open: boolean;
@@ -104,6 +111,27 @@ const useStyles = makeStyles({
     fontSize: '12px',
     gap: '8px',
   },
+  configBox: {
+    borderRadius: '8px',
+    border: `1px solid ${tokens.colorNeutralStroke2}`,
+    backgroundColor: tokens.colorNeutralBackground2,
+    padding: '12px',
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '8px',
+  },
+  configList: {
+    display: 'flex',
+    flexDirection: 'column',
+    maxHeight: '264px',
+    overflowY: 'auto',
+  },
+  configRow: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '4px',
+    minHeight: '32px',
+  },
 });
 
 function getInitials(name: string): string {
@@ -137,6 +165,194 @@ function drawRoundedRect(
   ctx.closePath();
 }
 
+interface CardField {
+  key: string;
+  label: string;
+  value: string;
+  mono?: boolean;
+}
+
+/** Nombres llanos para columnas conocidas del esquema. */
+const PLAIN_LABELS: Record<string, string> = {
+  ci: 'Carné de identidad',
+  estamento: 'Área',
+  categoria: 'Categoría',
+  grupo: 'Escala salarial',
+  vinculo: 'Situación laboral',
+  plaza: 'Plaza',
+  id_tarjeta: 'Número de tarjeta',
+  total_calculado: 'Total a pagar',
+  sal_escala: 'Salario de la escala',
+  antig_anios: 'Tiempo de servicio',
+  antiguedad: 'Bonificación por años de servicio',
+  vac_acumuladas: 'Vacaciones acumuladas (días)',
+  es_cuadro: 'Cuadro',
+  certificado_medico: 'Certificado médico',
+  licencia_maternidad: 'Licencia de maternidad',
+};
+
+function yesNo(value: unknown): string {
+  if (value === true || value === 1) return 'Sí';
+  if (typeof value === 'string' && /^(sí|si|true|1)$/i.test(value.trim())) return 'Sí';
+  return 'No';
+}
+
+function formatDateValue(value: unknown): string {
+  if (typeof value !== 'string') return '—';
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(value.trim());
+  return m ? `${m[3]}/${m[2]}/${m[1]}` : value.trim() || '—';
+}
+
+function catalogDisplay(catalogs: CatalogItem[], catalogKey: string, code: string): string {
+  const item = catalogs.find(
+    (c) => c.catalogKey === catalogKey && c.code.toUpperCase() === code.toUpperCase()
+  );
+  return item?.label?.trim() || item?.altName?.trim() || code || '—';
+}
+
+function schemaFieldValue(
+  col: SchemaColumn,
+  worker: WorkerRecord,
+  catalogs: CatalogItem[],
+  categoriaDisplay: string,
+  grupoDisplay: string
+): string {
+  switch (col.key) {
+    case 'id_tarjeta':
+      return worker.idTarjeta != null ? String(worker.idTarjeta) : '—';
+    case 'ci':
+      return worker.ci || '—';
+    case 'categoria':
+      return categoriaDisplay;
+    case 'grupo':
+      return grupoDisplay;
+    case 'estamento':
+      return worker.estamento || '—';
+    case 'vinculo':
+      return worker.vinculo || '—';
+    case 'plaza':
+      return worker.plaza || '—';
+    case 'es_cuadro':
+      return yesNo(worker.esCuadro);
+    case 'certificado_medico':
+      return yesNo(worker.certificadoMedico);
+    case 'licencia_maternidad':
+      return yesNo(worker.licenciaMaternidad);
+    case 'total_calculado':
+      return formatCubanCents(worker.calculatedTotalCents, true);
+    case 'antig_anios': {
+      const raw = worker.fields[col.key];
+      const m = typeof raw === 'string' ? /^(\d+)\.(\d{1,2})$/.exec(raw.trim()) : null;
+      if (!m) return raw == null || raw === '' ? '—' : String(raw);
+      const years = Number(m[1]);
+      const months = Number(m[2]);
+      const parts: string[] = [];
+      if (years > 0) parts.push(`${years} ${years === 1 ? 'año' : 'años'}`);
+      if (months > 0) parts.push(`${months} ${months === 1 ? 'mes' : 'meses'}`);
+      return parts.length > 0 ? parts.join(' y ') : 'Menos de un mes';
+    }
+    default:
+      break;
+  }
+  const raw = worker.fields[col.key];
+  if (raw == null || raw === '') return '—';
+  switch (col.fieldType) {
+    case 'money':
+    case 'calculated':
+      return typeof raw === 'number' ? formatCubanCents(raw, true) : String(raw);
+    case 'boolean':
+      return yesNo(raw);
+    case 'date':
+      return formatDateValue(raw);
+    case 'decimal_percent':
+      return typeof raw === 'number' ? String(raw).replace('.', ',') : String(raw);
+    case 'catalog':
+      return col.catalogKey ? catalogDisplay(catalogs, col.catalogKey, String(raw)) : String(raw);
+    default:
+      return String(raw);
+  }
+}
+
+/**
+ * Todos los datos que se pueden mostrar en la tarjeta: las columnas del
+ * esquema (menos nombre y cargo, que siempre van arriba) más la edad, el
+ * sexo, la fecha de nacimiento y el contacto del perfil.
+ */
+function buildAvailableCardFields(
+  worker: WorkerRecord,
+  schema: SchemaColumn[],
+  catalogs: CatalogItem[],
+  categoriaDisplay: string,
+  grupoDisplay: string
+): CardField[] {
+  const sorted = [...schema].sort((a, b) => a.sortOrder - b.sortOrder);
+  const byKey = new Map(sorted.map((c) => [c.key, c]));
+  const used = new Set<string>();
+  const out: CardField[] = [];
+
+  const pushSchema = (key: string) => {
+    const col = byKey.get(key);
+    if (!col || used.has(key)) return;
+    used.add(key);
+    out.push({
+      key,
+      label: PLAIN_LABELS[key] ?? col.label,
+      value: schemaFieldValue(col, worker, catalogs, categoriaDisplay, grupoDisplay),
+      mono: col.fieldType === 'money' || col.fieldType === 'calculated' || key === 'ci',
+    });
+  };
+  const pushExtra = (key: string, label: string, value: string, mono = false) => {
+    out.push({ key: `extra:${key}`, label, value, mono });
+  };
+  // Dato básico: sale del esquema si la columna existe; si no, del registro.
+  const pushBase = (key: string, label: string, value: string, mono = false) => {
+    if (byKey.has(key)) pushSchema(key);
+    else if (!used.has(key)) {
+      used.add(key);
+      out.push({ key, label, value, mono });
+    }
+  };
+
+  pushBase('ci', 'Carné de identidad', worker.ci || '—', true);
+  pushSchema('id_tarjeta');
+  const age = ageFromCi(worker.ci);
+  pushExtra('edad', 'Edad', age != null ? `${age} años` : '—');
+  pushExtra('sexo', 'Sexo', sexFromCi(worker.ci) ?? '—');
+  const birth = birthDateFromCi(worker.ci);
+  pushExtra(
+    'fecha_nacimiento',
+    'Fecha de nacimiento',
+    birth
+      ? `${String(birth.getDate()).padStart(2, '0')}/${String(birth.getMonth() + 1).padStart(2, '0')}/${birth.getFullYear()}`
+      : '—'
+  );
+  pushBase('estamento', 'Área', worker.estamento || '—');
+  pushBase('categoria', 'Categoría', categoriaDisplay);
+  pushBase('grupo', 'Escala salarial', grupoDisplay);
+  pushBase('plaza', 'Plaza', worker.plaza || '—');
+  pushBase('vinculo', 'Situación laboral', worker.vinculo || '—');
+  pushExtra('direccion', 'Dirección', worker.direccion?.trim() || '—');
+  pushExtra('movil1', 'Celular 1', worker.movil1?.trim() || '—', true);
+  pushExtra('movil2', 'Celular 2', worker.movil2?.trim() || '—', true);
+  pushExtra('telefono_fijo', 'Teléfono fijo', worker.telefonoFijo?.trim() || '—', true);
+  pushExtra('estado_plaza', 'Estado de la plaza', worker.plazaOcupada ? 'Ocupada' : 'Vacante');
+  pushExtra('en_mision', 'En misión', yesNo(worker.enMision));
+  if (!byKey.has('es_cuadro')) pushExtra('es_cuadro', 'Cuadro', yesNo(worker.esCuadro));
+  if (!byKey.has('certificado_medico'))
+    pushExtra('certificado_medico', 'Certificado médico', yesNo(worker.certificadoMedico));
+  if (!byKey.has('licencia_maternidad'))
+    pushExtra('licencia_maternidad', 'Licencia de maternidad', yesNo(worker.licenciaMaternidad));
+
+  for (const col of sorted) {
+    if (col.key === 'nombre' || col.key === 'cargo') continue;
+    pushSchema(col.key);
+  }
+  if (!byKey.has('total_calculado')) {
+    pushExtra('total', 'Total a pagar', formatCubanCents(worker.calculatedTotalCents, true), true);
+  }
+  return out;
+}
+
 export function WorkerCardModal({
   open,
   worker,
@@ -148,12 +364,16 @@ export function WorkerCardModal({
 }: WorkerCardModalProps) {
   const styles = useStyles();
   const pushBanner = useAppStore((s) => s.pushBanner);
+  const storedCardFields = useAppStore((s) => s.workerCardFields);
+  const setWorkerCardFields = useAppStore((s) => s.setWorkerCardFields);
   const [includeSalary, setIncludeSalary] = useState(false);
+  const [showConfig, setShowConfig] = useState(false);
   const [exporting, setExporting] = useState(false);
 
   useEffect(() => {
     if (!open) {
       setIncludeSalary(false);
+      setShowConfig(false);
       return;
     }
     const onKeyDown = (ev: KeyboardEvent) => {
@@ -187,16 +407,44 @@ export function WorkerCardModal({
     }))
     .filter((line) => line.cents !== 0);
 
+  const availableFields = buildAvailableCardFields(
+    worker,
+    schema,
+    catalogs,
+    categoriaDisplay,
+    grupoDisplay
+  );
+  const availableByKey = new Map(availableFields.map((f) => [f.key, f]));
+  // Preferencia guardada, limpia de claves que ya no existen; sin preferencia, la de siempre.
+  const selectedKeys = [
+    ...new Set(
+      (Array.isArray(storedCardFields) ? storedCardFields : DEFAULT_WORKER_CARD_FIELDS).filter(
+        (k) => availableByKey.has(k)
+      )
+    ),
+  ];
+  const selectedFields = selectedKeys
+    .map((k) => availableByKey.get(k))
+    .filter((f): f is CardField => Boolean(f));
+  const unselectedFields = availableFields.filter((f) => !selectedKeys.includes(f.key));
+
+  const toggleField = (key: string, checked: boolean) => {
+    setWorkerCardFields(
+      checked ? [...selectedKeys, key] : selectedKeys.filter((k) => k !== key)
+    );
+  };
+  const moveField = (key: string, direction: -1 | 1) => {
+    const idx = selectedKeys.indexOf(key);
+    const target = idx + direction;
+    if (idx < 0 || target < 0 || target >= selectedKeys.length) return;
+    const next = [...selectedKeys];
+    [next[idx], next[target]] = [next[target], next[idx]];
+    setWorkerCardFields(next);
+  };
+
   const handleDownloadPng = async () => {
     const W = 720;
-    const fields: Array<[string, string]> = [
-      ['Carné de identidad', worker.ci || '—'],
-      ['Área', worker.estamento || '—'],
-      ['Categoría', categoriaDisplay],
-      ['Escala salarial', grupoDisplay],
-      ['Plaza', worker.plaza || '—'],
-      ['Situación laboral', worker.vinculo || '—'],
-    ];
+    const fields: Array<[string, string]> = selectedFields.map((f) => [f.label, f.value]);
 
     const fieldStartY = 286;
     const rowStep = 50;
@@ -314,7 +562,7 @@ export function WorkerCardModal({
       if (idx > 0 && idx % 2 === 0) rowY += rowStep;
       ctx.fillStyle = '#64748b';
       ctx.font = '12px "Segoe UI", system-ui, sans-serif';
-      ctx.fillText(label.toUpperCase(), colX, rowY);
+      ctx.fillText(label.toUpperCase(), colX, rowY, 300);
       ctx.fillStyle = '#0f172a';
       ctx.font = '600 15px "Segoe UI", system-ui, sans-serif';
       ctx.fillText(val, colX, rowY + 21, 300);
@@ -442,7 +690,15 @@ export function WorkerCardModal({
           >
             Tarjeta del trabajador
           </DialogTitle>
-          <DialogContent style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+          <DialogContent
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '12px',
+                maxHeight: '76vh',
+                overflowY: 'auto',
+              }}
+            >
             <div className={styles.card}>
               <div className={styles.cardHeader}>
                 <div style={{ minWidth: 0 }}>
@@ -496,56 +752,30 @@ export function WorkerCardModal({
 
                 <Divider />
 
-                <div className={styles.infoGrid}>
-                  <div className={styles.infoItem}>
-                    <Text size={100} style={{ color: tokens.colorNeutralForeground3 }}>
-                      Carné de identidad
-                    </Text>
-                    <Text size={300} weight="medium" className="mono-num">
-                      {worker.ci || '—'}
-                    </Text>
+                {selectedFields.length > 0 ? (
+                  <div className={styles.infoGrid}>
+                    {selectedFields.map((field) => (
+                      <div key={field.key} className={styles.infoItem}>
+                        <Text size={100} style={{ color: tokens.colorNeutralForeground3 }}>
+                          {field.label}
+                        </Text>
+                        <Text
+                          size={300}
+                          weight="medium"
+                          className={field.mono ? 'mono-num' : undefined}
+                          style={{ overflowWrap: 'anywhere' }}
+                        >
+                          {field.value}
+                        </Text>
+                      </div>
+                    ))}
                   </div>
-                  <div className={styles.infoItem}>
-                    <Text size={100} style={{ color: tokens.colorNeutralForeground3 }}>
-                      Área
-                    </Text>
-                    <Text size={300} weight="medium">
-                      {worker.estamento || '—'}
-                    </Text>
-                  </div>
-                  <div className={styles.infoItem}>
-                    <Text size={100} style={{ color: tokens.colorNeutralForeground3 }}>
-                      Categoría
-                    </Text>
-                    <Text size={300} weight="medium">
-                      {categoriaDisplay}
-                    </Text>
-                  </div>
-                  <div className={styles.infoItem}>
-                    <Text size={100} style={{ color: tokens.colorNeutralForeground3 }}>
-                      Escala salarial
-                    </Text>
-                    <Text size={300} weight="medium">
-                      {grupoDisplay}
-                    </Text>
-                  </div>
-                  <div className={styles.infoItem}>
-                    <Text size={100} style={{ color: tokens.colorNeutralForeground3 }}>
-                      Plaza
-                    </Text>
-                    <Text size={300} weight="medium">
-                      {worker.plaza || '—'}
-                    </Text>
-                  </div>
-                  <div className={styles.infoItem}>
-                    <Text size={100} style={{ color: tokens.colorNeutralForeground3 }}>
-                      Situación laboral
-                    </Text>
-                    <Text size={300} weight="medium">
-                      {worker.vinculo || '—'}
-                    </Text>
-                  </div>
-                </div>
+                ) : (
+                  <Text size={300} style={{ color: tokens.colorNeutralForeground2 }}>
+                    No hay datos elegidos para mostrar. Toque «Configurar tarjeta» para elegir
+                    qué datos se ven.
+                  </Text>
+                )}
 
                 {includeSalary && (
                   <div className={styles.salaryBox}>
@@ -569,6 +799,89 @@ export function WorkerCardModal({
                 )}
               </div>
             </div>
+
+            <div style={{ display: 'flex', justifyContent: 'flex-start' }}>
+              <Button
+                appearance="secondary"
+                icon={<SettingsRegular />}
+                aria-expanded={showConfig}
+                onClick={() => setShowConfig((v) => !v)}
+              >
+                Configurar tarjeta
+              </Button>
+            </div>
+
+            {showConfig && (
+              <div className={styles.configBox}>
+                <Text size={300} weight="semibold">
+                  Datos que se muestran en la tarjeta
+                </Text>
+                <Text size={200} style={{ color: tokens.colorNeutralForeground2 }}>
+                  Marque los datos que quiere ver y use las flechas para cambiar el orden. La
+                  tarjeta de arriba se actualiza al momento y la elección queda guardada. El
+                  nombre y el cargo siempre se muestran arriba.
+                </Text>
+                <div className={styles.configList}>
+                  {selectedFields.map((field, idx) => (
+                    <div key={field.key} className={styles.configRow}>
+                      <Checkbox
+                        checked
+                        onChange={(_, d) => toggleField(field.key, Boolean(d.checked))}
+                        label={field.label}
+                        style={{ flex: 1, minWidth: 0 }}
+                      />
+                      <Button
+                        appearance="subtle"
+                        size="small"
+                        icon={<ArrowUpRegular />}
+                        aria-label={`Subir ${field.label}`}
+                        disabled={idx === 0}
+                        onClick={() => moveField(field.key, -1)}
+                      />
+                      <Button
+                        appearance="subtle"
+                        size="small"
+                        icon={<ArrowDownRegular />}
+                        aria-label={`Bajar ${field.label}`}
+                        disabled={idx === selectedFields.length - 1}
+                        onClick={() => moveField(field.key, 1)}
+                      />
+                    </div>
+                  ))}
+                  {unselectedFields.length > 0 && (
+                    <>
+                      <Divider style={{ margin: '6px 0' }} />
+                      <Text
+                        size={100}
+                        weight="semibold"
+                        style={{ color: tokens.colorNeutralForeground3, padding: '2px 0 4px' }}
+                      >
+                        Otros datos disponibles
+                      </Text>
+                      {unselectedFields.map((field) => (
+                        <div key={field.key} className={styles.configRow}>
+                          <Checkbox
+                            checked={false}
+                            onChange={(_, d) => toggleField(field.key, Boolean(d.checked))}
+                            label={field.label}
+                            style={{ flex: 1, minWidth: 0 }}
+                          />
+                        </div>
+                      ))}
+                    </>
+                  )}
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                  <Button
+                    appearance="subtle"
+                    size="small"
+                    onClick={() => setWorkerCardFields([...DEFAULT_WORKER_CARD_FIELDS])}
+                  >
+                    Restablecer los datos de siempre
+                  </Button>
+                </div>
+              </div>
+            )}
 
             <Checkbox
               checked={includeSalary}

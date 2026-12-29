@@ -12,6 +12,7 @@ import {
   DialogSurface,
   DialogTitle,
   Dropdown,
+  Field,
   Input,
   MessageBar,
   MessageBarBody,
@@ -53,10 +54,10 @@ import {
   useWorkerExtraProfilesQuery,
   useWorkersQuery,
 } from '../api/hooks';
-import type { ReportTemplate, WorkerRecord } from '../api/types';
+import type { FieldType, ReportTemplate, SchemaColumn, WorkerRecord } from '../api/types';
 import { WorkerCardModal } from '../components/WorkerCardModal';
 import { useAppStore } from '../store/useAppStore';
-import { birthDateFromCi } from '../utils/ci';
+import { ageFromCi, birthDateFromCi, sexFromCi } from '../utils/ci';
 import { formatCubanCents } from '../utils/format';
 
 function useActiveWorkers() {
@@ -798,14 +799,17 @@ function PdfPreviewSheet({
   title,
   subtitle,
   lines,
+  orientation = 'vertical',
 }: {
   institution: string;
   title: string;
   subtitle: string;
   lines: string[];
+  orientation?: 'vertical' | 'horizontal';
 }) {
-  const firstPageLines = lines.slice(0, 30);
-  const totalPages = Math.max(1, Math.ceil(lines.length / 30));
+  const linesPerPage = orientation === 'horizontal' ? 22 : 30;
+  const firstPageLines = lines.slice(0, linesPerPage);
+  const totalPages = Math.max(1, Math.ceil(lines.length / linesPerPage));
 
   return (
     <div
@@ -817,7 +821,7 @@ function PdfPreviewSheet({
         border: `1px solid ${tokens.colorNeutralStroke1}`,
         overflow: 'hidden',
         boxShadow: '0 4px 16px rgba(0, 0, 0, 0.14)',
-        maxWidth: 740,
+        maxWidth: orientation === 'horizontal' ? 1040 : 740,
         margin: '0 auto',
         width: '100%',
       }}
@@ -968,11 +972,364 @@ function PdfPreviewSheet({
   );
 }
 
+// ---------------------------------------------------------------------------
+// Informe personalizado: columnas, filtros, agrupación, orden y plantillas.
+// La configuración se guarda en el configJson de la plantilla (versión 2);
+// las plantillas viejas de 5 columnas se siguen leyendo.
+// ---------------------------------------------------------------------------
+
+type CustomGroupBy = 'ninguno' | 'area' | 'categoria' | 'situacion';
+type CustomSortBy = 'nombre' | 'area' | 'total' | 'edad';
+type CustomPlazaFilter = 'todas' | 'cubiertas' | 'vacantes';
+type CustomOrientation = 'vertical' | 'horizontal';
+
+interface CustomReportConfig {
+  version: 2;
+  columns: string[];
+  filters: {
+    areas: string[];
+    categorias: string[];
+    situaciones: string[];
+    escalas: string[];
+    plaza: CustomPlazaFilter;
+  };
+  groupBy: CustomGroupBy;
+  sortBy: CustomSortBy;
+  orientation: CustomOrientation;
+}
+
+const CUSTOM_DEFAULT_CONFIG: CustomReportConfig = {
+  version: 2,
+  columns: ['nombre', 'cargo', 'estamento', 'grupo', 'total_calculado'],
+  filters: { areas: [], categorias: [], situaciones: [], escalas: [], plaza: 'cubiertas' },
+  groupBy: 'ninguno',
+  sortBy: 'nombre',
+  orientation: 'vertical',
+};
+
+function cloneCustomConfig(cfg: CustomReportConfig): CustomReportConfig {
+  return {
+    ...cfg,
+    columns: [...cfg.columns],
+    filters: {
+      areas: [...cfg.filters.areas],
+      categorias: [...cfg.filters.categorias],
+      situaciones: [...cfg.filters.situaciones],
+      escalas: [...cfg.filters.escalas],
+      plaza: cfg.filters.plaza,
+    },
+  };
+}
+
+const asStringArray = (v: unknown): string[] =>
+  Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && x.trim() !== '') : [];
+
+/** Lee una plantilla guardada; acepta el formato nuevo y el viejo de 5 columnas. */
+function parseCustomConfig(configJson: string): CustomReportConfig {
+  const cfg = cloneCustomConfig(CUSTOM_DEFAULT_CONFIG);
+  let parsed: Record<string, unknown>;
+  try {
+    parsed = JSON.parse(configJson) as Record<string, unknown>;
+  } catch {
+    return cfg;
+  }
+  if (!parsed || typeof parsed !== 'object') return cfg;
+
+  if (Array.isArray(parsed.columns)) {
+    cfg.columns = asStringArray(parsed.columns);
+    const f = (parsed.filters ?? {}) as Record<string, unknown>;
+    cfg.filters = {
+      areas: asStringArray(f.areas),
+      categorias: asStringArray(f.categorias),
+      situaciones: asStringArray(f.situaciones),
+      escalas: asStringArray(f.escalas),
+      plaza: f.plaza === 'todas' || f.plaza === 'vacantes' ? f.plaza : 'cubiertas',
+    };
+    if (parsed.groupBy === 'area' || parsed.groupBy === 'categoria' || parsed.groupBy === 'situacion') {
+      cfg.groupBy = parsed.groupBy;
+    }
+    if (parsed.sortBy === 'area' || parsed.sortBy === 'total' || parsed.sortBy === 'edad') {
+      cfg.sortBy = parsed.sortBy;
+    }
+    if (parsed.orientation === 'horizontal') cfg.orientation = 'horizontal';
+    return cfg;
+  }
+
+  // Formato viejo: { nombre, cargo, area, escala, total } en verdadero/falso.
+  const legacy: Array<[string, string]> = [
+    ['nombre', 'nombre'],
+    ['cargo', 'cargo'],
+    ['area', 'estamento'],
+    ['escala', 'grupo'],
+    ['total', 'total_calculado'],
+  ];
+  if (legacy.some(([k]) => k in parsed)) {
+    cfg.columns = legacy.filter(([k]) => parsed[k] !== false).map(([, key]) => key);
+  }
+  return cfg;
+}
+
+interface CustomColumnDef {
+  key: string;
+  label: string;
+  section: 'Datos de la plaza' | 'Importes' | 'Datos personales y contacto';
+  fieldType: FieldType | 'derived';
+  money: boolean;
+}
+
+/** Todas las columnas elegibles: las del esquema más las derivadas del carné y de contacto. */
+function buildCustomColumnDefs(schema: SchemaColumn[], workers: WorkerRecord[]): CustomColumnDef[] {
+  const defs: CustomColumnDef[] = [...schema]
+    .filter((c) => c.exportable)
+    .sort((a, b) => a.sortOrder - b.sortOrder)
+    .map((c) => ({
+      key: c.key,
+      label: c.key === 'grupo' ? 'Escala' : c.key === 'estamento' ? 'Área' : c.label,
+      section: c.fieldType === 'money' || c.key === 'total_calculado' ? 'Importes' : 'Datos de la plaza',
+      fieldType: c.fieldType,
+      money: c.fieldType === 'money' || c.key === 'total_calculado',
+    }));
+  const known = new Set(defs.map((d) => d.key));
+  // Datos guardados en la ficha que no son columnas del esquema.
+  const extra: CustomColumnDef[] = [
+    { key: 'estado_plaza', label: 'Plaza cubierta o vacante', section: 'Datos de la plaza', fieldType: 'derived', money: false },
+    { key: 'edad', label: 'Edad', section: 'Datos personales y contacto', fieldType: 'derived', money: false },
+    { key: 'sexo', label: 'Sexo', section: 'Datos personales y contacto', fieldType: 'derived', money: false },
+    { key: 'fecha_nacimiento', label: 'Fecha de nacimiento', section: 'Datos personales y contacto', fieldType: 'derived', money: false },
+    { key: 'direccion', label: 'Dirección', section: 'Datos personales y contacto', fieldType: 'derived', money: false },
+    { key: 'movil1', label: 'Celular 1', section: 'Datos personales y contacto', fieldType: 'derived', money: false },
+    { key: 'movil2', label: 'Celular 2', section: 'Datos personales y contacto', fieldType: 'derived', money: false },
+    { key: 'telefono_fijo', label: 'Teléfono fijo', section: 'Datos personales y contacto', fieldType: 'derived', money: false },
+    { key: 'total_archivo', label: 'Total escrito en el archivo', section: 'Importes', fieldType: 'derived', money: true },
+  ];
+  for (const d of extra) {
+    if (!known.has(d.key)) {
+      defs.push(d);
+      known.add(d.key);
+    }
+  }
+  // Cualquier dato extra presente en las fichas y no descrito en el esquema.
+  for (const w of workers) {
+    for (const key of Object.keys(w.fields)) {
+      if (!known.has(key)) {
+        known.add(key);
+        defs.push({
+          key,
+          label: key.replace(/_/g, ' '),
+          section: 'Datos de la plaza',
+          fieldType: 'text',
+          money: false,
+        });
+      }
+    }
+  }
+  return defs;
+}
+
+function effectiveSituacion(w: WorkerRecord): string {
+  return w.enMision ? 'En misión' : w.vinculo || '—';
+}
+
+function cleanCell(value: string): string {
+  const clean = value.replace(/[|\r\n]+/g, ' ').trim();
+  return clean || '—';
+}
+
+function customCellValue(
+  w: WorkerRecord,
+  def: CustomColumnDef,
+  birthOverrides: Record<string, string>
+): string {
+  switch (def.key) {
+    case 'id_tarjeta':
+      return w.idTarjeta != null ? `#${w.idTarjeta}` : '—';
+    case 'nombre':
+      return cleanCell(w.nombre);
+    case 'cargo':
+      return cleanCell(w.cargo);
+    case 'estamento':
+      return cleanCell(w.estamento);
+    case 'categoria':
+      return cleanCell(w.categoria);
+    case 'grupo':
+      return cleanCell(formatGroupDisplay(w.grupo));
+    case 'ci':
+      return cleanCell(w.ci);
+    case 'plaza':
+      return cleanCell(w.plaza);
+    case 'vinculo':
+      return cleanCell(effectiveSituacion(w));
+    case 'es_cuadro':
+      return w.esCuadro ? 'Sí' : 'No';
+    case 'certificado_medico':
+      return w.certificadoMedico ? 'Sí' : 'No';
+    case 'licencia_maternidad':
+      return w.licenciaMaternidad ? 'Sí' : 'No';
+    case 'total_calculado':
+      return formatCubanCents(w.calculatedTotalCents, true);
+    case 'total_archivo':
+      return w.excelTotalCents == null ? '—' : formatCubanCents(w.excelTotalCents, true);
+    case 'estado_plaza':
+      return w.plazaOcupada ? 'Cubierta' : 'Vacante';
+    case 'edad': {
+      const age = ageFromCi(w.ci, new Date(), birthOverrides[w.ci || w.id]);
+      return age == null ? '—' : String(age);
+    }
+    case 'sexo':
+      return sexFromCi(w.ci) ?? '—';
+    case 'fecha_nacimiento': {
+      const b = birthDateFromCi(w.ci, birthOverrides[w.ci || w.id]);
+      if (!b) return '—';
+      const dd = String(b.getDate()).padStart(2, '0');
+      const mm = String(b.getMonth() + 1).padStart(2, '0');
+      return `${dd}/${mm}/${b.getFullYear()}`;
+    }
+    case 'direccion':
+      return cleanCell(w.direccion ?? '');
+    case 'movil1':
+      return cleanCell(w.movil1 ?? '');
+    case 'movil2':
+      return cleanCell(w.movil2 ?? '');
+    case 'telefono_fijo':
+      return cleanCell(w.telefonoFijo ?? '');
+    default: {
+      const raw = w.fields[def.key];
+      if (raw == null || raw === '') return '—';
+      if (typeof raw === 'boolean') return raw ? 'Sí' : 'No';
+      if (typeof raw === 'number') {
+        if (def.fieldType === 'money') return formatCubanCents(raw, true);
+        if (def.fieldType === 'integer') return String(Math.trunc(raw));
+        return String(raw).replace('.', ',');
+      }
+      const text = String(raw).trim();
+      const iso = /^(\d{4})-(\d{2})-(\d{2})/.exec(text);
+      if (def.fieldType === 'date' && iso) return `${iso[3]}/${iso[2]}/${iso[1]}`;
+      if (def.fieldType === 'boolean') return /^(s[ií]|true|1)$/i.test(text) ? 'Sí' : 'No';
+      return cleanCell(text);
+    }
+  }
+}
+
+/** Importe en centavos de una columna de dinero, para subtotales; null si no es importe. */
+function customMoneyCents(w: WorkerRecord, def: CustomColumnDef): number | null {
+  if (!def.money) return null;
+  if (def.key === 'total_calculado') return w.calculatedTotalCents;
+  if (def.key === 'total_archivo') return w.excelTotalCents ?? 0;
+  const raw = w.fields[def.key];
+  return typeof raw === 'number' && Number.isFinite(raw) ? Math.round(raw) : 0;
+}
+
+function filterCustomWorkers(workers: WorkerRecord[], cfg: CustomReportConfig): WorkerRecord[] {
+  const f = cfg.filters;
+  return workers.filter(
+    (w) =>
+      (f.plaza === 'todas' || (f.plaza === 'cubiertas') === w.plazaOcupada) &&
+      (f.areas.length === 0 || f.areas.includes(w.estamento)) &&
+      (f.categorias.length === 0 || f.categorias.includes(w.categoria)) &&
+      (f.situaciones.length === 0 || f.situaciones.includes(effectiveSituacion(w))) &&
+      (f.escalas.length === 0 || f.escalas.includes(w.grupo))
+  );
+}
+
+function sortCustomWorkers(
+  workers: WorkerRecord[],
+  sortBy: CustomSortBy,
+  birthOverrides: Record<string, string>
+): WorkerRecord[] {
+  const byName = (a: WorkerRecord, b: WorkerRecord) =>
+    (a.nombre || '').localeCompare(b.nombre || '', 'es') || a.rowOrder - b.rowOrder;
+  return [...workers].sort((a, b) => {
+    switch (sortBy) {
+      case 'area':
+        return a.estamento.localeCompare(b.estamento, 'es') || byName(a, b);
+      case 'total':
+        return b.calculatedTotalCents - a.calculatedTotalCents || byName(a, b);
+      case 'edad': {
+        const ea = ageFromCi(a.ci, new Date(), birthOverrides[a.ci || a.id]);
+        const eb = ageFromCi(b.ci, new Date(), birthOverrides[b.ci || b.id]);
+        if (ea == null && eb == null) return byName(a, b);
+        if (ea == null) return 1;
+        if (eb == null) return -1;
+        return eb - ea || byName(a, b);
+      }
+      default:
+        return byName(a, b);
+    }
+  });
+}
+
+function customGroupKey(w: WorkerRecord, groupBy: CustomGroupBy): string {
+  switch (groupBy) {
+    case 'area':
+      return w.estamento || 'Sin área';
+    case 'categoria':
+      return w.categoria ? `Categoría ${w.categoria}` : 'Sin categoría';
+    case 'situacion':
+      return effectiveSituacion(w);
+    default:
+      return '';
+  }
+}
+
+const CUSTOM_GROUP_LABEL: Record<Exclude<CustomGroupBy, 'ninguno'>, string> = {
+  area: 'Área',
+  categoria: 'Categoría',
+  situacion: 'Situación laboral',
+};
+
+/** Líneas TH|/## del informe personalizado, el mismo formato de la vista previa y el PDF. */
+function buildCustomReportLines(
+  workers: WorkerRecord[],
+  defs: CustomColumnDef[],
+  cfg: CustomReportConfig,
+  birthOverrides: Record<string, string>
+): string[] {
+  const selected = cfg.columns
+    .map((key) => defs.find((d) => d.key === key))
+    .filter((d): d is CustomColumnDef => Boolean(d));
+  if (selected.length === 0) return [];
+  const moneyDefs = selected.filter((d) => d.money);
+  const filtered = filterCustomWorkers(workers, cfg);
+  const header = `TH| ${selected.map((d) => d.label).join(' | ')}`;
+  const rowLine = (w: WorkerRecord) =>
+    selected.map((d) => customCellValue(w, d, birthOverrides)).join(' | ');
+  const totalsText = (rows: WorkerRecord[]) =>
+    moneyDefs
+      .map((d) => `${d.label}: ${formatCubanCents(rows.reduce((s, w) => s + (customMoneyCents(w, d) ?? 0), 0), true)}`)
+      .join(' · ');
+
+  const out: string[] = [
+    `Plazas incluidas: ${filtered.length}${cfg.orientation === 'horizontal' ? ' · Papel horizontal' : ''}`,
+  ];
+  if (cfg.groupBy === 'ninguno') {
+    out.push(header);
+    out.push(...sortCustomWorkers(filtered, cfg.sortBy, birthOverrides).map(rowLine));
+  } else {
+    const groups = new Map<string, WorkerRecord[]>();
+    for (const w of filtered) {
+      const key = customGroupKey(w, cfg.groupBy);
+      const list = groups.get(key);
+      if (list) list.push(w);
+      else groups.set(key, [w]);
+    }
+    for (const key of [...groups.keys()].sort((a, b) => a.localeCompare(b, 'es'))) {
+      const rows = sortCustomWorkers(groups.get(key) ?? [], cfg.sortBy, birthOverrides);
+      out.push(`## ${CUSTOM_GROUP_LABEL[cfg.groupBy]}: ${key} (${rows.length} plaza${rows.length === 1 ? '' : 's'})`);
+      out.push(header);
+      out.push(...rows.map(rowLine));
+      if (moneyDefs.length > 0) out.push(`## Subtotal ${key}: ${totalsText(rows)}`);
+    }
+  }
+  if (moneyDefs.length > 0) out.push(`## Total general: ${totalsText(filtered)}`);
+  return out;
+}
+
 export function InformesPage() {
   const ctx = useActiveWorkers();
   const { data: audit = [] } = useAuditQuery(ctx.month?.monthId);
   const { data: templates = [] } = useReportTemplatesQuery();
   const { data: extraProfiles = [] } = useWorkerExtraProfilesQuery();
+  const { data: schema = [] } = useSchemaQuery();
   const saveTemplateMut = useSaveReportTemplateMutation();
   const deleteTemplateMut = useDeleteReportTemplateMutation();
   const migratedRef = useRef(false);
@@ -980,8 +1337,14 @@ export function InformesPage() {
   const [area, setArea] = useState('');
   const [customOpen, setCustomOpen] = useState(false);
   const [customTitle, setCustomTitle] = useState('Informe personalizado');
-  const [cols, setCols] = useState({ nombre: true, cargo: true, area: true, escala: true, total: true });
-  const [previewTarget, setPreviewTarget] = useState<{ title: string; lines: string[] } | null>(null);
+  const [customConfig, setCustomConfig] = useState<CustomReportConfig>(() =>
+    cloneCustomConfig(CUSTOM_DEFAULT_CONFIG)
+  );
+  const [previewTarget, setPreviewTarget] = useState<{
+    title: string;
+    lines: string[];
+    orientation?: CustomOrientation;
+  } | null>(null);
 
   const birthOverrides = useMemo(() => {
     const map: Record<string, string> = {};
@@ -1003,7 +1366,7 @@ export function InformesPage() {
           await saveTemplateMut.mutateAsync({
             id: '',
             title,
-            configJson: JSON.stringify(cols),
+            configJson: JSON.stringify(CUSTOM_DEFAULT_CONFIG),
           });
         }
         localStorage.removeItem('gestiarh_informes');
@@ -1011,12 +1374,46 @@ export function InformesPage() {
         // Conserva copia local para reintentar
       }
     })();
-  }, [ctx.canExport, saveTemplateMut, cols]);
+  }, [ctx.canExport, saveTemplateMut]);
 
   const areas = useMemo(
     () => [...new Set(ctx.allWorkers.map((w) => w.estamento))].sort(),
     [ctx.allWorkers]
   );
+
+  const customDefs = useMemo(
+    () => buildCustomColumnDefs(schema, ctx.allWorkers),
+    [schema, ctx.allWorkers]
+  );
+  const customOptions = useMemo(() => {
+    const distinct = (pick: (w: WorkerRecord) => string) =>
+      [...new Set(ctx.allWorkers.map(pick).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es'));
+    return {
+      areas: distinct((w) => w.estamento),
+      categorias: distinct((w) => w.categoria),
+      situaciones: distinct(effectiveSituacion),
+      escalas: distinct((w) => w.grupo),
+    };
+  }, [ctx.allWorkers]);
+  const customCount = useMemo(
+    () => filterCustomWorkers(ctx.allWorkers, customConfig).length,
+    [ctx.allWorkers, customConfig]
+  );
+  const customSelectedLabels = customConfig.columns
+    .map((key) => customDefs.find((d) => d.key === key)?.label)
+    .filter(Boolean) as string[];
+
+  const patchCustom = (patch: Partial<CustomReportConfig>) =>
+    setCustomConfig((prev) => ({ ...prev, ...patch }));
+  const patchCustomFilters = (patch: Partial<CustomReportConfig['filters']>) =>
+    setCustomConfig((prev) => ({ ...prev, filters: { ...prev.filters, ...patch } }));
+  const toggleCustomColumn = (key: string, checked: boolean) =>
+    setCustomConfig((prev) => ({
+      ...prev,
+      columns: checked
+        ? [...prev.columns.filter((k) => k !== key), key]
+        : prev.columns.filter((k) => k !== key),
+    }));
 
   const build = (id: string): string[] => {
     const ws = ctx.allWorkers.filter((w) => !area || w.estamento === area);
@@ -1067,32 +1464,8 @@ export function InformesPage() {
           ),
         ];
       }
-      case 'personalizado': {
-        const headers = [
-          cols.nombre && 'Nombre',
-          cols.cargo && 'Cargo',
-          cols.area && 'Área',
-          cols.escala && 'Escala',
-          cols.total && 'Total',
-        ].filter(Boolean) as string[];
-        if (headers.length === 0) return [];
-        return [
-          `TH| ${headers.join(' | ')}`,
-          ...ws
-            .filter((w) => w.plazaOcupada)
-            .map((w) =>
-              [
-                cols.nombre && w.nombre,
-                cols.cargo && w.cargo,
-                cols.area && w.estamento,
-                cols.escala && formatGroupDisplay(w.grupo),
-                cols.total && formatCubanCents(w.calculatedTotalCents, true),
-              ]
-                .filter(Boolean)
-                .join(' | ')
-            ),
-        ];
-      }
+      case 'personalizado':
+        return buildCustomReportLines(ctx.allWorkers, customDefs, customConfig, birthOverrides);
       default: {
         const out: string[] = [];
         const groups = [...new Set(ws.map((w) => w.estamento))].sort();
@@ -1118,18 +1491,7 @@ export function InformesPage() {
 
   const applyTemplate = (tpl: ReportTemplate) => {
     setCustomTitle(tpl.title);
-    try {
-      const parsed = JSON.parse(tpl.configJson) as Partial<typeof cols>;
-      setCols({
-        nombre: parsed.nombre ?? true,
-        cargo: parsed.cargo ?? true,
-        area: parsed.area ?? true,
-        escala: parsed.escala ?? true,
-        total: parsed.total ?? true,
-      });
-    } catch {
-      // Mantiene columnas actuales si la plantilla no tiene detalle
-    }
+    setCustomConfig(parseCustomConfig(tpl.configJson));
     setCustomOpen(true);
   };
 
@@ -1139,7 +1501,7 @@ export function InformesPage() {
       await saveTemplateMut.mutateAsync({
         id: '',
         title: customTitle.trim(),
-        configJson: JSON.stringify(cols),
+        configJson: JSON.stringify(customConfig),
       });
       ctx.pushBanner({
         intent: 'success',
@@ -1280,7 +1642,7 @@ export function InformesPage() {
               Informe personalizado
             </Text>
             <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
-              Elija las columnas y guarde sus plantillas frecuentes
+              Elija columnas y filtros, agrupe y guarde sus plantillas frecuentes
             </Text>
           </div>
           {templates.length > 0 && (
@@ -1301,40 +1663,200 @@ export function InformesPage() {
               paddingTop: 12,
             }}
           >
-            <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
-              <Input
-                size="small"
-                value={customTitle}
-                onChange={(_, d) => setCustomTitle(d.value)}
-                aria-label="Título del informe personalizado"
-                placeholder="Título del informe"
-                style={{ minWidth: 260 }}
-              />
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', gap: 12, alignItems: 'flex-end', flexWrap: 'wrap' }}>
+              <Field label="Título del informe" size="small">
+                <Input
+                  size="small"
+                  value={customTitle}
+                  onChange={(_, d) => setCustomTitle(d.value)}
+                  placeholder="Título del informe"
+                  style={{ minWidth: 260 }}
+                />
+              </Field>
+              <Field label="Agrupar por" size="small">
+                <Dropdown
+                  size="small"
+                  aria-label="Agrupar por"
+                  value={
+                    { ninguno: 'Sin agrupar', area: 'Área', categoria: 'Categoría', situacion: 'Situación laboral' }[
+                      customConfig.groupBy
+                    ]
+                  }
+                  selectedOptions={[customConfig.groupBy]}
+                  onOptionSelect={(_, d) => patchCustom({ groupBy: d.optionValue as CustomGroupBy })}
+                  style={{ minWidth: 170 }}
+                >
+                  <Option value="ninguno">Sin agrupar</Option>
+                  <Option value="area">Área</Option>
+                  <Option value="categoria">Categoría</Option>
+                  <Option value="situacion">Situación laboral</Option>
+                </Dropdown>
+              </Field>
+              <Field label="Ordenar por" size="small">
+                <Dropdown
+                  size="small"
+                  aria-label="Ordenar por"
+                  value={
+                    {
+                      nombre: 'Nombre (de la A a la Z)',
+                      area: 'Área',
+                      total: 'Total (mayor a menor)',
+                      edad: 'Edad (mayor a menor)',
+                    }[customConfig.sortBy]
+                  }
+                  selectedOptions={[customConfig.sortBy]}
+                  onOptionSelect={(_, d) => patchCustom({ sortBy: d.optionValue as CustomSortBy })}
+                  style={{ minWidth: 210 }}
+                >
+                  <Option value="nombre">Nombre (de la A a la Z)</Option>
+                  <Option value="area">Área</Option>
+                  <Option value="total">Total (mayor a menor)</Option>
+                  <Option value="edad">Edad (mayor a menor)</Option>
+                </Dropdown>
+              </Field>
+              <Field label="Papel" size="small">
+                <Dropdown
+                  size="small"
+                  aria-label="Orientación del papel"
+                  value={customConfig.orientation === 'horizontal' ? 'Horizontal' : 'Vertical'}
+                  selectedOptions={[customConfig.orientation]}
+                  onOptionSelect={(_, d) => patchCustom({ orientation: d.optionValue as CustomOrientation })}
+                  style={{ minWidth: 140 }}
+                >
+                  <Option value="vertical">Vertical</Option>
+                  <Option value="horizontal">Horizontal</Option>
+                </Dropdown>
+              </Field>
+            </div>
+
+            <div>
+              <Text size={300} weight="semibold" style={{ display: 'block', marginBottom: 4 }}>
+                Columnas del informe
+              </Text>
+              <Text size={200} style={{ color: tokens.colorNeutralForeground3, display: 'block', marginBottom: 8 }}>
+                Marque los datos que quiere ver; salen en el orden en que los marque. Si marca importes,
+                el informe añade subtotales por grupo y el total general.
+                {customConfig.columns.length > 6 && customConfig.orientation === 'vertical'
+                  ? ' Con tantas columnas se lee mejor en papel horizontal.'
+                  : ''}
+              </Text>
+              {(['Datos de la plaza', 'Importes', 'Datos personales y contacto'] as const).map((section) => (
+                <div key={section} style={{ marginBottom: 8 }}>
+                  <Text size={200} weight="semibold" style={{ display: 'block', marginBottom: 2 }}>
+                    {section}
+                  </Text>
+                  <div style={{ display: 'flex', gap: '2px 14px', flexWrap: 'wrap' }}>
+                    {customDefs
+                      .filter((d) => d.section === section)
+                      .map((d) => (
+                        <Checkbox
+                          key={d.key}
+                          label={d.label}
+                          checked={customConfig.columns.includes(d.key)}
+                          onChange={(_, data) => toggleCustomColumn(d.key, Boolean(data.checked))}
+                        />
+                      ))}
+                  </div>
+                </div>
+              ))}
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                <Button
+                  size="small"
+                  appearance="subtle"
+                  onClick={() => patchCustom({ columns: [...CUSTOM_DEFAULT_CONFIG.columns] })}
+                >
+                  Columnas básicas
+                </Button>
+                <Button size="small" appearance="subtle" onClick={() => patchCustom({ columns: [] })}>
+                  Quitar todas
+                </Button>
+                <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
+                  {customSelectedLabels.length === 0
+                    ? 'Sin columnas: marque al menos una.'
+                    : `Orden: ${customSelectedLabels.join(' → ')}`}
+                </Text>
+              </div>
+            </div>
+
+            <div>
+              <Text size={300} weight="semibold" style={{ display: 'block', marginBottom: 4 }}>
+                Filtros
+              </Text>
+              <Text size={200} style={{ color: tokens.colorNeutralForeground3, display: 'block', marginBottom: 8 }}>
+                Solo afectan a este informe. Si no marca nada en un filtro, entran todos.
+              </Text>
+              <div style={{ display: 'flex', gap: 12, alignItems: 'flex-end', flexWrap: 'wrap' }}>
                 {(
                   [
-                    ['nombre', 'Nombre'],
-                    ['cargo', 'Cargo'],
-                    ['area', 'Área'],
-                    ['escala', 'Escala'],
-                    ['total', 'Total'],
+                    ['areas', 'Áreas', customOptions.areas, 'Todas las áreas'],
+                    ['categorias', 'Categorías', customOptions.categorias, 'Todas'],
+                    ['situaciones', 'Situaciones laborales', customOptions.situaciones, 'Todas'],
+                    ['escalas', 'Escalas', customOptions.escalas, 'Todas'],
                   ] as const
-                ).map(([k, label]) => (
-                  <Checkbox
-                    key={k}
-                    label={label}
-                    checked={cols[k]}
-                    onChange={(_, d) => setCols({ ...cols, [k]: Boolean(d.checked) })}
-                  />
+                ).map(([key, label, options, allLabel]) => (
+                  <Field key={key} label={label} size="small">
+                    <Dropdown
+                      size="small"
+                      multiselect
+                      aria-label={`Filtrar por ${label.toLowerCase()}`}
+                      placeholder={allLabel}
+                      value={
+                        customConfig.filters[key].length === 0
+                          ? allLabel
+                          : key === 'escalas'
+                            ? customConfig.filters[key].map((v) => formatGroupDisplay(v)).join(', ')
+                            : customConfig.filters[key].join(', ')
+                      }
+                      selectedOptions={customConfig.filters[key]}
+                      onOptionSelect={(_, d) => patchCustomFilters({ [key]: d.selectedOptions })}
+                      style={{ minWidth: 180, maxWidth: 300 }}
+                    >
+                      {options.map((v) => (
+                        <Option key={v} value={v}>
+                          {key === 'escalas' ? formatGroupDisplay(v) : v}
+                        </Option>
+                      ))}
+                    </Dropdown>
+                  </Field>
                 ))}
+                <Field label="Plazas" size="small">
+                  <Dropdown
+                    size="small"
+                    aria-label="Plazas cubiertas o vacantes"
+                    value={
+                      { todas: 'Todas', cubiertas: 'Solo cubiertas', vacantes: 'Solo vacantes' }[
+                        customConfig.filters.plaza
+                      ]
+                    }
+                    selectedOptions={[customConfig.filters.plaza]}
+                    onOptionSelect={(_, d) =>
+                      patchCustomFilters({ plaza: d.optionValue as CustomPlazaFilter })
+                    }
+                    style={{ minWidth: 160 }}
+                  >
+                    <Option value="todas">Todas</Option>
+                    <Option value="cubiertas">Solo cubiertas</Option>
+                    <Option value="vacantes">Solo vacantes</Option>
+                  </Dropdown>
+                </Field>
               </div>
+              <Text size={200} style={{ color: tokens.colorNeutralForeground3, display: 'block', marginTop: 8 }}>
+                Con estos filtros salen {customCount} plaza{customCount === 1 ? '' : 's'}.
+              </Text>
             </div>
 
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
               <Button
                 size="small"
                 icon={<EyeRegular />}
-                onClick={() => setPreviewTarget({ title: customTitle || 'Informe personalizado', lines: build('personalizado') })}
+                disabled={customConfig.columns.length === 0}
+                onClick={() =>
+                  setPreviewTarget({
+                    title: customTitle || 'Informe personalizado',
+                    lines: build('personalizado'),
+                    orientation: customConfig.orientation,
+                  })
+                }
               >
                 Vista previa
               </Button>
@@ -1342,7 +1864,7 @@ export function InformesPage() {
                 size="small"
                 appearance="primary"
                 icon={<ArrowDownloadRegular />}
-                disabled={!ctx.canExport}
+                disabled={!ctx.canExport || customConfig.columns.length === 0}
                 onClick={() => void downloadPdf(ctx, customTitle || 'Informe personalizado', build('personalizado'))}
               >
                 Descargar PDF
@@ -1350,11 +1872,14 @@ export function InformesPage() {
               <Button
                 size="small"
                 icon={<SaveRegular />}
-                disabled={!ctx.canExport || !customTitle.trim()}
+                disabled={!ctx.canExport || !customTitle.trim() || customConfig.columns.length === 0}
                 onClick={() => void saveTemplate()}
               >
                 Guardar plantilla
               </Button>
+              <Text size={200} style={{ color: tokens.colorNeutralForeground3, alignSelf: 'center' }}>
+                La plantilla guarda columnas, filtros, agrupación, orden y papel.
+              </Text>
             </div>
 
             {templates.length > 0 && (
@@ -1408,7 +1933,7 @@ export function InformesPage() {
 
       {/* Modal grande de vista previa (primera página completa) */}
       <Dialog open={Boolean(previewTarget)} onOpenChange={(_, d) => { if (!d.open) setPreviewTarget(null); }}>
-        <DialogSurface style={{ maxWidth: 840, width: '92vw', maxHeight: '90vh' }}>
+        <DialogSurface style={{ maxWidth: previewTarget?.orientation === 'horizontal' ? 1160 : 840, width: '94vw', maxHeight: '90vh' }}>
           <DialogBody style={{ display: 'flex', flexDirection: 'column', gap: 12, maxHeight: '84vh' }}>
             <DialogTitle
               action={
@@ -1429,6 +1954,7 @@ export function InformesPage() {
                   title={previewTarget.title}
                   subtitle={subtitle}
                   lines={previewTarget.lines}
+                  orientation={previewTarget.orientation}
                 />
               )}
             </DialogContent>

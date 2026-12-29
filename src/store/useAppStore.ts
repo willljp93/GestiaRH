@@ -51,6 +51,20 @@ export const DEFAULT_INDICATOR_DISPLAY: Record<IndicatorKey, IndicatorDisplayMod
   auditoria: 'tag',
 };
 
+/** Campos de la tarjeta del trabajador, en el orden en que se muestran.
+ *  Las claves sin prefijo son columnas del esquema; las `extra:` son datos
+ *  derivados o del perfil (edad, sexo, contacto…). */
+export const DEFAULT_WORKER_CARD_FIELDS: string[] = [
+  'ci',
+  'extra:edad',
+  'extra:sexo',
+  'estamento',
+  'categoria',
+  'grupo',
+  'plaza',
+  'vinculo',
+];
+
 export interface TablePreferences {
   hiddenColumns: string[] | null;
   columnWidths: Record<string, number>;
@@ -101,6 +115,7 @@ export interface UserVisualPrefs {
   dashboardColorPreset: DashboardColorPreset;
   sidebarCollapsed: boolean;
   tablePrefs: Record<string, TablePreferences>;
+  workerCardFields: string[];
 }
 
 export interface BannerNotice {
@@ -159,6 +174,8 @@ interface AppStoreState {
 
   tablePrefs: Record<string, TablePreferences>;
   updateTablePrefs: (tableId: string, patch: Partial<TablePreferences>) => void;
+  workerCardFields: string[];
+  setWorkerCardFields: (fields: string[]) => void;
   visualPrefsByUser: Record<string, UserVisualPrefs>;
 
   plantillaFullscreen: boolean;
@@ -200,6 +217,7 @@ const DEFAULT_USER_VISUAL_PREFS: UserVisualPrefs = {
   tablePrefs: {
     plantilla: { ...DEFAULT_TABLE_PREFS },
   },
+  workerCardFields: [...DEFAULT_WORKER_CARD_FIELDS],
 };
 
 function getUserPrefsKey(user: UserAccount | null): string {
@@ -217,6 +235,9 @@ function snapshotVisualPrefs(s: AppStoreState): UserVisualPrefs {
     tableStyle: s.tableStyle ?? { ...DEFAULT_TABLE_STYLE },
     sidebarCollapsed: s.sidebarCollapsed,
     tablePrefs: s.tablePrefs,
+    workerCardFields: Array.isArray(s.workerCardFields)
+      ? [...s.workerCardFields]
+      : [...DEFAULT_WORKER_CARD_FIELDS],
   };
 }
 
@@ -274,6 +295,9 @@ export const useAppStore = create<AppStoreState>()(
                   tablePrefs: { plantilla: { ...DEFAULT_TABLE_PREFS } },
                 };
           if (!loaded.tableStyle) loaded.tableStyle = { ...DEFAULT_TABLE_STYLE };
+          if (!Array.isArray(loaded.workerCardFields)) {
+            loaded.workerCardFields = [...DEFAULT_WORKER_CARD_FIELDS];
+          }
           return {
             sessionUser: user,
             sessionToken: user ? s.sessionToken : null,
@@ -299,6 +323,9 @@ export const useAppStore = create<AppStoreState>()(
                   tablePrefs: { plantilla: { ...DEFAULT_TABLE_PREFS } },
                 };
           if (!loaded.tableStyle) loaded.tableStyle = { ...DEFAULT_TABLE_STYLE };
+          if (!Array.isArray(loaded.workerCardFields)) {
+            loaded.workerCardFields = [...DEFAULT_WORKER_CARD_FIELDS];
+          }
           const changedUser = prevKey !== nextKey;
           return {
             sessionUser: nextUser,
@@ -382,6 +409,13 @@ export const useAppStore = create<AppStoreState>()(
           return applyVisualPatch(s, { tablePrefs: nextTablePrefs });
         }),
       visualPrefsByUser: {},
+      workerCardFields: [...DEFAULT_WORKER_CARD_FIELDS],
+      setWorkerCardFields: (fields) =>
+        set((s) =>
+          applyVisualPatch(s, {
+            workerCardFields: [...new Set(fields.filter((f) => typeof f === 'string' && f))],
+          })
+        ),
 
       plantillaFullscreen: false,
       setPlantillaFullscreen: (plantillaFullscreen) => set({ plantillaFullscreen }),
@@ -442,7 +476,7 @@ export const useAppStore = create<AppStoreState>()(
     }),
     {
       name: 'gestiarh_ui_prefs_v2',
-      version: 8,
+      version: 9,
       migrate: (persistedState: unknown, fromVersion: number) => {
         const st = (persistedState ?? {}) as Partial<AppStoreState>;
         if (fromVersion < 3 && st.tablePrefs?.plantilla) {
@@ -480,6 +514,19 @@ export const useAppStore = create<AppStoreState>()(
             st.tableStyle.headerBackground = '';
           }
         }
+        if (fromVersion < 9) {
+          // Tarjeta configurable: usuarios actuales parten de la selección por defecto.
+          if (!Array.isArray(st.workerCardFields)) {
+            st.workerCardFields = [...DEFAULT_WORKER_CARD_FIELDS];
+          }
+          if (st.visualPrefsByUser) {
+            for (const prefs of Object.values(st.visualPrefsByUser)) {
+              if (prefs && !Array.isArray(prefs.workerCardFields)) {
+                prefs.workerCardFields = [...DEFAULT_WORKER_CARD_FIELDS];
+              }
+            }
+          }
+        }
         return st as AppStoreState;
       },
       partialize: (state) => ({
@@ -492,6 +539,7 @@ export const useAppStore = create<AppStoreState>()(
         tableStyle: state.tableStyle,
         sidebarCollapsed: state.sidebarCollapsed,
         tablePrefs: state.tablePrefs,
+        workerCardFields: state.workerCardFields,
         visualPrefsByUser: state.visualPrefsByUser,
         activeMonthId: state.activeMonthId,
         dashboardMonthId: state.dashboardMonthId,

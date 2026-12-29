@@ -62,6 +62,7 @@ import {
   INDICATOR_META,
   useAppStore,
 } from '../store/useAppStore';
+import { ageFromCi, sexFromCi } from '../utils/ci';
 import { formatCubanCents, formatIntegerLocale } from '../utils/format';
 import { normalizeGrupoLabel, romanToInt } from '../utils/roman';
 
@@ -165,6 +166,8 @@ const GROUP_BY_OPTIONS = [
 const HEADER_TOOLTIPS: Record<string, string> = {
   id_tarjeta: 'Identificador numérico anual asignado al trabajador',
   ci: 'Carné de identidad (11 dígitos)',
+  edad: 'Calculada desde el carné',
+  sexo: 'Calculado desde el carné',
   categoria: 'Categoría ocupacional (pase el cursor por cada fila para ver el código)',
   grupo: 'Grupo de escala salarial (pase el cursor por cada fila para ver el otro formato y el salario)',
   estamento: 'Área o departamento al que pertenece la plaza',
@@ -327,6 +330,17 @@ function getMonthShortName(period: string): string {
 
 const PAGE_SIZE = 200;
 
+/** Columnas calculadas desde el carné; no existen en el esquema ni en el servidor. */
+const DERIVED_CI_COLUMN_IDS = new Set(['edad', 'sexo']);
+
+function edadDe(w: WorkerRecord): number | null {
+  return w.plazaOcupada ? ageFromCi(w.ci) : null;
+}
+
+function sexoDe(w: WorkerRecord): 'Masculino' | 'Femenino' | null {
+  return w.plazaOcupada ? sexFromCi(w.ci) : null;
+}
+
 export function PlantillaPage() {
   const styles = useStyles();
   const qc = useQueryClient();
@@ -471,6 +485,10 @@ export function PlantillaPage() {
             ? true
             : undefined;
     const primarySort = sorting[0];
+    // Edad/Sexo se calculan desde el carné y el servidor no los conoce:
+    // se trae todo el conjunto filtrado y se ordena y pagina aquí abajo.
+    const derivedSort =
+      primarySort && DERIVED_CI_COLUMN_IDS.has(primarySort.id) ? primarySort : undefined;
     return {
       monthId: currentMonthId,
       search: debouncedSearch || undefined,
@@ -482,10 +500,11 @@ export function PlantillaPage() {
       includeVacantes: prefs.showVacantes || filterVacante === 'vacante',
       auditOnly: filterAuditOnly || undefined,
       groupBy: effectiveGroupBy,
-      sortBy: primarySort?.id || undefined,
-      sortDir: primarySort ? (primarySort.desc ? 'desc' : 'asc') : undefined,
-      page,
-      pageSize: PAGE_SIZE,
+      sortBy: derivedSort ? undefined : primarySort?.id || undefined,
+      sortDir:
+        !derivedSort && primarySort ? (primarySort.desc ? 'desc' : 'asc') : undefined,
+      page: derivedSort ? 1 : page,
+      pageSize: derivedSort ? 10000 : PAGE_SIZE,
     };
   }, [
     currentMonthId,
@@ -536,6 +555,29 @@ export function PlantillaPage() {
     return map;
   }, [pageResult?.groupSummaries]);
   const totalPages = Math.max(1, Math.ceil(filteredCount / PAGE_SIZE));
+
+  // Filas a mostrar: con orden por Edad/Sexo, `workers` trae todo el
+  // conjunto filtrado (ver queryParams) y aquí se ordena y se pagina.
+  // Vacante o sin carné (—) queda siempre al final, en ambos sentidos.
+  const displayWorkers = useMemo(() => {
+    const primarySort = sorting[0];
+    if (!primarySort || !DERIVED_CI_COLUMN_IDS.has(primarySort.id)) return workers;
+    const dir = primarySort.desc ? -1 : 1;
+    const sorted = [...workers].sort((a, b) => {
+      const av = primarySort.id === 'edad' ? edadDe(a) : sexoDe(a);
+      const bv = primarySort.id === 'edad' ? edadDe(b) : sexoDe(b);
+      if (av == null && bv == null) return a.rowOrder - b.rowOrder;
+      if (av == null) return 1;
+      if (bv == null) return -1;
+      const cmp =
+        typeof av === 'number' && typeof bv === 'number'
+          ? av - bv
+          : String(av).localeCompare(String(bv), 'es');
+      return cmp !== 0 ? cmp * dir : a.rowOrder - b.rowOrder;
+    });
+    const start = (page - 1) * PAGE_SIZE;
+    return sorted.slice(start, start + PAGE_SIZE);
+  }, [workers, sorting, page]);
 
   const { data: schema = [] } = useSchemaQuery();
   const { data: catalogs = [] } = useCatalogsQuery();
@@ -994,6 +1036,55 @@ export function PlantillaPage() {
       }
     }
 
+    // Edad y Sexo calculados desde el carné, junto a la columna del carné.
+    // Visibles por defecto (no están en el esquema ni en hiddenColumns) y
+    // ocultables desde «Columnas y alineación» como las demás.
+    const derivedCiCols: DataColumnDef<WorkerRecord>[] = [
+      {
+        id: 'edad',
+        accessorFn: (w) => edadDe(w),
+        header: 'Edad',
+        meta: {
+          label: 'Edad',
+          defaultWidth: 58,
+          minWidth: 48,
+          align: 'center',
+          tooltip: HEADER_TOOLTIPS.edad,
+        } satisfies DataTableColumnMeta,
+        cell: ({ row }) => {
+          const edad = edadDe(row.original);
+          return edad == null ? (
+            <span style={{ color: tokens.colorNeutralForeground4 }}>—</span>
+          ) : (
+            <span className="mono-num">{edad}</span>
+          );
+        },
+      },
+      {
+        id: 'sexo',
+        accessorFn: (w) => sexoDe(w),
+        header: 'Sexo',
+        meta: {
+          label: 'Sexo',
+          defaultWidth: 94,
+          minWidth: 78,
+          align: 'left',
+          tooltip: HEADER_TOOLTIPS.sexo,
+        } satisfies DataTableColumnMeta,
+        cell: ({ row }) => {
+          const sexo = sexoDe(row.original);
+          return sexo == null ? (
+            <span style={{ color: tokens.colorNeutralForeground4 }}>—</span>
+          ) : (
+            <span>{sexo}</span>
+          );
+        },
+      },
+    ];
+    const ciIndex = baseCols.findIndex((c) => c.id === 'ci');
+    if (ciIndex >= 0) baseCols.splice(ciIndex + 1, 0, ...derivedCiCols);
+    else baseCols.push(...derivedCiCols);
+
     // Columnas dinámicas para indicadores configurados como 'column'
     for (const ind of INDICATOR_META) {
       if (prefs.indicatorDisplay[ind.key] !== 'column') continue;
@@ -1406,7 +1497,7 @@ export function PlantillaPage() {
 
       <DataTable
         tableId="plantilla"
-        rows={workers}
+        rows={displayWorkers}
         columns={columns}
         rowHeight={prefs.cargoMode === 'under-name' ? 44 : 35}
         isRowMuted={(w) => !w.plazaOcupada}
@@ -1840,7 +1931,7 @@ export function PlantillaPage() {
         }
         topActions={
           <>
-            {canMutate && selectedIds.length > 0 && filteredCount > workers.length && hasCompleteFilteredIds && (
+            {canMutate && selectedIds.length > 0 && filteredCount > displayWorkers.length && hasCompleteFilteredIds && (
               <Button
                 size="small"
                 appearance="subtle"
@@ -1918,7 +2009,7 @@ export function PlantillaPage() {
                 aria-label="Página siguiente"
               />
             </span>
-          ) : totalCount !== workers.length ? (
+          ) : totalCount !== displayWorkers.length ? (
             <span>· Total del mes: {formatIntegerLocale(totalCount)}</span>
           ) : null
         }
