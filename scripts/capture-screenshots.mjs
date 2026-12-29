@@ -289,32 +289,34 @@ async function captureTheme(browser, theme, results) {
 
     // 7. Auditoría
     await page.getByRole('button', { name: 'Auditoría', exact: true }).click();
-    await page.getByText('Revisión de diferencias con el total escrito en el archivo').waitFor();
+    await page.getByText('Avisos y diferencias por revisar en los datos').waitFor();
     await page.waitForTimeout(400);
     await saveShot(page, theme.folder, '07-auditoria.png', results);
 
     // 8. Comparativo
     await page.getByRole('button', { name: 'Comparativo', exact: true }).click();
-    await page.getByText('Comparativo mensual').waitFor();
+    await page.getByText('Cambios de plantilla y nómina entre meses').waitFor();
     await page.waitForTimeout(450);
     await saveShot(page, theme.folder, '08-comparativo.png', results);
 
     // 9. Administración / Catálogos
     await page.getByRole('button', { name: 'Administración', exact: true }).click();
     await page.getByText('Datos', { exact: true }).first().click();
-    await page.getByText('Catálogos', { exact: true }).first().click();
-    await page.getByText(/Plazas aprobadas por Área y Cargo/i).waitFor();
+    await page.getByRole('combobox', { name: /Catálogos/ }).first().click();
+    await page.getByRole('option', { name: 'Áreas', exact: true }).click();
+    await page.getByText('Plazas aprobadas', { exact: true }).first().waitFor();
     await page.waitForTimeout(450);
     await saveShot(page, theme.folder, '09-administracion-catalogos.png', results);
 
     // 9b. Escala salarial (decimal y romano)
-    await page.getByRole('button', { name: 'Escala salarial', exact: true }).click();
+    await page.getByRole('combobox', { name: /Catálogos/ }).first().click();
+    await page.getByRole('option', { name: 'Escala salarial', exact: true }).click();
     await page.getByText('Salario escala (CUP)').first().waitFor();
     await page.waitForTimeout(400);
     await saveShot(page, theme.folder, '09b-escala-salarial.png', results);
 
     // 9c. Plazas aprobadas por Área y Cargo
-    await page.getByText('Plazas aprobadas por Área y Cargo', { exact: true }).first().click();
+    await page.getByText('Plazas aprobadas', { exact: true }).first().click();
     await page.getByText(/Vigencia \d{4}/).first().waitFor();
     await page.waitForTimeout(400);
     await saveShot(page, theme.folder, '09c-plazas-aprobadas.png', results);

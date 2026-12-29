@@ -632,7 +632,7 @@ function WorkspaceShell() {
                     <Text weight="semibold" size={400} style={{ display: 'block', whiteSpace: 'nowrap' }}>
                       GestiaRH
                     </Text>
-                    <Text size={100} style={{ color: tokens.colorNeutralForeground3 }}>
+                    <Text size={100} style={{ color: tokens.colorNeutralForeground3, display: 'block', whiteSpace: 'nowrap', fontSize: '10px' }}>
                       {APP_BUILD}
                     </Text>
                   </div>
@@ -704,7 +704,7 @@ function WorkspaceShell() {
                       >
                         {sessionUser.displayName}
                       </Text>
-                      <Text size={100} style={{ color: tokens.colorNeutralForeground3 }}>
+                      <Text size={100} style={{ color: tokens.colorNeutralForeground3, display: 'block', whiteSpace: 'nowrap', fontSize: '10px' }}>
                         {sessionUser.role === 'admin'
                           ? 'Administrador'
                           : sessionUser.canExport

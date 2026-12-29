@@ -401,8 +401,12 @@ export function DashboardPage({ effectiveMode }: { effectiveMode: 'light' | 'dar
     // El valor del gráfico viene en pesos; el dinero se muestra en CUP.
     const formatValue = (val: number) =>
       isMoney ? formatCubanCents(Math.round(val * 100), true) : formatIntegerLocale(val);
-    const formatValueShort = (val: number) =>
-      isMoney ? formatCubanCentsCompact(Math.round(val * 100)) : formatIntegerLocale(val);
+    const formatValueShort = (val: number) => {
+      if (!isMoney) return formatIntegerLocale(val);
+      // Etiquetas cortas para que no se solapen: «189,4 mil CUP».
+      if (Math.abs(val) >= 10000) return `${(val / 1000).toFixed(1).replace('.', ',')} mil CUP`;
+      return formatCubanCentsCompact(Math.round(val * 100));
+    };
     // Tooltip acorde al tema: oscuro en tema oscuro, claro en tema claro.
     const tooltipStyle = {
       backgroundColor: effectiveMode === 'dark' ? '#292929' : '#ffffff',
@@ -471,7 +475,7 @@ export function DashboardPage({ effectiveMode }: { effectiveMode: 'light' | 'dar
         axisPointer: { type: isLine ? 'line' : 'shadow' },
         valueFormatter: (val: unknown) => formatValue(Number(val)),
       },
-      grid: { left: 16, right: 16, top: 34, bottom: 26, containLabel: true },
+      grid: { left: 8, right: 28, top: 34, bottom: 26, containLabel: true },
       xAxis: {
         type: 'category',
         data: labels,
