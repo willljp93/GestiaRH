@@ -5,6 +5,9 @@ import {defineConfig} from 'vite';
 
 export default defineConfig(() => {
   return {
+    define: {
+      'import.meta.env.VITE_BUILD_NUMBER': JSON.stringify(process.env.GITHUB_RUN_NUMBER || process.env.VITE_BUILD_NUMBER || 'local'),
+    },
     plugins: [
       react(),
       // Copies src/assets into dist/ so root-relative URLs like

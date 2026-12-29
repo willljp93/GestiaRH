@@ -649,15 +649,14 @@ pub fn save_schema_column(
     let schema = get_schema(conn)?;
     let existing = schema.iter().find(|c| c.key == clean_key);
 
-    // Esquema fijo: el candado es solo de las columnas base. Su estructura
-    // (nombre, tipo, columna Excel, suma, catálogo…) no cambia ni se borra;
-    // solo se ajusta la presentación (orden, visibilidad, ancho, exportar).
-    // El resto (Provisional R/S y columnas propias) se edita completo, y una
-    // columna nueva nunca nace con candado.
-    if let Some(old) = existing.filter(|c| c.locked_base) {
-        let structure_changed = col.label.trim() != old.label
-            || col.field_type != old.field_type
-            || col.note.trim() != old.note
+    // Esquema fijo: candado solo en ID, Nombre y CI. Su estructura (tipo,
+    // columna Excel, suma, catálogo…) no cambia ni se borra; la etiqueta y
+    // la nota se pueden ajustar siempre, también en esas tres. El resto se
+    // edita completo y se puede eliminar; una columna nueva nunca nace
+    // con candado.
+    const LOCKED_KEYS: [&str; 3] = ["id_tarjeta", "nombre", "ci"];
+    if let Some(old) = existing.filter(|c| LOCKED_KEYS.contains(&c.key.as_str())) {
+        let structure_changed = col.field_type != old.field_type
             || col.sums_to_total != old.sums_to_total
             || clean_excel_col != old.excel_col
             || col.required != old.required
@@ -669,8 +668,8 @@ pub fn save_schema_column(
             || col.editable_by_role != old.editable_by_role;
         if structure_changed {
             let msg = format!(
-                "«{}» es una columna base protegida: su estructura no se cambia. \
-                 Solo puede ajustarse el orden, la visibilidad, el ancho y la exportación.",
+                "«{}» es una columna protegida: su estructura no se cambia. \
+                 Sí puede ajustarse la etiqueta, la nota, el orden, la visibilidad, el ancho y la exportación.",
                 old.label
             );
             return Err(RhError::Conflict(msg));
@@ -704,7 +703,7 @@ pub fn save_schema_column(
         }
     }
 
-    let locked_base = existing.is_some_and(|c| c.locked_base);
+    let locked_base = LOCKED_KEYS.contains(&clean_key);
     let ft_str = field_type_to_str(col.field_type);
 
     let tx = conn.transaction()?;
@@ -772,8 +771,8 @@ pub fn delete_schema_column(
         )
         .map_err(|_| RhError::NotFound(format!("Columna '{key}' no encontrada.")))?;
 
-    if locked != 0 {
-        let msg = "Las columnas base protegidas no pueden eliminarse.";
+    if locked != 0 && ["id_tarjeta", "nombre", "ci"].contains(&key) {
+        let msg = "ID, Nombre y CI son columnas protegidas y no pueden eliminarse.";
         return Err(RhError::Conflict(msg.into()));
     }
 

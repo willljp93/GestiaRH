@@ -41,6 +41,15 @@ Aplicación de escritorio Windows profesional, no comercial y bajo licencia **MI
    - Bloqueo en vacante (`plaza_ocupada` desmarcada) que limpia y deshabilita automáticamente el carnet, ID de tarjeta y todos los indicadores especiales en UI y Rust.
    - Unicidad anual blindada para el ID de tarjeta RRHH.
 
+
+## Regla de componentes (no dibujado a mano)
+
+Todo control repetido se hace una sola vez como componente reutilizable y se usa en
+toda la app: avisos con `AvisoCard`, interruptores con `SegmentedControl` (pastilla),
+y así con tarjetas, filtros y diálogos. Nada de copiar el mismo bloque con estilos
+a mano en cada vista; si falta un componente, se crea en `src/components/` y se
+reutiliza. Textos siempre en lenguaje llano.
+
 ## Requisitos, desarrollo y pruebas
 
 - **Requisitos de ejecución (Windows)**: Windows 11 (x64) y Microsoft Edge WebView2 Runtime.

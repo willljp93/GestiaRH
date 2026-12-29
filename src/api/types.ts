@@ -1,5 +1,6 @@
 export const APP_VERSION = '0.5.0';
-export const APP_BUILD = 'Versión 0.5.0';
+export const APP_BUILD_NUMBER = (import.meta.env.VITE_BUILD_NUMBER as string | undefined)?.trim() || 'local';
+export const APP_BUILD = `Versión ${APP_VERSION} · Compilación #${APP_BUILD_NUMBER}`;
 
 export const ESTAMENTOS = [
   'Médicos',

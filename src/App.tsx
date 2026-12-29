@@ -49,6 +49,7 @@ import {
   WrenchRegular,
 } from '@fluentui/react-icons';
 import { AppIcon } from './components/AppIcon';
+import { AvisoCard } from './components/AvisoCard';
 import { AuthGate } from './components/AuthGate';
 import {
   buildFluentTheme,
@@ -65,7 +66,7 @@ import {
   useMarkNotificationReadMutation,
   useNotificationsQuery,
 } from './api/hooks';
-import { APP_VERSION, type SessionInfo } from './api/types';
+import { APP_BUILD, type SessionInfo } from './api/types';
 
 const DashboardPage = lazy(() =>
   import('./pages/DashboardPage').then((m) => ({ default: m.DashboardPage }))
@@ -632,7 +633,7 @@ function WorkspaceShell() {
                       GestiaRH
                     </Text>
                     <Text size={100} style={{ color: tokens.colorNeutralForeground3 }}>
-                      Versión {APP_VERSION}
+                      {APP_BUILD}
                     </Text>
                   </div>
                 )}
@@ -861,59 +862,15 @@ function WorkspaceShell() {
                           {notifications.map((n) => {
                             const isRead = Boolean(n.readAt);
                             return (
-                              <button
+                              <AvisoCard
                                 key={n.id}
-                                type="button"
-                                onClick={() => !isRead && markNotifRead.mutate(n.id)}
-                                style={{
-                                  width: '100%',
-                                  minWidth: 0,
-                                  boxSizing: 'border-box',
-                                  textAlign: 'left',
-                                  border: `1px solid ${tokens.colorNeutralStroke2}`,
-                                  borderLeft: `3px solid ${
-                                    n.intent === 'error'
-                                      ? tokens.colorPaletteRedBackground3
-                                      : n.intent === 'warning'
-                                        ? tokens.colorPaletteYellowBackground3
-                                        : n.intent === 'success'
-                                          ? tokens.colorPaletteGreenBackground3
-                                          : accentHex
-                                  }`,
-                                  borderRadius: '6px',
-                                  padding: '8px 12px',
-                                  backgroundColor: isRead
-                                    ? tokens.colorNeutralBackground1
-                                    : tokens.colorSubtleBackgroundSelected,
-                                  color: 'inherit',
-                                  cursor: 'pointer',
-                                  display: 'flex',
-                                  flexDirection: 'column',
-                                  gap: '4px',
-                                  whiteSpace: 'normal',
-                                  overflowWrap: 'anywhere',
-                                  wordBreak: 'break-word',
-                                }}
-                              >
-                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '8px', width: '100%', minWidth: 0 }}>
-                                  <Text
-                                    size={200}
-                                    weight={isRead ? 'regular' : 'semibold'}
-                                    style={{ flex: 1, minWidth: 0, whiteSpace: 'normal', overflowWrap: 'anywhere', lineHeight: 1.35 }}
-                                  >
-                                    {n.title}
-                                  </Text>
-                                  <Text size={100} style={{ color: tokens.colorNeutralForeground3, whiteSpace: 'nowrap', flexShrink: 0, paddingTop: '2px' }}>
-                                    {new Date(n.createdAt).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' })}
-                                  </Text>
-                                </div>
-                                <Text
-                                  size={200}
-                                  style={{ color: tokens.colorNeutralForeground2, whiteSpace: 'normal', overflowWrap: 'anywhere', lineHeight: 1.4, width: '100%' }}
-                                >
-                                  {n.body}
-                                </Text>
-                              </button>
+                                intent={n.intent}
+                                title={n.title}
+                                body={n.body}
+                                hora={new Date(n.createdAt).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' })}
+                                leido={isRead}
+                                onClick={isRead ? undefined : () => markNotifRead.mutate(n.id)}
+                              />
                             );
                           })}
                         </div>

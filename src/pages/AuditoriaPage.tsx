@@ -30,7 +30,7 @@ const useStyles = makeStyles({
   header: {
     display: 'flex',
     alignItems: 'center',
-    justifyContent: 'space-between',
+    justifyContent: 'flex-end',
     gap: '12px',
     flexWrap: 'wrap',
   },
@@ -214,15 +214,6 @@ export function AuditoriaPage() {
   return (
     <div className={styles.page}>
       <div className={styles.header}>
-        <div>
-          <Text size={600} weight="semibold" style={{ display: 'block' }}>
-            Auditoría
-          </Text>
-          <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
-            Revisión de diferencias con el total escrito en el archivo, bonificación por años de servicio, plazas cubiertas sin carné, tarjetas repetidas y escalas salariales
-          </Text>
-        </div>
-
         <Dropdown
           size="small"
           aria-label="Filtrar por mes"
@@ -238,8 +229,8 @@ export function AuditoriaPage() {
         >
           <Option value="all">Todos los meses</Option>
           {months.map((m) => (
-            <Option key={m.monthId} value={m.monthId} text={`${m.label} (${m.period})`}>
-              {m.label} ({m.period})
+            <Option key={m.monthId} value={m.monthId} text={m.label}>
+              {m.label}
             </Option>
           ))}
         </Dropdown>

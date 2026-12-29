@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { DataTable, type DataColumnDef, type DataTableColumnMeta } from '../components/DataTable/DataTable';
+import { SegmentedControl } from '../components/SegmentedControl';
 import { AvatarCropModal } from '../components/AvatarCropModal';
 import { ExcelImportWizardModal } from '../components/ExcelImportWizardModal';
 import { normalizeGrupoLabel, ROMAN_GROUPS_1_TO_32, romanToInt } from '../utils/roman';
@@ -8,7 +9,6 @@ import {
   Avatar,
   Badge,
   Button,
-  Card,
   Combobox,
   Dialog,
   DialogActions,
@@ -98,97 +98,42 @@ const useStyles = makeStyles({
     gap: '10px',
     flexWrap: 'wrap',
     flexShrink: 0,
-  },
-  groupTabs: {
-    display: 'flex',
-    gap: '2px',
-    padding: '3px',
-    borderRadius: '8px',
-    border: `1px solid ${tokens.colorNeutralStroke2}`,
-    backgroundColor: tokens.colorNeutralBackground2,
-  },
-  groupTab: {
-    padding: '6px 16px',
-    borderRadius: '6px',
-    border: 'none',
-    backgroundColor: 'transparent',
-    color: tokens.colorNeutralForeground2,
-    cursor: 'pointer',
-    fontSize: '13px',
-    fontWeight: 600,
-    whiteSpace: 'nowrap',
-  },
-  groupTabActive: {
-    backgroundColor: tokens.colorNeutralBackground1,
-    color: tokens.colorBrandForeground1,
-    boxShadow: '0 1px 4px rgba(0, 0, 0, 0.14)',
+    width: '100%',
   },
   groupsDivider: {
     width: '1px',
     alignSelf: 'stretch',
     backgroundColor: tokens.colorNeutralStroke2,
   },
-  segTabs: {
-    display: 'flex',
-    gap: '6px',
-    flexWrap: 'wrap',
-  },
-  segTab: {
-    position: 'relative',
-    display: 'inline-flex',
-    alignItems: 'center',
-    gap: '8px',
-    padding: '8px 14px',
-    borderRadius: '6px',
-    border: `1px solid ${tokens.colorNeutralStroke2}`,
-    backgroundColor: tokens.colorNeutralBackground1,
-    color: tokens.colorNeutralForeground1,
-    cursor: 'pointer',
-    fontSize: '13px',
-    fontWeight: 500,
-    whiteSpace: 'nowrap',
-  },
-  segTabActive: {
-    borderTopColor: tokens.colorBrandStroke1,
-    borderRightColor: tokens.colorBrandStroke1,
-    borderBottomColor: tokens.colorBrandStroke1,
-    borderLeftColor: tokens.colorBrandStroke1,
-    backgroundColor: tokens.colorSubtleBackgroundSelected,
-    color: tokens.colorBrandForeground1,
-    fontWeight: 600,
-    boxShadow: `inset 0 -2px 0 0 ${tokens.colorBrandForeground1}`,
-  },
-  twoCards: {
+  twoCols: {
     display: 'grid',
     gridTemplateColumns: 'repeat(auto-fit, minmax(360px, 1fr))',
     gap: '14px',
   },
-  bigCard: {
-    padding: '18px',
-    borderRadius: '8px',
-    border: `1px solid ${tokens.colorNeutralStroke2}`,
+  plainSection: {
     display: 'flex',
     flexDirection: 'column',
     gap: '12px',
+    minWidth: 0,
   },
-  dangerCard: {
-    padding: '16px',
-    borderRadius: '8px',
-    border: `1px solid ${tokens.colorPaletteRedBorder2}`,
+  dangerBlock: {
+    borderLeft: `3px solid ${tokens.colorPaletteRedBorder2}`,
+    paddingLeft: '12px',
     display: 'flex',
     flexDirection: 'column',
     gap: '10px',
+    alignItems: 'flex-start',
   },
 });
 
 const SECTIONS = [
-  { key: 'catalogos', group: 'Datos', label: 'Catálogos', desc: 'Áreas, categorías, escala salarial única (grupos 1 al 32), situación laboral y cargos.', icon: <BookOpenRegular fontSize={18} /> },
-  { key: 'esquema', group: 'Datos', label: 'Esquema fijo', desc: 'Columnas de la plantilla: las del sistema van marcadas con un icono y el resto se puede editar completo.', icon: <BoardRegular fontSize={18} /> },
-  { key: 'plazas', group: 'Datos', label: 'Plazas aprobadas por Área y Cargo', desc: 'Plantilla institucional autorizada por Área y Cargo, comparada con cubiertas y vacantes.', icon: <PeopleRegular fontSize={18} /> },
-  { key: 'usuarios', group: 'Aplicación', label: 'Usuarios', desc: 'Cuentas Administrador y Solo lectura, fotos, reseteo de clave y bitácora.', icon: <PeopleRegular fontSize={18} /> },
-  { key: 'excel', group: 'Aplicación', label: 'Importar / Exportar', desc: 'Asistente guiado .xlsx (5 pasos) y exportación .xlsx con subtotales, filtros y vacantes.', icon: <DatabaseRegular fontSize={18} /> },
-  { key: 'dashboard-cfg', group: 'Aplicación', label: 'Editar resumen', desc: 'Acceso rápido para personalizar las tarjetas y gráficos del Resumen.', icon: <BoardRegular fontSize={18} /> },
-  { key: 'peligro', group: 'Aplicación', label: 'Zona peligrosa', desc: 'Acciones delicadas con copia de seguridad automática previa y confirmación escrita.', icon: <WarningRegular fontSize={18} /> },
+  { key: 'catalogos', group: 'Datos', label: 'Catálogos', icon: <BookOpenRegular fontSize={18} />, desc: 'Áreas, categorías, escala salarial (grupos 1 al 32), situación laboral y cargos.' },
+  { key: 'esquema', group: 'Datos', label: 'Esquema fijo', desc: 'Columnas de la plantilla. Solo ID, Nombre y CI tienen candado; las demás se pueden editar y eliminar.', icon: <BoardRegular fontSize={18} /> },
+  { key: 'plazas', group: 'Datos', label: 'Plazas aprobadas', desc: 'Plazas autorizadas por Área y Cargo, comparadas con las cubiertas y las vacantes.', icon: <PeopleRegular fontSize={18} /> },
+  { key: 'usuarios', group: 'Aplicación', label: 'Usuarios', desc: 'Cuentas de Administrador y Solo lectura, fotos, cambio de clave y registro de entradas.', icon: <PeopleRegular fontSize={18} /> },
+  { key: 'excel', group: 'Aplicación', label: 'Importar / Exportar', desc: 'Traer datos desde Excel con ayuda paso a paso y guardar libros Excel.', icon: <DatabaseRegular fontSize={18} /> },
+  { key: 'respaldos', group: 'Aplicación', label: 'Respaldos', desc: 'Guardar copias de seguridad de los datos y volver a una copia anterior.', icon: <ShieldCheckmarkRegular fontSize={18} /> },
+  { key: 'peligro', group: 'Aplicación', label: 'Zona peligrosa', desc: 'Acciones que borran datos. Piden confirmación escrita y su contraseña.', icon: <WarningRegular fontSize={18} /> },
 ] as const;
 
 const CATALOG_LABELS: Record<CatalogItem['catalogKey'], string> = {
@@ -217,10 +162,24 @@ function fieldTypeLabel(value: string): string {
   return FIELD_TYPES.find((t) => t.value === value)?.label ?? 'Texto';
 }
 
+/** Solo ID, Nombre y CI tienen candado; el resto se edita y se elimina. */
+const LOCKED_SCHEMA_KEYS = new Set(['id_tarjeta', 'nombre', 'ci']);
+function isSchemaLocked(col: Pick<SchemaColumn, 'key'>): boolean {
+  return LOCKED_SCHEMA_KEYS.has(col.key);
+}
+
+/** Tamaño llano de una copia de seguridad. */
+function formatBackupSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return 'tamaño no disponible';
+  if (bytes < 1024) return `${bytes} bytes`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toLocaleString('es-ES', { maximumFractionDigits: 1 })} KB`;
+  return `${(bytes / (1024 * 1024)).toLocaleString('es-ES', { maximumFractionDigits: 1 })} MB`;
+}
+
 export function AdminPage() {
   const styles = useStyles();
   const qc = useQueryClient();
-  const { adminSection, setAdminSection, setActiveRoute, activeMonthId, pushBanner } = useAppStore();
+  const { adminSection, setAdminSection, activeMonthId, pushBanner } = useAppStore();
 
   const { data: catalogs = [] } = useCatalogsQuery();
   const { data: scales = [] } = useSalaryScalesQuery();
@@ -265,6 +224,8 @@ export function AdminPage() {
 
   // --- Esquema ---
   const [schemaModal, setSchemaModal] = useState<SchemaColumn | null>(null);
+  const [deleteSchemaTarget, setDeleteSchemaTarget] = useState<SchemaColumn | null>(null);
+  const [deletingSchema, setDeletingSchema] = useState(false);
 
   // --- Usuarios ---
   const [userModal, setUserModal] = useState<AdminUserSaveInput | null>(null);
@@ -555,7 +516,11 @@ export function AdminPage() {
         meta: { label: 'Etiqueta', defaultWidth: 190, isName: true } satisfies DataTableColumnMeta,
         cell: ({ row }) => (
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
-            {row.original.lockedBase && <LockClosedRegular fontSize={13} />}
+            {isSchemaLocked(row.original) && (
+              <Tooltip content="Con candado: no se puede eliminar; su etiqueta y su nota sí se pueden cambiar" relationship="description">
+                <LockClosedRegular fontSize={13} />
+              </Tooltip>
+            )}
             <strong>{row.original.label}</strong>
           </span>
         ),
@@ -692,124 +657,124 @@ export function AdminPage() {
     }
   };
 
+  const goSection = (group: string, key: string) => {
+    setLastSectionByGroup((prev) => ({ ...prev, [group]: key }));
+    setAdminSection(key);
+  };
+
+  const openNewCatalog = () =>
+    setCatModal({
+      id: '',
+      catalogKey: catFilter,
+      code: '',
+      label: '',
+      altName: '',
+      description: '',
+      sortOrder: catRows.length * 10 + 10,
+      active: true,
+    });
+
+  const handleRecalcScales = async () => {
+    setRecalcBusy(true);
+    try {
+      const updated = await dataAdapter.recalculateOpenMonthsFromScales();
+      qc.invalidateQueries({ queryKey: ['workers'] });
+      qc.invalidateQueries({ queryKey: ['dashboard-summary'] });
+      qc.invalidateQueries({ queryKey: ['compare'] });
+      pushBanner({
+        intent: 'success',
+        title: 'Meses abiertos recalculados',
+        body: `Se actualizaron ${updated} trabajadores respetando la vigencia y los meses cerrados.`,
+      });
+    } catch (err) {
+      pushBanner({
+        intent: 'error',
+        title: 'No se pudieron recalcular los meses',
+        body: err instanceof Error ? err.message : 'No se pudieron recalcular los meses.',
+      });
+    } finally {
+      setRecalcBusy(false);
+    }
+  };
+
   return (
     <div className={styles.page}>
-      {/* Diseño B: Datos/Aplicación a la izquierda y sus subpestañas en la misma fila */}
+      {/* Barra superior: Datos/Aplicación en pastilla y secciones en la misma fila */}
       <div className={styles.groupsBar}>
-        <div className={styles.groupTabs} role="tablist" aria-label="Grupo de administración">
-          {(['Datos', 'Aplicación'] as const).map((grp) => (
-            <button
-              key={grp}
-              type="button"
-              role="tab"
-              aria-selected={activeGroup === grp}
-              className={`${styles.groupTab} ${activeGroup === grp ? styles.groupTabActive : ''}`}
-              onClick={() => setAdminSection(lastSectionByGroup[grp] ?? 'catalogos')}
-            >
-              {grp}
-            </button>
-          ))}
-        </div>
+        <SegmentedControl
+          ariaLabel="Grupo de administración"
+          options={[
+            { value: 'Datos', label: 'Datos' },
+            { value: 'Aplicación', label: 'Aplicación' },
+          ]}
+          value={activeGroup}
+          onChange={(grp) => setAdminSection(lastSectionByGroup[grp] ?? 'catalogos')}
+        />
         <div className={styles.groupsDivider} aria-hidden="true" />
-        <div className={styles.segTabs} role="tablist" aria-label={`Secciones de ${activeGroup}`}>
-          {SECTIONS.filter((sec) => sec.group === activeGroup).map((sec) => {
+        {activeGroup === 'Datos' && (
+          <Dropdown
+            size="small"
+            aria-label="Catálogos: escoger catálogo"
+            value={`Catálogos: ${CATALOG_LABELS[catFilter]}`}
+            selectedOptions={[catFilter]}
+            onOptionSelect={(_, d) => {
+              if (!d.optionValue) return;
+              setCatFilter(d.optionValue as CatalogItem['catalogKey']);
+              goSection('Datos', 'catalogos');
+            }}
+            style={{
+              minWidth: '215px',
+              fontWeight: currentSection === 'catalogos' ? 600 : 400,
+            }}
+          >
+            {(['estamentos', 'categorias', 'grupos', 'vinculos', 'cargos'] as const).map((k) => (
+              <Option key={k} value={k}>
+                {CATALOG_LABELS[k]}
+              </Option>
+            ))}
+          </Dropdown>
+        )}
+        <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' }} role="tablist" aria-label={`Secciones de ${activeGroup}`}>
+          {SECTIONS.filter((sec) => sec.group === activeGroup && sec.key !== 'catalogos').map((sec) => {
             const active = sec.key === currentSection;
             return (
-              <button
+              <Button
                 key={sec.key}
-                type="button"
+                size="small"
                 role="tab"
                 aria-selected={active}
                 title={sec.desc}
-                className={`${styles.segTab} ${active ? styles.segTabActive : ''}`}
-                onClick={() => {
-                  if (sec.key === 'dashboard-cfg') {
-                    setActiveRoute('dashboard');
-                  } else {
-                    setLastSectionByGroup((prev) => ({ ...prev, [sec.group]: sec.key }));
-                    setAdminSection(sec.key);
-                  }
-                }}
+                appearance={active ? 'primary' : 'subtle'}
+                icon={sec.icon}
+                onClick={() => goSection(sec.group, sec.key)}
               >
-                {sec.icon}
-                <span>{sec.label}</span>
-              </button>
+                {sec.label}
+              </Button>
             );
           })}
         </div>
+        {currentSection === 'catalogos' && (
+          <div style={{ marginLeft: 'auto', display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+            {catFilter === 'grupos' && (
+              <Button size="small" appearance="outline" disabled={recalcBusy} onClick={handleRecalcScales}>
+                {recalcBusy ? 'Recalculando…' : 'Recalcular meses abiertos'}
+              </Button>
+            )}
+            <Button size="small" appearance="primary" icon={<AddRegular />} onClick={openNewCatalog}>
+              Añadir
+            </Button>
+          </div>
+        )}
       </div>
 
-      {/* --- CATÁLOGOS Y ESCALA SALARIAL UNIFICADA --- */}
+      {/* --- CATÁLOGOS Y ESCALA SALARIAL --- */}
       {currentSection === 'catalogos' && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', flex: 1, minHeight: 0 }}>
-          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center', flexShrink: 0 }}>
-            {(['estamentos', 'categorias', 'grupos', 'vinculos', 'cargos'] as const).map((k) => (
-              <Button
-                key={k}
-                size="small"
-                appearance={catFilter === k ? 'primary' : 'outline'}
-                onClick={() => setCatFilter(k)}
-              >
-                {CATALOG_LABELS[k]}
-              </Button>
-            ))}
-            <div style={{ marginLeft: 'auto', display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
-              {catFilter === 'grupos' && (
-                <Button
-                  size="small"
-                  appearance="outline"
-                  disabled={recalcBusy}
-                  onClick={async () => {
-                    setRecalcBusy(true);
-                    try {
-                      const updated = await dataAdapter.recalculateOpenMonthsFromScales();
-                      qc.invalidateQueries({ queryKey: ['workers'] });
-                      qc.invalidateQueries({ queryKey: ['dashboard-summary'] });
-                      qc.invalidateQueries({ queryKey: ['compare'] });
-                      pushBanner({
-                        intent: 'success',
-                        title: 'Meses abiertos recalculados',
-                        body: `Se actualizaron ${updated} trabajadores respetando vigencia y meses cerrados.`,
-                      });
-                    } catch (err) {
-                      pushBanner({
-                        intent: 'error',
-                        title: 'Error recalculando escalas',
-                        body: err instanceof Error ? err.message : 'No se pudieron recalcular los meses.',
-                      });
-                    } finally {
-                      setRecalcBusy(false);
-                    }
-                  }}
-                >
-                  {recalcBusy ? 'Recalculando…' : 'Recalcular meses abiertos'}
-                </Button>
-              )}
-              <Button
-                size="small"
-                appearance="primary"
-                icon={<AddRegular />}
-                onClick={() =>
-                  setCatModal({
-                    id: '',
-                    catalogKey: catFilter,
-                    code: '',
-                    label: '',
-                    altName: '',
-                    description: '',
-                    sortOrder: catRows.length * 10 + 10,
-                    active: true,
-                  })
-                }
-              >
-                Añadir
-              </Button>
-            </div>
-          </div>
+        <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, width: '100%' }}>
           <DataTable
             tableId={`admin-catalogos-${catFilter}`}
             rows={catRows}
             columns={catCols}
+            searchPlaceholder="Buscar en la tabla…"
             getSearchText={(c) => `${c.code} ${c.label} ${c.altName ?? ''} ${c.description ?? ''}`}
             canEdit
             rowHeight={46}
@@ -832,15 +797,13 @@ export function AdminPage() {
                   }
             }
           />
-
-
         </div>
       )}
 
       {/* --- PLAZAS APROBADAS POR ÁREA Y CARGO --- */}
       {currentSection === 'plazas' && (
         <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
-          <Card style={{ padding: '14px', borderRadius: '8px', display: 'flex', flexDirection: 'column', gap: '10px', flex: 1, minHeight: 0 }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', flex: 1, minHeight: 0, width: '100%' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
                 <div>
                   <Text size={300} weight="semibold" style={{ display: 'block' }}>
@@ -910,25 +873,25 @@ export function AdminPage() {
 
               {approvedOverview && (
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '8px' }}>
-                  <Card style={{ padding: '8px 12px' }}>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
                     <Text size={100} style={{ color: tokens.colorNeutralForeground3 }}>Total aprobadas</Text>
                     <Text size={500} weight="semibold" className="tabular-nums">
                       {formatIntegerLocale(approvedOverview.totalApproved)}
                     </Text>
-                  </Card>
-                  <Card style={{ padding: '8px 12px' }}>
+                  </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
                     <Text size={100} style={{ color: tokens.colorNeutralForeground3 }}>Cubiertas</Text>
                     <Text size={500} weight="semibold" className="tabular-nums">
                       {formatIntegerLocale(approvedOverview.totalOccupied)}
                     </Text>
-                  </Card>
-                  <Card style={{ padding: '8px 12px' }}>
+                  </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
                     <Text size={100} style={{ color: tokens.colorNeutralForeground3 }}>Vacantes en plantilla</Text>
                     <Text size={500} weight="semibold" className="tabular-nums">
                       {formatIntegerLocale(approvedOverview.totalVacantRegistered)}
                     </Text>
-                  </Card>
-                  <Card style={{ padding: '8px 12px' }}>
+                  </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
                     <Text size={100} style={{ color: tokens.colorNeutralForeground3 }}>Faltantes / Exceso</Text>
                     <Text
                       size={500}
@@ -949,7 +912,7 @@ export function AdminPage() {
                           ? `Exceso ${Math.abs(approvedOverview.totalMissing)}`
                           : 'Cuadrado (0)'}
                     </Text>
-                  </Card>
+                  </div>
                 </div>
               )}
 
@@ -1038,20 +1001,37 @@ export function AdminPage() {
                   ))
                 )}
               </div>
-          </Card>
+          </div>
         </div>
       )}
 
       {/* --- ESQUEMA FIJO --- */}
       {currentSection === 'esquema' && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', flex: 1, minHeight: 0 }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', flex: 1, minHeight: 0, width: '100%' }}>
+          <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
+            Solo ID, Nombre y CI tienen candado: no se pueden eliminar ni cambiar su tipo, pero su
+            etiqueta y su nota sí se pueden cambiar. Todas las demás columnas se pueden editar
+            completas y también eliminar.
+          </Text>
           <DataTable
             tableId="admin-esquema"
             rows={schemaRows}
             columns={schemaCols}
+            searchPlaceholder="Buscar en la tabla…"
             getSearchText={(c) => `${c.label} ${fieldTypeLabel(c.fieldType)} ${c.note} ${c.excelCol ?? ''}`}
             canEdit
             onEditRow={(c) => setSchemaModal(c)}
+            onDeleteRow={(c) => {
+              if (isSchemaLocked(c)) {
+                pushBanner({
+                  intent: 'warning',
+                  title: 'Columna con candado',
+                  body: 'ID, Nombre y CI no se pueden eliminar. Sí puede cambiar su etiqueta y su nota.',
+                });
+                return;
+              }
+              setDeleteSchemaTarget(c);
+            }}
           />
         </div>
       )}
@@ -1131,7 +1111,7 @@ export function AdminPage() {
           />
 
           {IS_TAURI_RUNTIME && (
-            <Card style={{ padding: '12px 14px', borderRadius: '8px' }}>
+            <div style={{ borderTop: `1px solid ${tokens.colorNeutralStroke2}`, paddingTop: '10px' }}>
               <Text weight="semibold" size={300} style={{ marginBottom: '6px', display: 'block' }}>
                 Auditoría reciente de autenticación y cierres ({authAudit.length})
               </Text>
@@ -1148,15 +1128,15 @@ export function AdminPage() {
                   ))}
                 </div>
               )}
-            </Card>
+            </div>
           )}
         </div>
       )}
 
       {/* --- IMPORTAR / EXPORTAR --- */}
       {currentSection === 'excel' && (
-        <div className={styles.twoCards} style={{ flex: 1, minHeight: 0, overflowY: 'auto', alignContent: 'start', paddingRight: '4px' }}>
-          <Card className={styles.bigCard}>
+        <div className={styles.twoCols} style={{ flex: 1, minHeight: 0, overflowY: 'auto', alignContent: 'start', paddingRight: '4px' }}>
+          <div className={styles.plainSection}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
               <ArrowUploadRegular fontSize={22} style={{ color: tokens.colorBrandForeground1 }} />
               <div>
@@ -1184,9 +1164,9 @@ export function AdminPage() {
                 Abrir Asistente de Importación Excel
               </Button>
             </div>
-          </Card>
+          </div>
 
-          <Card className={styles.bigCard}>
+          <div className={styles.plainSection}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
               <ArrowDownloadRegular fontSize={22} style={{ color: tokens.colorBrandForeground1 }} />
               <div>
@@ -1278,80 +1258,20 @@ export function AdminPage() {
             >
               Guardar archivo .xlsx
             </Button>
-          </Card>
+          </div>
         </div>
       )}
 
-      {/* --- ZONA PELIGROSA --- */}
-      {currentSection === 'peligro' && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', flex: 1, minHeight: 0, overflowY: 'auto', paddingRight: '4px' }}>
-          {months.length > 0 && (
-            <Field label="Mes objetivo para vaciar / eliminar" style={{ maxWidth: '300px' }}>
-              <Dropdown
-                value={months.find((m) => m.monthId === resolvedDangerMonthId)?.label ?? 'Seleccionar mes'}
-                selectedOptions={resolvedDangerMonthId ? [resolvedDangerMonthId] : []}
-                onOptionSelect={(_, d) => d.optionValue && setDangerMonthId(d.optionValue)}
-              >
-                {months.map((m) => (
-                  <Option key={m.monthId} value={m.monthId} text={`${m.label} (${m.period})`}>
-                    {m.label} ({m.period})
-                  </Option>
-                ))}
-              </Dropdown>
-            </Field>
-          )}
-
-          <div className={styles.twoCards}>
-            <div className={styles.dangerCard}>
-              <Text weight="semibold" size={400}>Vaciar un mes</Text>
-              <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
-                Elimina los trabajadores del mes seleccionado manteniendo el periodo y creando respaldo verificado previo.
-              </Text>
-              <Button
-                appearance="outline"
-                icon={<DeleteRegular />}
-                disabled={!resolvedDangerMonthId}
-                onClick={() => setDangerAction('clear_month')}
-              >
-                Vaciar mes seleccionado
-              </Button>
-            </div>
-
-            <div className={styles.dangerCard}>
-              <Text weight="semibold" size={400}>Eliminar mes completo</Text>
-              <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
-                Borra el mes y su auditoría previa copia de seguridad con verificación de integridad.
-              </Text>
-              <Button
-                appearance="outline"
-                icon={<DeleteRegular />}
-                disabled={!resolvedDangerMonthId}
-                onClick={() => setDangerAction('delete_month')}
-              >
-                Eliminar mes seleccionado
-              </Button>
-            </div>
-
-            <div className={styles.dangerCard}>
-              <Text weight="semibold" size={400}>Restablecer todos los datos</Text>
-              <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
-                Guarda una copia de seguridad automática y borra plantilla, meses y auditoría (conserva usuarios y columnas).
-              </Text>
-              <Button
-                appearance="primary"
-                style={{ backgroundColor: tokens.colorPaletteRedBackground3 }}
-                icon={<ShieldRegular />}
-                onClick={() => setDangerAction('reset_db')}
-              >
-                Restablecer BD
-              </Button>
-            </div>
-          </div>
-
-          <Card style={{ padding: '14px', borderRadius: '8px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+      {/* --- RESPALDOS --- */}
+      {currentSection === 'respaldos' && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', flex: 1, minHeight: 0, overflowY: 'auto', paddingRight: '4px', width: '100%' }}>
+          <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
+            Aquí puede guardar una copia de todos los datos y, si algo sale mal, volver a una copia anterior.
+          </Text>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
               <Text weight="semibold" size={300}>
-                Respaldos verificados recientes ({backups.length})
+                Copias de seguridad guardadas ({backups.length})
               </Text>
               <Button
                 size="small"
@@ -1362,8 +1282,8 @@ export function AdminPage() {
                     const b = await createBackup.mutateAsync();
                     pushBanner({
                       intent: 'success',
-                      title: 'Respaldo verificado creado',
-                      body: `${b.path} (${b.verifiedTables})`,
+                      title: 'Copia de seguridad creada',
+                      body: `${b.path} · ${formatBackupSize(b.bytes)}`,
                     });
                   } catch (err) {
                     pushBanner({
@@ -1374,7 +1294,7 @@ export function AdminPage() {
                   }
                 }}
               >
-                Crear copia de seguridad ahora
+                Crear copia ahora
               </Button>
             </div>
             {backups.length === 0 ? (
@@ -1382,13 +1302,17 @@ export function AdminPage() {
                 Aún no se han guardado copias de seguridad.
               </Text>
             ) : (
-              backups.slice(0, 8).map((b) => (
+              backups.map((b) => (
                 <div
                   key={b.id || b.sha256 + b.createdAt}
                   style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}
                 >
-                  <Text size={200} className="mono-num" style={{ flex: 1 }}>
-                    {b.integrityOk ? 'Correcta' : 'Revisar'} · {b.path} · {b.verifiedTables} · {formatDateTimeLocale(b.createdAt)}
+                  <Text size={200} style={{ flex: 1, minWidth: '260px', overflowWrap: 'anywhere' }}>
+                    {formatDateTimeLocale(b.createdAt)} · {formatBackupSize(b.bytes)} ·{' '}
+                    {b.integrityOk ? 'Copia correcta' : 'Copia por revisar'}
+                    <span className="mono-num" style={{ display: 'block', color: tokens.colorNeutralForeground3 }}>
+                      {b.path}
+                    </span>
                   </Text>
                   <Button
                     size="small"
@@ -1397,21 +1321,22 @@ export function AdminPage() {
                       setRestorePath(b.path);
                       setRestoreSha(b.sha256);
                       setRestoreConfirm('');
+                      setRestorePassword('');
                     }}
                   >
-                    Seleccionar
+                    Usar para restaurar
                   </Button>
                 </div>
               ))
             )}
-          </Card>
+          </div>
 
-          <Card style={{ padding: '14px', borderRadius: '8px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', borderTop: `1px solid ${tokens.colorNeutralStroke2}`, paddingTop: '14px' }}>
             <Text weight="semibold" size={400}>
-              Restaurar respaldo verificado
+              Restaurar una copia
             </Text>
             <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
-              Comprueba que la copia de seguridad esté sana antes de restaurarla. Antes de reemplazar los datos actuales se guarda otra copia automática, y si algo falla no se pierde información. Al terminar se cerrarán las sesiones abiertas.
+              Antes de volver a la copia se comprueba que esté sana y se guarda otra copia de los datos actuales, por si algo sale mal. Al terminar tendrá que entrar de nuevo con su usuario.
             </Text>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: '8px', alignItems: 'end' }}>
               <Field label="Ubicación del archivo de copia de seguridad">
@@ -1444,11 +1369,11 @@ export function AdminPage() {
               </Button>
             </div>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
-              <Field label="Código de verificación (opcional)">
+              <Field label="Código de comprobación (opcional)">
                 <Input
                   value={restoreSha}
                   onChange={(_, d) => setRestoreSha(d.value)}
-                  placeholder="Se completa solo al elegir de la lista"
+                  placeholder="Se completa solo al escoger una copia de la lista"
                   className="mono-num"
                 />
               </Field>
@@ -1493,25 +1418,93 @@ export function AdminPage() {
                     qc.clear();
                     pushBanner({
                       intent: 'success',
-                      title: 'Base de datos restaurada',
-                      body: `Restaurado desde ${res.restoredFromPath}. Respaldo previo: ${res.safetyBackup.path}. Inicie sesión nuevamente.`,
+                      title: 'Copia restaurada',
+                      body: `Datos vueltos a la copia ${res.restoredFromPath}. Antes se guardó otra copia en ${res.safetyBackup.path}. Entre de nuevo con su usuario.`,
                     });
                   } catch (err) {
                     setRestorePassword('');
                     pushBanner({
                       intent: 'error',
-                      title: 'Restauración cancelada (base intacta)',
-                      body: err instanceof Error ? err.message : 'No se pudo restaurar el respaldo.',
+                      title: 'No se restauró nada (sus datos quedaron igual)',
+                      body: err instanceof Error ? err.message : 'No se pudo restaurar la copia.',
                     });
                   } finally {
                     setRestoring(false);
                   }
                 }}
               >
-                {restoring ? 'Verificando y restaurando…' : 'Restaurar respaldo ahora'}
+                {restoring ? 'Comprobando y restaurando…' : 'Restaurar esta copia'}
               </Button>
             </div>
-          </Card>
+          </div>
+        </div>
+      )}
+
+      {/* --- ZONA PELIGROSA --- */}
+      {currentSection === 'peligro' && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', flex: 1, minHeight: 0, overflowY: 'auto', paddingRight: '4px' }}>
+          {months.length > 0 && (
+            <Field label="Mes objetivo para vaciar / eliminar" style={{ maxWidth: '300px' }}>
+              <Dropdown
+                value={months.find((m) => m.monthId === resolvedDangerMonthId)?.label ?? 'Seleccionar mes'}
+                selectedOptions={resolvedDangerMonthId ? [resolvedDangerMonthId] : []}
+                onOptionSelect={(_, d) => d.optionValue && setDangerMonthId(d.optionValue)}
+              >
+                {months.map((m) => (
+                  <Option key={m.monthId} value={m.monthId} text={`${m.label} (${m.period})`}>
+                    {m.label} ({m.period})
+                  </Option>
+                ))}
+              </Dropdown>
+            </Field>
+          )}
+
+          <div className={styles.twoCols}>
+            <div className={styles.dangerBlock}>
+              <Text weight="semibold" size={400}>Vaciar un mes</Text>
+              <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
+                Quita los trabajadores del mes escogido y deja el mes vacío. Antes se guarda una copia de seguridad.
+              </Text>
+              <Button
+                appearance="outline"
+                icon={<DeleteRegular />}
+                disabled={!resolvedDangerMonthId}
+                onClick={() => setDangerAction('clear_month')}
+              >
+                Vaciar mes seleccionado
+              </Button>
+            </div>
+
+            <div className={styles.dangerBlock}>
+              <Text weight="semibold" size={400}>Eliminar mes completo</Text>
+              <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
+                Borra el mes completo con sus trabajadores. Antes se guarda una copia de seguridad.
+              </Text>
+              <Button
+                appearance="outline"
+                icon={<DeleteRegular />}
+                disabled={!resolvedDangerMonthId}
+                onClick={() => setDangerAction('delete_month')}
+              >
+                Eliminar mes seleccionado
+              </Button>
+            </div>
+
+            <div className={styles.dangerBlock}>
+              <Text weight="semibold" size={400}>Restablecer todos los datos</Text>
+              <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
+                Guarda una copia de seguridad automática y borra plantilla, meses y auditoría (conserva usuarios y columnas).
+              </Text>
+              <Button
+                appearance="primary"
+                style={{ backgroundColor: tokens.colorPaletteRedBackground3 }}
+                icon={<ShieldRegular />}
+                onClick={() => setDangerAction('reset_db')}
+              >
+                Restablecer todos los datos
+              </Button>
+            </div>
+          </div>
         </div>
       )}
 
@@ -1664,7 +1657,7 @@ export function AdminPage() {
                 </Field>
                 <Field label="Tipo de dato">
                   <Dropdown
-                    disabled={schemaModal.lockedBase}
+                    disabled={isSchemaLocked(schemaModal)}
                     value={fieldTypeLabel(schemaModal.fieldType)}
                     selectedOptions={[schemaModal.fieldType]}
                     onOptionSelect={(_, d) =>
@@ -1680,7 +1673,7 @@ export function AdminPage() {
                 </Field>
                 <Field label="Columna origen Excel">
                   <Input
-                    disabled={schemaModal.lockedBase}
+                    disabled={isSchemaLocked(schemaModal)}
                     value={schemaModal.excelCol ?? ''}
                     onChange={(_, d) => setSchemaModal({ ...schemaModal, excelCol: d.value || null })}
                   />
@@ -1695,13 +1688,11 @@ export function AdminPage() {
                 <Field label="Nota" style={{ gridColumn: '1 / -1' }}>
                   <Input value={schemaModal.note} onChange={(_, d) => setSchemaModal({ ...schemaModal, note: d.value })} />
                 </Field>
-                {schemaModal.lockedBase && (
-                  <Text size={200} style={{ gridColumn: '1 / -1', color: tokens.colorNeutralForeground3 }}>
-                    Columna del sistema: puede ajustar la etiqueta, el orden, si se ve por
-                    defecto, si suma al total y si se incluye al exportar. El tipo, la columna
-                    de Excel y si es requerida quedan fijos.
-                  </Text>
-                )}
+                <Text size={200} style={{ gridColumn: '1 / -1', color: tokens.colorNeutralForeground3 }}>
+                  {isSchemaLocked(schemaModal)
+                    ? 'Esta columna tiene candado (solo ID, Nombre y CI lo tienen): no se puede eliminar ni cambiar su tipo, su columna de Excel ni si es requerida. Sí puede cambiar su etiqueta y su nota, además del orden y las opciones de abajo.'
+                    : 'Esta columna se puede editar completa y también eliminar.'}
+                </Text>
                 <Switch
                   checked={schemaModal.visible}
                   label="Visible por defecto"
@@ -1713,7 +1704,7 @@ export function AdminPage() {
                   onChange={(_, d) => setSchemaModal({ ...schemaModal, sumsToTotal: d.checked })}
                 />
                 <Switch
-                  disabled={schemaModal.lockedBase}
+                  disabled={isSchemaLocked(schemaModal)}
                   checked={schemaModal.required}
                   label="Requerido"
                   onChange={(_, d) => setSchemaModal({ ...schemaModal, required: d.checked })}
@@ -1725,6 +1716,16 @@ export function AdminPage() {
                 />
               </DialogContent>
               <DialogActions>
+                {!isSchemaLocked(schemaModal) && (
+                  <Button
+                    appearance="outline"
+                    icon={<DeleteRegular />}
+                    style={{ marginRight: 'auto', color: tokens.colorPaletteRedForeground1 }}
+                    onClick={() => setDeleteSchemaTarget(schemaModal)}
+                  >
+                    Eliminar columna
+                  </Button>
+                )}
                 <Button appearance="secondary" onClick={() => setSchemaModal(null)}>
                   Cancelar
                 </Button>
@@ -1752,6 +1753,66 @@ export function AdminPage() {
       </Dialog>
 
       {/* Modal edición columna de esquema */}
+
+      {/* Confirmación para eliminar una columna sin candado */}
+      <Dialog
+        open={Boolean(deleteSchemaTarget)}
+        onOpenChange={(_, d) => !d.open && !deletingSchema && setDeleteSchemaTarget(null)}
+      >
+        <DialogSurface style={{ maxWidth: '440px' }}>
+          {deleteSchemaTarget && (
+            <DialogBody>
+              <DialogTitle>Eliminar la columna «{deleteSchemaTarget.label}»</DialogTitle>
+              <DialogContent>
+                <Text>
+                  La columna dejará de salir en la plantilla. Esto no se puede deshacer desde
+                  aquí; si tiene dudas, guarde antes una copia en Respaldos.
+                </Text>
+              </DialogContent>
+              <DialogActions>
+                <Button
+                  appearance="secondary"
+                  disabled={deletingSchema}
+                  onClick={() => setDeleteSchemaTarget(null)}
+                >
+                  Cancelar
+                </Button>
+                <Button
+                  appearance="primary"
+                  disabled={deletingSchema}
+                  style={{ backgroundColor: tokens.colorPaletteRedBackground3 }}
+                  onClick={async () => {
+                    setDeletingSchema(true);
+                    try {
+                      await dataAdapter.deleteSchemaColumn(deleteSchemaTarget.key);
+                      qc.invalidateQueries({ queryKey: qk.schema });
+                      qc.invalidateQueries({ queryKey: ['workers'] });
+                      qc.invalidateQueries({ queryKey: ['dashboard-summary'] });
+                      pushBanner({
+                        intent: 'success',
+                        title: 'Columna eliminada',
+                        body: `Se eliminó la columna «${deleteSchemaTarget.label}».`,
+                      });
+                      if (schemaModal?.key === deleteSchemaTarget.key) setSchemaModal(null);
+                      setDeleteSchemaTarget(null);
+                    } catch (err) {
+                      pushBanner({
+                        intent: 'error',
+                        title: 'No se pudo eliminar la columna',
+                        body: err instanceof Error ? err.message : 'No se pudo eliminar la columna.',
+                      });
+                    } finally {
+                      setDeletingSchema(false);
+                    }
+                  }}
+                >
+                  {deletingSchema ? 'Eliminando…' : 'Eliminar columna'}
+                </Button>
+              </DialogActions>
+            </DialogBody>
+          )}
+        </DialogSurface>
+      </Dialog>
 
       {/* Modal usuarios */}
       <Dialog open={Boolean(userModal)} onOpenChange={(_, d) => !d.open && setUserModal(null)}>

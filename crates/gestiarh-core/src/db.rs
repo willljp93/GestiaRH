@@ -1075,6 +1075,41 @@ pub fn run_migrations(conn: &Connection) -> RhResult<()> {
         migrate_to_v12(conn)?;
     }
 
+    // Reparación idempotente (2026-12-29): candado solo en ID, Nombre y CI
+    // en bases ya creadas, y situaciones Cert. médico / Lic. maternidad en
+    // el catálogo de Situación laboral si aún no están.
+    if has_table(conn, "schema_columns")? {
+        conn.execute(
+            "UPDATE schema_columns
+             SET locked_base = CASE WHEN key IN ('id_tarjeta', 'nombre', 'ci') THEN 1 ELSE 0 END",
+            [],
+        )?;
+    }
+    if has_table(conn, "catalogs")? {
+        for (code, label, desc, ord) in [
+            (
+                "CM",
+                "Cert. médico",
+                "Personal con certificado médico vigente",
+                100_i64,
+            ),
+            (
+                "LM",
+                "Lic. maternidad",
+                "Personal en licencia de maternidad",
+                110_i64,
+            ),
+        ] {
+            let id = format!("vin-{code}");
+            conn.execute(
+                "INSERT OR IGNORE INTO catalogs (
+                    id, catalog_key, code, label, sort_order, active, description
+                 ) VALUES (?1, 'vinculos', ?2, ?3, ?4, 1, ?5)",
+                params![id, code, label, ord, desc],
+            )?;
+        }
+    }
+
     Ok(())
 }
 
@@ -2797,6 +2832,16 @@ fn seed_default_schema_and_catalogs(conn: &Connection) -> RhResult<()> {
             "LS",
             "Licencia sin Sueldo",
             "Personal con licencia sin sueldo",
+        ),
+        (
+            "CM",
+            "Cert. médico",
+            "Personal con certificado médico vigente",
+        ),
+        (
+            "LM",
+            "Lic. maternidad",
+            "Personal en licencia de maternidad",
         ),
     ]
     .iter()

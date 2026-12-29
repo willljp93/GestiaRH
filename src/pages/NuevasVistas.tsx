@@ -42,9 +42,11 @@ import { dataAdapter, IS_TAURI_RUNTIME } from '../api/adapter';
 import {
   qk,
   useAuditQuery,
+  useCatalogsQuery,
   useDeleteReportTemplateMutation,
   useMonthsQuery,
   useReportTemplatesQuery,
+  useSchemaQuery,
   useSaveReportTemplateMutation,
   useSaveWorkerExtraProfileMutation,
   useSystemUiSettingsQuery,
@@ -52,7 +54,9 @@ import {
   useWorkersQuery,
 } from '../api/hooks';
 import type { ReportTemplate, WorkerRecord } from '../api/types';
+import { WorkerCardModal } from '../components/WorkerCardModal';
 import { useAppStore } from '../store/useAppStore';
+import { birthDateFromCi } from '../utils/ci';
 import { formatCubanCents } from '../utils/format';
 
 function useActiveWorkers() {
@@ -88,22 +92,6 @@ function useActiveWorkers() {
     isAdmin: sessionUser?.role === 'admin',
     userId: sessionUser?.id,
   };
-}
-
-export function birthDateFromCi(ci: string, override?: string): Date | null {
-  if (override) {
-    const d = new Date(`${override}T00:00:00`);
-    return Number.isNaN(d.getTime()) ? null : d;
-  }
-  if (!/^\d{11}$/.test(ci)) return null;
-  const yy = Number(ci.slice(0, 2));
-  const mm = Number(ci.slice(2, 4));
-  const dd = Number(ci.slice(4, 6));
-  const now = new Date();
-  let year = 2000 + yy;
-  if (year > now.getFullYear()) year -= 100;
-  const d = new Date(year, mm - 1, dd);
-  return d.getMonth() === mm - 1 && d.getDate() === dd ? d : null;
 }
 
 function loadLegacyJson<T>(key: string, fallback: T): T {
@@ -149,7 +137,7 @@ async function downloadPdf(
     });
     return;
   }
-  const subtitle = `${ctx.month?.label ?? 'Periodo actual'} · Emitido el ${new Date().toLocaleDateString('es-CU')}`;
+  const subtitle = `${ctx.month?.label ?? 'Mes actual'} · Emitido el ${new Date().toLocaleDateString('es-CU')}`;
   const res = await dataAdapter.generateReportPdf(
     ctx.institution,
     title,
@@ -218,6 +206,9 @@ function formatIsoDayKey(date: Date): string {
 export function CumpleanosPage() {
   const ctx = useActiveWorkers();
   const qc = useQueryClient();
+  const { data: catalogs = [] } = useCatalogsQuery();
+  const { data: schema = [] } = useSchemaQuery();
+  const [viewingWorker, setViewingWorker] = useState<WorkerRecord | null>(null);
   const { data: extraProfiles = [] } = useWorkerExtraProfilesQuery();
   const saveExtraMut = useSaveWorkerExtraProfileMutation();
   const migratedRef = useRef(false);
@@ -400,14 +391,9 @@ export function CumpleanosPage() {
           gap: 12,
         }}
       >
-        <div>
-          <Text size={600} weight="semibold" style={{ display: 'block' }}>
-            Cumpleaños
-          </Text>
-          <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
-            {MONTH_NAMES_ES[monthIdx]} de {year}. La fecha sale del carné; los avisos llegan el mismo día y 3 días antes.
-          </Text>
-        </div>
+        <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
+          {MONTH_NAMES_ES[monthIdx]} de {year} · La fecha sale del carné; los avisos llegan el mismo día y 3 días antes. Toque un nombre para ver su tarjeta.
+        </Text>
         <Button
           appearance="primary"
           icon={<DocumentPdfRegular />}
@@ -488,9 +474,25 @@ export function CumpleanosPage() {
                       </span>
                     )}
                     <div style={{ minWidth: 0 }}>
-                      <Text size={200} weight="semibold" style={{ display: 'block', overflowWrap: 'anywhere' }}>
-                        {w.nombre}
-                      </Text>
+                      <button
+                        type="button"
+                        onClick={() => setViewingWorker(w)}
+                        title={`Ver tarjeta de ${w.nombre}`}
+                        style={{
+                          display: 'block',
+                          padding: 0,
+                          border: 'none',
+                          background: 'transparent',
+                          cursor: 'pointer',
+                          textAlign: 'left',
+                          color: tokens.colorBrandForeground1,
+                          font: 'inherit',
+                        }}
+                      >
+                        <Text size={200} weight="semibold" style={{ display: 'block', overflowWrap: 'anywhere' }}>
+                          {w.nombre}
+                        </Text>
+                      </button>
                       <Text size={100} style={{ color: tokens.colorNeutralForeground3 }}>
                         {birth.getDate()}/{birth.getMonth() + 1} · {w.estamento} · {year - birth.getFullYear()} años
                       </Text>
@@ -594,9 +596,11 @@ export function CumpleanosPage() {
                         {cell.day}
                       </Text>
                       {cell.list.map(({ w, birth }) => (
-                        <div
+                        <button
                           key={w.ci || w.id}
-                          title={`${w.nombre} (${w.estamento}) — cumple ${year - birth.getFullYear()} años`}
+                          type="button"
+                          onClick={() => setViewingWorker(w)}
+                          title={`${w.nombre} (${w.estamento}) — cumple ${year - birth.getFullYear()} años. Toque para ver su tarjeta.`}
                           style={{
                             fontSize: 11,
                             lineHeight: 1.25,
@@ -604,13 +608,18 @@ export function CumpleanosPage() {
                             borderRadius: 4,
                             background: tokens.colorNeutralBackground1,
                             border: `1px solid ${tokens.colorNeutralStroke2}`,
+                            color: tokens.colorBrandForeground1,
+                            fontWeight: 600,
+                            cursor: 'pointer',
+                            textAlign: 'left',
+                            width: '100%',
                             overflow: 'hidden',
                             textOverflow: 'ellipsis',
                             whiteSpace: 'nowrap',
                           }}
                         >
                           {w.nombre.split(' ')[0]}
-                        </div>
+                        </button>
                       ))}
                     </>
                   )}
@@ -670,7 +679,22 @@ export function CumpleanosPage() {
                       flexShrink: 0,
                     }}
                   >
-                    <Text size={200}>{w.nombre}</Text>
+                    <button
+                      type="button"
+                      onClick={() => setViewingWorker(w)}
+                      title={`Ver tarjeta de ${w.nombre}`}
+                      style={{
+                        padding: 0,
+                        border: 'none',
+                        background: 'transparent',
+                        cursor: 'pointer',
+                        textAlign: 'left',
+                        color: tokens.colorBrandForeground1,
+                        font: 'inherit',
+                      }}
+                    >
+                      <Text size={200} weight="semibold">{w.nombre}</Text>
+                    </button>
                     <Input
                       size="small"
                       type="text"
@@ -693,6 +717,16 @@ export function CumpleanosPage() {
           )}
         </Card>
       )}
+
+      <WorkerCardModal
+        open={Boolean(viewingWorker)}
+        worker={viewingWorker}
+        institutionName={ctx.institution}
+        monthLabel={ctx.month?.label}
+        catalogs={catalogs}
+        schema={schema}
+        onClose={() => setViewingWorker(null)}
+      />
     </div>
   );
 }
@@ -813,7 +847,7 @@ function PdfPreviewSheet({
             marginBottom: 8,
           }}
         >
-          Periodo / emisión: {subtitle}
+          Mes / emisión: {subtitle}
         </div>
 
         {firstPageLines.length === 0 ? (
@@ -1121,19 +1155,14 @@ export function InformesPage() {
     }
   };
 
-  const subtitle = `${ctx.month?.label ?? 'Periodo actual'} · Emitido el ${new Date().toLocaleDateString('es-CU')}`;
+  const subtitle = `${ctx.month?.label ?? 'Mes actual'} · Emitido el ${new Date().toLocaleDateString('es-CU')}`;
 
   return (
     <div style={pageStyle}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 12 }}>
-        <div>
-          <Text size={600} weight="semibold" style={{ display: 'block' }}>
-            Informes
-          </Text>
-          <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
-            Documentos PDF con el nombre del centro, encabezados, tablas ordenadas, paginación y firmas.
-          </Text>
-        </div>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
+        <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
+          {ctx.month ? `Mes en uso: ${ctx.month.label}` : 'Sin meses creados'}
+        </Text>
         <Dropdown
           size="small"
           aria-label="Filtrar por área"
@@ -1159,22 +1188,27 @@ export function InformesPage() {
         </MessageBar>
       )}
 
-      {/* Lista compacta de informes */}
-      <Card style={{ padding: 0, overflow: 'hidden', flexShrink: 0 }}>
-        {REPORTS.map((r, idx) => (
-          <div
+      {/* Tarjetas de informes en dos columnas (una si la ventana es estrecha) */}
+      <div
+        style={{
+          display: 'grid',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, max(420px, calc(50% - 6px))), 1fr))',
+          gap: 12,
+          alignItems: 'stretch',
+          flexShrink: 0,
+        }}
+      >
+        {REPORTS.map((r) => (
+          <Card
             key={r.id}
             style={{
+              padding: 14,
               display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
+              flexDirection: 'column',
               gap: 12,
-              padding: '10px 16px',
-              flexWrap: 'wrap',
-              borderBottom: idx < REPORTS.length - 1 ? `1px solid ${tokens.colorNeutralStroke2}` : undefined,
             }}
           >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 220, flex: 1 }}>
+            <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12, flex: 1 }}>
               <span
                 style={{
                   width: 32,
@@ -1199,7 +1233,7 @@ export function InformesPage() {
                 </Text>
               </div>
             </div>
-            <div style={{ display: 'flex', gap: 8, flexShrink: 0 }}>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 'auto' }}>
               <Button
                 size="small"
                 icon={<EyeRegular />}
@@ -1217,9 +1251,9 @@ export function InformesPage() {
                 Descargar PDF
               </Button>
             </div>
-          </div>
+          </Card>
         ))}
-      </Card>
+      </div>
 
       {/* Bloque plegable para informe personalizado */}
       <Card style={{ padding: 0, overflow: 'visible', flexShrink: 0 }}>

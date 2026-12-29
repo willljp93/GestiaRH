@@ -2247,6 +2247,7 @@ fn migration_v5_dedups_card_ids_and_locks_base_schema() {
     assert_eq!(card1, Some(7));
     assert_eq!(card2, None);
 
+    // Candado solo en ID, Nombre y CI: Sal. Escala queda editable.
     let locked: i64 = conn
         .query_row(
             "SELECT locked_base FROM schema_columns WHERE key = 'sal_escala'",
@@ -2254,7 +2255,7 @@ fn migration_v5_dedups_card_ids_and_locks_base_schema() {
             |r| r.get(0),
         )
         .unwrap();
-    assert_eq!(locked, 1);
+    assert_eq!(locked, 0);
 
     let dup_insert = conn.execute(
         "INSERT INTO workers (id, month_id, row_order, id_tarjeta, estamento, nombre, ci, plaza, updated_at)
@@ -3795,50 +3796,52 @@ fn esquema_fijo_candado_solo_base_resto_editable() {
     let schema = get_schema(&conn).unwrap();
     assert!(!schema.iter().any(|c| c.key == "g_elec"));
     let cond = schema.iter().find(|c| c.key == "cond_laborables").unwrap();
-    assert!(cond.locked_base);
+    assert!(!cond.locked_base);
     assert_eq!(cond.field_type, FieldType::Money);
     assert_eq!(cond.excel_col.as_deref(), Some("M"));
-    // Solo Provisional R/S nacen sin candado; el resto es base protegida.
-    let unlocked: Vec<&str> = schema
+    // Candado solo en ID, Nombre y CI; el resto es editable y eliminable.
+    let locked: Vec<&str> = schema
         .iter()
-        .filter(|c| !c.locked_base)
+        .filter(|c| c.locked_base)
         .map(|c| c.key.as_str())
         .collect();
-    assert_eq!(unlocked, vec!["prov_r", "prov_s"]);
+    assert_eq!(locked, vec!["id_tarjeta", "nombre", "ci"]);
 
-    // La estructura de una base no cambia ni se elimina.
+    // Etiqueta y nota se ajustan siempre, también en una protegida.
+    let nombre = schema.iter().find(|c| c.key == "nombre").unwrap().clone();
+    let mut nombre_label = nombre.clone();
+    nombre_label.label = "Nombre completo".into();
+    nombre_label.note = "Nota ajustada".into();
+    let saved = save_schema_column(&mut conn, &admin, nombre_label).unwrap();
+    let nombre_saved = saved.iter().find(|c| c.key == "nombre").unwrap();
+    assert!(nombre_saved.locked_base);
+    assert_eq!(nombre_saved.label, "Nombre completo");
+    // Pero su estructura no cambia ni se elimina.
+    let mut nombre_retyped = nombre.clone();
+    nombre_retyped.field_type = FieldType::Money;
+    assert!(matches!(
+        save_schema_column(&mut conn, &admin, nombre_retyped),
+        Err(RhError::Conflict(_))
+    ));
+    assert!(matches!(
+        delete_schema_column(&mut conn, &admin, "nombre"),
+        Err(RhError::Conflict(_))
+    ));
+
+    // Una no protegida se renombra y ajusta presentación sin candado.
     let mut renamed = cond.clone();
-    renamed.label = "Otro nombre".into();
-    assert!(matches!(
-        save_schema_column(&mut conn, &admin, renamed),
-        Err(RhError::Conflict(_))
-    ));
-    let mut retyped = cond.clone();
-    retyped.field_type = FieldType::Text;
-    assert!(matches!(
-        save_schema_column(&mut conn, &admin, retyped),
-        Err(RhError::Conflict(_))
-    ));
-    let mut no_suma = cond.clone();
-    no_suma.sums_to_total = false;
-    assert!(matches!(
-        save_schema_column(&mut conn, &admin, no_suma),
-        Err(RhError::Conflict(_))
-    ));
-    assert!(matches!(
-        delete_schema_column(&mut conn, &admin, "cond_laborables"),
-        Err(RhError::Conflict(_))
-    ));
-
-    // La presentación de una base sí se ajusta y el candado permanece.
-    let mut presentation = cond.clone();
-    presentation.visible = !cond.visible;
-    presentation.width = cond.width + 10;
-    let saved = save_schema_column(&mut conn, &admin, presentation).unwrap();
+    renamed.label = "Cond. Lab editada".into();
+    renamed.visible = !cond.visible;
+    renamed.width = cond.width + 10;
+    let saved = save_schema_column(&mut conn, &admin, renamed).unwrap();
     let cond_saved = saved.iter().find(|c| c.key == "cond_laborables").unwrap();
-    assert!(cond_saved.locked_base);
-    assert_eq!(cond_saved.label, "Cond. Lab");
+    assert!(!cond_saved.locked_base);
+    assert_eq!(cond_saved.label, "Cond. Lab editada");
     assert_eq!(cond_saved.width, cond.width + 10);
+    // Restaurar la etiqueta para el resto de la prueba.
+    let mut restored = cond_saved.clone();
+    restored.label = "Cond. Lab".into();
+    save_schema_column(&mut conn, &admin, restored).unwrap();
 
     // Provisional R se edita completo; Provisional S se puede eliminar.
     let mut prov_r = schema.iter().find(|c| c.key == "prov_r").unwrap().clone();

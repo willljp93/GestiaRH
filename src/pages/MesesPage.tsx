@@ -9,9 +9,11 @@ import {
   DialogContent,
   DialogSurface,
   DialogTitle,
+  Dropdown,
   Field,
   Input,
   makeStyles,
+  Option,
   Text,
   tokens,
 } from '@fluentui/react-components';
@@ -40,7 +42,7 @@ const useStyles = makeStyles({
   header: {
     display: 'flex',
     alignItems: 'center',
-    justifyContent: 'space-between',
+    justifyContent: 'flex-end',
     gap: '12px',
     flexWrap: 'wrap',
   },
@@ -64,6 +66,16 @@ const useStyles = makeStyles({
     textAlign: 'center',
   },
 });
+
+const MONTH_NAMES_ES = [
+  'Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio',
+  'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre',
+];
+
+function splitPeriod(period: string): { month: number; year: string } {
+  const [y, m] = period.split('-');
+  return { month: Math.min(12, Math.max(1, Number(m) || 1)), year: y || String(new Date().getFullYear()) };
+}
 
 function nextPeriod(basePeriod?: string): string {
   const now = new Date();
@@ -92,8 +104,30 @@ export function MesesPage() {
   const [deleteTarget, setDeleteTarget] = useState<MonthRecord | null>(null);
   const [deleteConfirmText, setDeleteConfirmText] = useState('');
   const [deletePassword, setDeletePassword] = useState('');
-  const [period, setPeriod] = useState(() => nextPeriod());
+  const [selMonth, setSelMonth] = useState(() => splitPeriod(nextPeriod()).month);
+  const [selYear, setSelYear] = useState(() => splitPeriod(nextPeriod()).year);
   const [label, setLabel] = useState(() => formatPeriodLabel(nextPeriod()));
+
+  const yearNum = Number(selYear);
+  const yearValid = /^\d{4}$/.test(selYear.trim()) && yearNum >= 2000 && yearNum <= 2100;
+  // Periodo interno (no se muestra): se arma solo desde Mes y Año.
+  const period = `${selYear.trim()}-${String(selMonth).padStart(2, '0')}`;
+
+  const prepareNewMonth = (basePeriod?: string) => {
+    const next = nextPeriod(basePeriod);
+    const parts = splitPeriod(next);
+    setSelMonth(parts.month);
+    setSelYear(parts.year);
+    setLabel(formatPeriodLabel(next));
+  };
+
+  const changeMonthYear = (month: number, year: string) => {
+    setSelMonth(month);
+    setSelYear(year);
+    if (/^\d{4}$/.test(year.trim())) {
+      setLabel(formatPeriodLabel(`${year.trim()}-${String(month).padStart(2, '0')}`));
+    }
+  };
 
   const refresh = () => {
     qc.invalidateQueries({ queryKey: qk.months });
@@ -105,32 +139,21 @@ export function MesesPage() {
 
   return (
     <div className={styles.page}>
-      <div className={styles.header}>
-        <div>
-          <Text size={600} weight="semibold" style={{ display: 'block' }}>
-            Meses
-          </Text>
-          <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
-            Control mensual independiente: cree meses vacíos, copie el mes anterior, cierre o reabra periodos
-          </Text>
-        </div>
-
-        {isAdmin && (
+      {isAdmin && (
+        <div className={styles.header}>
           <Button
             appearance="primary"
             size="small"
             icon={<AddRegular />}
             onClick={() => {
-              const p = nextPeriod(months[0]?.period);
-              setPeriod(p);
-              setLabel(formatPeriodLabel(p));
+              prepareNewMonth(months[0]?.period);
               setCreateOpen(true);
             }}
           >
             Crear mes vacío
           </Button>
-        )}
-      </div>
+        </div>
+      )}
 
       {months.length === 0 ? (
         <div className={styles.emptyCard}>
@@ -155,7 +178,7 @@ export function MesesPage() {
                       {m.label}
                     </Text>
                     <Text size={200} style={{ display: 'block', color: tokens.colorNeutralForeground3 }}>
-                      Periodo {m.period} · {m.closed ? 'Cerrado' : 'Abierto'}
+                      {m.closed ? 'Cerrado (solo lectura)' : 'Abierto para trabajar'}
                     </Text>
                   </div>
                   {isActive && (
@@ -185,10 +208,8 @@ export function MesesPage() {
                         appearance="outline"
                         icon={<CopyRegular />}
                         onClick={() => {
-                          const p = nextPeriod(m.period);
                           setCopySource(m);
-                          setPeriod(p);
-                          setLabel(formatPeriodLabel(p));
+                          prepareNewMonth(m.period);
                         }}
                       >
                         Copiar a nuevo mes
@@ -257,20 +278,45 @@ export function MesesPage() {
               {copySource ? `Copiar ${copySource.label} a nuevo mes` : 'Crear mes vacío'}
             </DialogTitle>
             <DialogContent style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-              <Field label="Periodo (YYYY-MM)">
-                <Input
-                  value={period}
-                  onChange={(_, d) => {
-                    setPeriod(d.value);
-                    if (/^\d{4}-\d{2}$/.test(d.value)) {
-                      setLabel(formatPeriodLabel(d.value));
+              <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
+                {copySource
+                  ? `Se copiarán los trabajadores de ${copySource.label} al mes nuevo que elija.`
+                  : 'El mes nuevo empieza vacío, listo para cargar trabajadores o importar un archivo.'}
+              </Text>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 110px', gap: '10px' }}>
+                <Field label="Mes">
+                  <Dropdown
+                    value={MONTH_NAMES_ES[selMonth - 1]}
+                    selectedOptions={[String(selMonth)]}
+                    onOptionSelect={(_, d) =>
+                      d.optionValue && changeMonthYear(Number(d.optionValue), selYear)
                     }
-                  }}
-                  placeholder="2025-04"
-                  className="mono-num"
-                />
-              </Field>
-              <Field label="Etiqueta visible">
+                  >
+                    {MONTH_NAMES_ES.map((name, idx) => (
+                      <Option key={name} value={String(idx + 1)}>
+                        {name}
+                      </Option>
+                    ))}
+                  </Dropdown>
+                </Field>
+                <Field
+                  label="Año"
+                  validationState={yearValid ? 'none' : 'error'}
+                  validationMessage={yearValid ? undefined : 'Escriba un año de 4 números.'}
+                >
+                  <Input
+                    value={selYear}
+                    inputMode="numeric"
+                    maxLength={4}
+                    onChange={(_, d) =>
+                      changeMonthYear(selMonth, d.value.replace(/[^0-9]/g, '').slice(0, 4))
+                    }
+                    placeholder={String(new Date().getFullYear())}
+                    className="mono-num"
+                  />
+                </Field>
+              </div>
+              <Field label="Nombre que se verá en las listas" hint="Se arma solo con el mes y el año; puede cambiarlo.">
                 <Input value={label} onChange={(_, d) => setLabel(d.value)} placeholder="Abril 2025" />
               </Field>
             </DialogContent>
@@ -286,6 +332,7 @@ export function MesesPage() {
               </Button>
               <Button
                 appearance="primary"
+                disabled={!yearValid || !label.trim()}
                 onClick={async () => {
                   try {
                     const created = copySource
@@ -296,7 +343,7 @@ export function MesesPage() {
                     pushBanner({
                       intent: 'success',
                       title: copySource ? 'Mes copiado correctamente' : 'Mes vacío creado',
-                      body: `${created.label} (${created.period}) listo para trabajar.`,
+                      body: `${created.label} quedó listo para trabajar.`,
                     });
                     setCreateOpen(false);
                     setCopySource(null);
@@ -331,7 +378,7 @@ export function MesesPage() {
             <DialogTitle>Eliminar mes {deleteTarget?.label}</DialogTitle>
             <DialogContent style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
               <Text size={200}>
-                Se guardará una copia de seguridad completa antes de eliminar los registros de {deleteTarget?.period}.
+                Se guardará una copia de seguridad completa antes de eliminar los registros de {deleteTarget?.label}.
               </Text>
               {deleteTarget?.closed ? (
                 <Text size={200} style={{ color: tokens.colorPaletteRedForeground1 }}>

@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { Fragment, memo, useCallback, useMemo, useRef, useState } from 'react';
 import {
   flexRender,
   type SortingState,
@@ -9,6 +9,7 @@ import {
   getSortedRowModel,
   useLegacyTable,
   type LegacyColumnDef,
+  type LegacyRow,
 } from '@tanstack/react-table/legacy';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import {
@@ -50,6 +51,7 @@ import {
   TextAlignRightRegular,
 } from '@fluentui/react-icons';
 import { DEFAULT_TABLE_STYLE, useAppStore, type CargoDisplayMode, type ColumnAlign } from '../../store/useAppStore';
+import { SegmentedControl } from '../SegmentedControl';
 
 export type DataColumnDef<T extends { id: string }> = LegacyColumnDef<T, unknown>;
 
@@ -112,6 +114,8 @@ export interface DataTableProps<T extends { id: string }> {
   pinnedColumnIds?: string[];
   onTogglePinColumn?: (colId: string) => void;
   inlineFilterControls?: React.ReactNode;
+  /** Barra de filtros y acciones en una sola fila (sin saltar de línea). */
+  singleRowToolbar?: boolean;
   footerTotalLabel?: string;
   footerTotalValue?: string;
   emptyTitle?: string;
@@ -232,10 +236,11 @@ const useStyles = makeStyles({
   groupRow: {
     display: 'flex',
     alignItems: 'center',
-    justifyContent: 'space-between',
+    justifyContent: 'flex-start',
     gap: '12px',
-    padding: '0 12px',
-    backgroundColor: tokens.colorSubtleBackgroundSelected,
+    padding: 0,
+    '--dt-group-bg': tokens.colorSubtleBackgroundSelected,
+    backgroundColor: 'var(--dt-group-bg)',
     borderBottomWidth: '1px',
     borderBottomStyle: 'solid',
     borderBottomColor: tokens.colorNeutralStroke2,
@@ -246,6 +251,7 @@ const useStyles = makeStyles({
     minWidth: '100%',
     boxSizing: 'border-box',
     ':hover': {
+      '--dt-group-bg': tokens.colorSubtleBackgroundHover,
       backgroundColor: tokens.colorSubtleBackgroundHover,
     },
   },
@@ -255,20 +261,33 @@ const useStyles = makeStyles({
     borderBottomWidth: '1px',
     borderBottomStyle: 'solid',
     borderBottomColor: tokens.colorNeutralStroke3,
-    backgroundColor: tokens.colorNeutralBackground1,
+    '--dt-row-bg': tokens.colorNeutralBackground1,
+    backgroundColor: 'var(--dt-row-bg)',
     fontSize: '12.5px',
     minWidth: '100%',
     boxSizing: 'border-box',
     ':hover': {
-      backgroundColor: tokens.colorNeutralBackground1Hover,
+      // Acento claro y opaco: también tiñe columnas fijadas (usan la misma variable).
+      '--dt-row-bg': `color-mix(in srgb, ${tokens.colorBrandBackground2} 62%, ${tokens.colorNeutralBackground1})`,
+      backgroundColor: `color-mix(in srgb, ${tokens.colorBrandBackground2} 62%, ${tokens.colorNeutralBackground1})`,
     },
   },
   zebraRow: {
-    backgroundColor: tokens.colorNeutralBackground2,
+    '--dt-row-bg': tokens.colorNeutralBackground2,
+    backgroundColor: 'var(--dt-row-bg)',
   },
   mutedRow: {
-    backgroundColor: tokens.colorNeutralBackground3,
+    '--dt-row-bg': tokens.colorNeutralBackground3,
+    backgroundColor: 'var(--dt-row-bg)',
     color: tokens.colorNeutralForeground3,
+  },
+  selectedRow: {
+    '--dt-row-bg': tokens.colorBrandBackground2,
+    backgroundColor: 'var(--dt-row-bg)',
+    ':hover': {
+      '--dt-row-bg': tokens.colorBrandBackground2Hover,
+      backgroundColor: tokens.colorBrandBackground2Hover,
+    },
   },
   cell: {
     display: 'flex',
@@ -288,12 +307,12 @@ const useStyles = makeStyles({
     position: 'sticky',
     right: 0,
     marginLeft: 'auto',
-    backgroundColor: tokens.colorNeutralBackground1,
+    backgroundColor: 'var(--dt-row-bg)',
     display: 'flex',
     alignItems: 'center',
     justifyContent: 'flex-end',
     gap: '2px',
-    padding: '0 14px 0 8px',
+    padding: '0 8px',
     flexShrink: 0,
     borderLeftWidth: '1px',
     borderLeftStyle: 'solid',
@@ -339,11 +358,6 @@ const useStyles = makeStyles({
     gap: '6px',
     padding: '2px 0',
   },
-  alignBtns: {
-    display: 'flex',
-    alignItems: 'center',
-    gap: '2px',
-  },
 });
 
 function contrastTextForHex(hex: string): string | undefined {
@@ -364,6 +378,216 @@ function contrastTextForHex(hex: string): string | undefined {
 type VirtualItem<T> =
   | { kind: 'group'; summary: DataTableGroupSummary; rowIds: string[] }
   | { kind: 'row'; rowId: string; data: T; zebraIdx: number };
+
+function getColumnWidth(
+  columnWidths: Record<string, number>,
+  colId: string,
+  defaultWidth = 130,
+  minWidth = 0
+): number {
+  // El ancho guardado manda hasta el mínimo de la columna (bajo, para poder estrechar).
+  const floor = minWidth > 0 ? minWidth : 40;
+  return Math.max(columnWidths[colId] ?? defaultWidth, floor);
+}
+
+interface DataRowProps<T extends { id: string }> {
+  data: T;
+  rowObj: LegacyRow<T>;
+  size: number;
+  start: number;
+  isSelected: boolean;
+  muted: boolean;
+  zebra: boolean;
+  enableSelection: boolean;
+  hasPinned: boolean;
+  pinnedOffsets: Map<string, number>;
+  lastPinnedColId: string | null;
+  columnAligns: Record<string, ColumnAlign>;
+  columnWidths: Record<string, number>;
+  hasActionsColumn: boolean;
+  actionsColWidth: number;
+  canEdit: boolean;
+  hasView: boolean;
+  hasEdit: boolean;
+  hasCopy: boolean;
+  hasDelete: boolean;
+  rowClass: string;
+  zebraClass: string;
+  mutedClass: string;
+  selectedClass: string;
+  cellClass: string;
+  actionsClass: string;
+  onToggleSelection: (id: string) => void;
+  onView: (row: T) => void;
+  onEdit: (row: T) => void;
+  onCopy: (row: T) => void;
+  onDelete: (row: T) => void;
+}
+
+function DataRowInner<T extends { id: string }>({
+  data,
+  rowObj,
+  size,
+  start,
+  isSelected,
+  muted,
+  zebra,
+  enableSelection,
+  hasPinned,
+  pinnedOffsets,
+  lastPinnedColId,
+  columnAligns,
+  columnWidths,
+  hasActionsColumn,
+  actionsColWidth,
+  canEdit,
+  hasView,
+  hasEdit,
+  hasCopy,
+  hasDelete,
+  rowClass,
+  zebraClass,
+  mutedClass,
+  selectedClass,
+  cellClass,
+  actionsClass,
+  onToggleSelection,
+  onView,
+  onEdit,
+  onCopy,
+  onDelete,
+}: DataRowProps<T>) {
+  const rowClasses = [
+    rowClass,
+    zebra ? zebraClass : '',
+    muted ? mutedClass : '',
+    isSelected ? selectedClass : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+  const iconBtnStyle = { minWidth: '28px', width: '28px', padding: 0 } as const;
+  return (
+    <div
+      className={rowClasses}
+      style={{
+        position: 'absolute',
+        top: 0,
+        left: 0,
+        width: '100%',
+        height: `${size}px`,
+        transform: `translateY(${start}px)`,
+      }}
+    >
+      {enableSelection && (
+        <div
+          className={cellClass}
+          style={{
+            width: 38,
+            justifyContent: 'center',
+            position: hasPinned ? 'sticky' : 'relative',
+            left: hasPinned ? 0 : undefined,
+            zIndex: hasPinned ? 3 : undefined,
+            backgroundColor: hasPinned ? 'var(--dt-row-bg)' : undefined,
+          }}
+        >
+          <Checkbox
+            checked={isSelected}
+            onChange={() => onToggleSelection(data.id)}
+            aria-label="Seleccionar fila"
+          />
+        </div>
+      )}
+      {rowObj.getVisibleCells().map((cell) => {
+        const colId = cell.column.id;
+        const meta = cell.column.columnDef.meta as DataTableColumnMeta | undefined;
+        const width = getColumnWidth(columnWidths, colId, meta?.defaultWidth ?? 130, meta?.minWidth ?? 0);
+        const align = columnAligns[colId] ?? meta?.align ?? 'left';
+        const pinLeft = pinnedOffsets.get(colId);
+        const isPinned = pinLeft !== undefined;
+        const isLastPinned = lastPinnedColId === colId;
+        return (
+          <div
+            key={cell.id}
+            data-col-id={colId}
+            className={cellClass}
+            style={{
+              width,
+              flexGrow: !isPinned && (meta?.isName || meta?.isCargo) ? 1 : 0,
+              justifyContent:
+                align === 'right' ? 'flex-end' : align === 'center' ? 'center' : 'flex-start',
+              position: isPinned ? 'sticky' : 'relative',
+              left: isPinned ? pinLeft : undefined,
+              zIndex: isPinned ? 3 : undefined,
+              backgroundColor: isPinned ? 'var(--dt-row-bg)' : undefined,
+              boxShadow: isLastPinned ? '2px 0 6px -2px rgba(0,0,0,0.16)' : undefined,
+            }}
+          >
+            {flexRender(cell.column.columnDef.cell, cell.getContext())}
+          </div>
+        );
+      })}
+      {hasActionsColumn && (
+        <div className={actionsClass} style={{ width: actionsColWidth, zIndex: 4 }}>
+          {hasView && (
+            <Tooltip content="Ver tarjeta" relationship="label">
+              <Button
+                size="small"
+                appearance="subtle"
+                icon={<EyeRegular fontSize={18} />}
+                onClick={() => onView(data)}
+                aria-label="Ver tarjeta"
+                style={iconBtnStyle}
+              />
+            </Tooltip>
+          )}
+          {hasEdit && canEdit && (
+            <Tooltip content="Editar" relationship="label">
+              <Button
+                size="small"
+                appearance="subtle"
+                icon={<EditRegular fontSize={18} />}
+                onClick={() => onEdit(data)}
+                aria-label="Editar"
+                style={iconBtnStyle}
+              />
+            </Tooltip>
+          )}
+          {hasCopy && canEdit && (
+            <Tooltip content="Duplicar" relationship="label">
+              <Button
+                size="small"
+                appearance="subtle"
+                icon={<CopyRegular fontSize={18} />}
+                onClick={() => onCopy(data)}
+                aria-label="Duplicar"
+                style={iconBtnStyle}
+              />
+            </Tooltip>
+          )}
+          {hasDelete && canEdit && (
+            <Tooltip content="Eliminar" relationship="label">
+              <Button
+                size="small"
+                appearance="subtle"
+                icon={
+                  <DeleteRegular
+                    fontSize={18}
+                    style={{ color: tokens.colorPaletteRedForeground1 }}
+                  />
+                }
+                onClick={() => onDelete(data)}
+                aria-label="Eliminar"
+                style={iconBtnStyle}
+              />
+            </Tooltip>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+const DataRow = memo(DataRowInner) as typeof DataRowInner;
 
 export function DataTable<T extends { id: string }>({
   rows,
@@ -404,6 +628,7 @@ export function DataTable<T extends { id: string }>({
   pinnedColumnIds,
   onTogglePinColumn,
   inlineFilterControls,
+  singleRowToolbar = false,
   footerTotalLabel = 'Total general',
   footerTotalValue,
   emptyTitle = 'Sin registros para mostrar',
@@ -505,10 +730,15 @@ export function DataTable<T extends { id: string }>({
     count: flatItems.length,
     getScrollElement: () => scrollRef.current,
     estimateSize: (index) => (flatItems[index]?.kind === 'group' ? 32 : rowHeight),
-    overscan: 12,
+    overscan: 28,
   });
 
-  const actionsColWidth = onViewRow ? 156 : 128;
+  const actionsCount =
+    (onViewRow ? 1 : 0) +
+    (canEdit ? (onEditRow ? 1 : 0) + (onCopyRow ? 1 : 0) + (onDeleteRow ? 1 : 0) : 0);
+  // Justo para los iconos visibles: 28 px cada uno, 2 px de separación y 8+8 de aire.
+  const actionsColWidth =
+    actionsCount > 0 ? Math.max(64, actionsCount * 28 + (actionsCount - 1) * 2 + 16) : 64;
   const hasActionsColumn = Boolean(onViewRow || onEditRow || onCopyRow || onDeleteRow);
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
   const hasFullFilteredList =
@@ -557,13 +787,31 @@ export function DataTable<T extends { id: string }>({
     else onSelectionChange([...selectedIds, id]);
   };
 
-  const startResize = (e: React.MouseEvent, colId: string, startWidth: number) => {
+  // Manejadores estables para que las filas memorizadas no se repinten por identidad.
+  const rowHandlersRef = useRef({ onViewRow, onEditRow, onCopyRow, onDeleteRow, toggleRowSelection });
+  rowHandlersRef.current = { onViewRow, onEditRow, onCopyRow, onDeleteRow, toggleRowSelection };
+  const stableToggleSelection = useCallback(
+    (id: string) => rowHandlersRef.current.toggleRowSelection(id),
+    []
+  );
+  const stableViewRow = useCallback((row: T) => rowHandlersRef.current.onViewRow?.(row), []);
+  const stableEditRow = useCallback((row: T) => rowHandlersRef.current.onEditRow?.(row), []);
+  const stableCopyRow = useCallback((row: T) => rowHandlersRef.current.onCopyRow?.(row), []);
+  const stableDeleteRow = useCallback((row: T) => rowHandlersRef.current.onDeleteRow?.(row), []);
+
+  const startResize = (
+    e: React.MouseEvent,
+    colId: string,
+    startWidth: number,
+    minWidth = 40
+  ) => {
     e.preventDefault();
     e.stopPropagation();
     const startX = e.clientX;
+    const floor = minWidth > 0 ? minWidth : 40;
     const onMove = (ev: MouseEvent) => {
       const delta = ev.clientX - startX;
-      const next = Math.max(58, Math.round(startWidth + delta));
+      const next = Math.max(floor, Math.round(startWidth + delta));
       onResizeColumn?.(colId, next);
     };
     const onUp = () => {
@@ -582,32 +830,44 @@ export function DataTable<T extends { id: string }>({
     const meta = col?.meta as DataTableColumnMeta | undefined;
     const accessorKey = col && 'accessorKey' in col ? String(col.accessorKey) : colId;
     const texts: string[] = [];
+    // Texto tal como se ve (celdas visibles) y, si existe, el valor completo de la fila.
+    if (scrollRef.current) {
+      const escaped = CSS.escape ? CSS.escape(colId) : colId;
+      scrollRef.current
+        .querySelectorAll<HTMLElement>(`[data-col-id="${escaped}"]`)
+        .forEach((n) => {
+          const t = n.textContent?.trim();
+          if (t) texts.push(t);
+        });
+    }
     for (const row of filteredRows) {
       const raw = (row as Record<string, unknown>)[accessorKey];
       if (raw !== null && raw !== undefined && String(raw).trim()) texts.push(String(raw).trim());
     }
-    if (texts.length === 0 && scrollRef.current) {
-      const escaped = CSS.escape ? CSS.escape(colId) : colId;
-      scrollRef.current.querySelectorAll<HTMLElement>(`[data-col-id="${escaped}"]`).forEach((n) => {
-        const t = n.textContent?.trim();
-        if (t) texts.push(t);
-      });
-    }
     const canvas = document.createElement('canvas');
     const ctx = canvas.getContext('2d');
-    const font = '12.5px "Segoe UI Variable", "Segoe UI", system-ui, sans-serif';
-    const measure = (t: string) => {
-      if (ctx) { ctx.font = font; return ctx.measureText(t).width; }
-      return t.length * 7.5;
+    const measure = (t: string, font: string) => {
+      if (ctx) {
+        ctx.font = font;
+        return ctx.measureText(t).width;
+      }
+      return t.length * 7.2;
     };
-    const avg = texts.length ? texts.reduce((sum, t) => sum + measure(t), 0) / texts.length : 90;
-    const headerW = measure(meta?.label ?? colId) + 24;
-    const computed = Math.round(Math.max(avg + 28, Math.min(headerW, 220)));
-    onResizeColumn(colId, Math.min(420, Math.max(72, computed)));
+    const cellFont = '12.5px "Segoe UI Variable", "Segoe UI", system-ui, sans-serif';
+    const headerFont = `600 ${tableStyle.headerFontSize}px "Segoe UI Variable", "Segoe UI", system-ui, sans-serif`;
+    // Percentil 95: ajustado sin que un valor raro dispare el ancho; tope razonable.
+    const widths = texts.map((t) => measure(t, cellFont)).sort((a, b) => a - b);
+    const contentW = widths.length
+      ? widths[Math.min(widths.length - 1, Math.floor(widths.length * 0.95))]
+      : 64;
+    const headerW = measure(meta?.label ?? colId, headerFont) + 26; // aire + flecha de orden
+    const computed = Math.round(Math.max(contentW + 18, headerW));
+    const floor = meta?.minWidth && meta.minWidth > 0 ? meta.minWidth : 44;
+    onResizeColumn(colId, Math.min(340, Math.max(floor, computed)));
   };
 
   const getColWidth = (colId: string, defaultWidth = 130, minWidth = 0) =>
-    Math.max(columnWidths[colId] ?? defaultWidth, minWidth);
+    getColumnWidth(columnWidths, colId, defaultWidth, minWidth);
 
   const pinnedOffsets = useMemo(() => {
     const map = new Map<string, number>();
@@ -657,8 +917,14 @@ export function DataTable<T extends { id: string }>({
   return (
     <div className={styles.root} style={maxHeight ? { flex: '0 0 auto' } : undefined}>
       {/* Barra superior: agrupación/filtros izquierda, acciones + tuerquita alineada derecha */}
-      <div className={styles.topBar}>
-        <div className={styles.leftControls}>
+      <div
+        className={styles.topBar}
+        style={singleRowToolbar ? { flexWrap: 'nowrap' } : undefined}
+      >
+        <div
+          className={styles.leftControls}
+          style={singleRowToolbar ? { flexWrap: 'nowrap', minWidth: 0 } : undefined}
+        >
           {groupByOptions && onGroupByChange && (
             <Dropdown
               size="small"
@@ -666,7 +932,15 @@ export function DataTable<T extends { id: string }>({
               value={groupByOptions.find((o) => o.value === groupBy)?.label ?? 'Sin agrupar'}
               selectedOptions={[groupBy]}
               onOptionSelect={(_, d) => d.optionValue && onGroupByChange(d.optionValue)}
-              style={{ minWidth: '175px' }}
+              style={{
+                width: `${Math.round(
+                  (groupByOptions.find((o) => o.value === groupBy)?.label ?? 'Sin agrupar').length * 6.6 + 40
+                )}px`,
+                minWidth: `${Math.round(
+                  (groupByOptions.find((o) => o.value === groupBy)?.label ?? 'Sin agrupar').length * 6.6 + 40
+                )}px`,
+                flexShrink: 0,
+              }}
             >
               {groupByOptions.map((opt) => (
                 <Option key={opt.value} value={opt.value}>
@@ -692,7 +966,10 @@ export function DataTable<T extends { id: string }>({
           {inlineFilterControls}
         </div>
 
-        <div className={styles.rightControls}>
+        <div
+          className={styles.rightControls}
+          style={singleRowToolbar ? { flexWrap: 'nowrap', flexShrink: 0 } : undefined}
+        >
           {topActions}
           {showSettingsGear && (
             <>
@@ -708,13 +985,20 @@ export function DataTable<T extends { id: string }>({
                   {settingsPopoverExtra}
                   {cargoMode && onCargoModeChange && (
                     <>
-                      <Text weight="semibold" size={200} style={{ color: tokens.colorNeutralForeground3 }}>
-                        Visualización del campo Cargo
-                      </Text>
-                      <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' }} role="radiogroup" aria-label="Visualización del campo Cargo">
-                        {([['column','Columna propia'],['under-name','Bajo el nombre'],['hidden','Oculto']] as Array<[CargoDisplayMode,string]>).map(([v,label]) => (
-                          <Button key={v} size="small" appearance={cargoMode === v ? 'primary' : 'outline'} onClick={() => onCargoModeChange(v)}>{label}</Button>
-                        ))}
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', flexWrap: 'wrap' }}>
+                        <Text weight="semibold" size={200} style={{ color: tokens.colorNeutralForeground3 }}>
+                          Visualización del campo Cargo
+                        </Text>
+                        <SegmentedControl
+                          ariaLabel="Visualización del campo Cargo"
+                          options={[
+                            { value: 'column', label: 'Columna propia' },
+                            { value: 'under-name', label: 'Bajo el nombre' },
+                            { value: 'hidden', label: 'Oculto' },
+                          ]}
+                          value={cargoMode}
+                          onChange={(v) => onCargoModeChange(v as CargoDisplayMode)}
+                        />
                       </div>
                       <Divider />
                     </>
@@ -724,55 +1008,132 @@ export function DataTable<T extends { id: string }>({
                       <Text weight="semibold" size={300}>
                         Columnas y alineación
                       </Text>
-                      <div style={{ display: 'grid', gridTemplateColumns: '56px 1fr 44px 108px', gap: '8px', fontSize: '12px', fontWeight: 600, color: tokens.colorNeutralForeground3, padding: '0 4px' }}>
-                        <span>Mostrar</span><span>Columna</span><span>Fijar</span><span>Alineación</span>
-                      </div>
-                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '2px 24px' }}>
-                      {columns.map((col) => {
-                        const colId = col.id ?? ('accessorKey' in col ? String(col.accessorKey) : '');
-                        const meta = col.meta as DataTableColumnMeta | undefined;
-                        const label = meta?.label ?? colId;
-                        const visible = !hiddenSet.has(colId);
-                        const align = columnAligns[colId] ?? meta?.align ?? 'left';
-                        return (
-                          <div key={colId} style={{ display: 'grid', gridTemplateColumns: '56px 1fr 44px 108px', alignItems: 'center', gap: '8px', padding: '2px 4px' }}>
-                            <Checkbox
-                              checked={visible}
-                              aria-label={`Mostrar columna ${label}`}
-                              onChange={() => onToggleColumn(colId)}
-                            />
-                            <span style={{ fontSize: '13px' }}>{label}</span>
-                            <Tooltip content={pinnedColumnIds?.includes(colId) ? 'Quitar tachuela' : 'Fijar con tachuela al desplazar a la derecha'} relationship="label">
-                              <Button size="small" appearance={pinnedColumnIds?.includes(colId) ? 'primary' : 'subtle'} icon={<PinRegular />} aria-label={`Fijar columna ${label}`} aria-pressed={Boolean(pinnedColumnIds?.includes(colId))} onClick={() => onTogglePinColumn?.(colId)} />
-                            </Tooltip>
-                            {onChangeColumnAlign && (
-                              <div className={styles.alignBtns}>
-                                <Button
-                                  size="small"
-                                  appearance={align === 'left' ? 'secondary' : 'subtle'}
-                                  icon={<TextAlignLeftRegular />}
-                                  onClick={() => onChangeColumnAlign(colId, 'left')}
-                                  aria-label="Alinear izquierda"
-                                />
-                                <Button
-                                  size="small"
-                                  appearance={align === 'center' ? 'secondary' : 'subtle'}
-                                  icon={<TextAlignCenterRegular />}
-                                  onClick={() => onChangeColumnAlign(colId, 'center')}
-                                  aria-label="Centrar"
-                                />
-                                <Button
-                                  size="small"
-                                  appearance={align === 'right' ? 'secondary' : 'subtle'}
-                                  icon={<TextAlignRightRegular />}
-                                  onClick={() => onChangeColumnAlign(colId, 'right')}
-                                  aria-label="Alinear derecha"
-                                />
-                              </div>
+                      <div style={{ display: 'flex', alignItems: 'stretch', gap: '16px' }}>
+                        {[
+                          columns.slice(0, Math.ceil(columns.length / 2)),
+                          columns.slice(Math.ceil(columns.length / 2)),
+                        ].map((half, halfIdx) => (
+                          <Fragment key={halfIdx}>
+                            {halfIdx > 0 && (
+                              <div
+                                aria-hidden="true"
+                                style={{
+                                  width: '2px',
+                                  borderRadius: '2px',
+                                  backgroundColor: tokens.colorNeutralStroke1,
+                                  flexShrink: 0,
+                                }}
+                              />
                             )}
-                          </div>
-                        );
-                      })}
+                            <div
+                              style={{ flex: '1 1 0', minWidth: 0, display: 'flex', flexDirection: 'column', gap: '2px' }}
+                            >
+                              <div
+                                style={{
+                                  display: 'grid',
+                                  gridTemplateColumns: '52px minmax(0, 1fr) 40px auto',
+                                  gap: '8px',
+                                  fontSize: '12px',
+                                  fontWeight: 600,
+                                  color: tokens.colorNeutralForeground3,
+                                  padding: '0 4px',
+                                }}
+                              >
+                                <span>Mostrar</span>
+                                <span>Columna</span>
+                                <span>Fijar</span>
+                                <span>Alineación</span>
+                              </div>
+                              {half.map((col) => {
+                                const colId =
+                                  col.id ?? ('accessorKey' in col ? String(col.accessorKey) : '');
+                                const meta = col.meta as DataTableColumnMeta | undefined;
+                                const label = meta?.label ?? colId;
+                                const visible = !hiddenSet.has(colId);
+                                const align = columnAligns[colId] ?? meta?.align ?? 'left';
+                                const pinned = Boolean(pinnedColumnIds?.includes(colId));
+                                return (
+                                  <div
+                                    key={colId}
+                                    style={{
+                                      display: 'grid',
+                                      gridTemplateColumns: '52px minmax(0, 1fr) 40px auto',
+                                      alignItems: 'center',
+                                      gap: '8px',
+                                      padding: '2px 4px',
+                                    }}
+                                  >
+                                    <Checkbox
+                                      checked={visible}
+                                      aria-label={`Mostrar columna ${label}`}
+                                      onChange={() => onToggleColumn(colId)}
+                                    />
+                                    <span
+                                      title={label}
+                                      style={{
+                                        fontSize: '13px',
+                                        overflow: 'hidden',
+                                        textOverflow: 'ellipsis',
+                                        whiteSpace: 'nowrap',
+                                      }}
+                                    >
+                                      {label}
+                                    </span>
+                                    <Tooltip
+                                      content={
+                                        pinned
+                                          ? 'Quitar tachuela'
+                                          : 'Fijar con tachuela al desplazar a la derecha'
+                                      }
+                                      relationship="label"
+                                    >
+                                      <Button
+                                        size="small"
+                                        appearance={pinned ? 'primary' : 'subtle'}
+                                        icon={<PinRegular />}
+                                        aria-label={`Fijar columna ${label}`}
+                                        aria-pressed={pinned}
+                                        onClick={() => onTogglePinColumn?.(colId)}
+                                        style={{ minWidth: '28px', width: '28px', padding: 0 }}
+                                      />
+                                    </Tooltip>
+                                    {onChangeColumnAlign ? (
+                                      <SegmentedControl
+                                        ariaLabel={`Alineación de ${label}`}
+                                        options={[
+                                          {
+                                            value: 'left',
+                                            label: <TextAlignLeftRegular />,
+                                            tooltip: 'Izquierda',
+                                            ariaLabel: 'Izquierda',
+                                          },
+                                          {
+                                            value: 'center',
+                                            label: <TextAlignCenterRegular />,
+                                            tooltip: 'Centro',
+                                            ariaLabel: 'Centro',
+                                          },
+                                          {
+                                            value: 'right',
+                                            label: <TextAlignRightRegular />,
+                                            tooltip: 'Derecha',
+                                            ariaLabel: 'Derecha',
+                                          },
+                                        ]}
+                                        value={align}
+                                        onChange={(v) =>
+                                          onChangeColumnAlign(colId, v as ColumnAlign)
+                                        }
+                                      />
+                                    ) : (
+                                      <span />
+                                    )}
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </Fragment>
+                        ))}
                       </div>
                     </>
                   )}
@@ -899,7 +1260,7 @@ export function DataTable<T extends { id: string }>({
                     {onResizeColumn && (
                       <div
                         className={styles.resizer}
-                        onMouseDown={(e) => startResize(e, colId, width)}
+                        onMouseDown={(e) => startResize(e, colId, width, meta?.minWidth ?? 40)}
                         onDoubleClick={(e) => autoFitColumn(e, colId)}
                         title="Arrastrar para ajustar o doble clic para autoajustar"
                       />
@@ -925,8 +1286,9 @@ export function DataTable<T extends { id: string }>({
                   borderLeftStyle: 'solid',
                   borderLeftColor: tokens.colorNeutralStroke2,
                   borderRightWidth: 0,
-                  justifyContent: 'flex-end',
-                  paddingRight: '14px',
+                  justifyContent: 'center',
+                  paddingRight: '8px',
+                  paddingLeft: '8px',
                   zIndex: 8,
                 }}
               >
@@ -983,11 +1345,20 @@ export function DataTable<T extends { id: string }>({
                       <span
                         style={{
                           position: 'sticky',
-                          left: 8,
+                          left: 0,
+                          zIndex: 2,
                           display: 'inline-flex',
                           alignItems: 'center',
                           gap: '6px',
                           whiteSpace: 'nowrap',
+                          minWidth: 0,
+                          maxWidth: 'min(760px, 72vw)',
+                          overflow: 'hidden',
+                          paddingLeft: '12px',
+                          paddingRight: '8px',
+                          marginRight: 'auto',
+                          backgroundColor: 'var(--dt-group-bg)',
+                          boxShadow: '2px 0 6px -2px rgba(0,0,0,0.14)',
                         }}
                       >
                         {enableSelection && (
@@ -999,16 +1370,46 @@ export function DataTable<T extends { id: string }>({
                             />
                           </span>
                         )}
-                        {collapsed ? <ChevronRightRegular /> : <ChevronDownRegular />}
-                        <span>{entry.summary.label}</span>
-                        <span style={{ color: tokens.colorNeutralForeground3, fontWeight: 400 }}>
+                        {collapsed ? (
+                          <ChevronRightRegular style={{ flexShrink: 0 }} />
+                        ) : (
+                          <ChevronDownRegular style={{ flexShrink: 0 }} />
+                        )}
+                        <span
+                          style={{
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
+                          {entry.summary.label}
+                        </span>
+                        <span
+                          style={{
+                            color: tokens.colorNeutralForeground3,
+                            fontWeight: 400,
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
                           · {entry.summary.detailText}
                         </span>
                       </span>
                       {entry.summary.totalText && (
                         <span
                           className="tabular-nums"
-                          style={{ position: 'sticky', right: 12, whiteSpace: 'nowrap' }}
+                          style={{
+                            position: 'sticky',
+                            right: 0,
+                            zIndex: 2,
+                            whiteSpace: 'nowrap',
+                            flexShrink: 0,
+                            paddingLeft: '10px',
+                            paddingRight: '12px',
+                            backgroundColor: 'var(--dt-group-bg)',
+                            boxShadow: '-2px 0 6px -2px rgba(0,0,0,0.14)',
+                          }}
                         >
                           {entry.summary.totalText}
                         </span>
@@ -1022,137 +1423,41 @@ export function DataTable<T extends { id: string }>({
                 const isSelected = selectedSet.has(entry.data.id);
                 const muted = Boolean(isRowMuted?.(entry.data));
                 const zebra = zebraRows && !muted && !isSelected && entry.zebraIdx % 2 === 1;
-
-                const rowClasses = [
-                  styles.dataRow,
-                  zebra ? styles.zebraRow : '',
-                  muted ? styles.mutedRow : '',
-                ]
-                  .filter(Boolean)
-                  .join(' ');
-
-                const actionsBg = isSelected
-                  ? tokens.colorBrandBackground2
-                  : muted
-                    ? tokens.colorNeutralBackground3
-                    : zebra
-                      ? tokens.colorNeutralBackground2
-                      : tokens.colorNeutralBackground1;
-
                 return (
-                  <div
+                  <DataRow
                     key={entry.data.id}
-                    className={rowClasses}
-                    style={{
-                      position: 'absolute',
-                      top: 0,
-                      left: 0,
-                      width: '100%',
-                      height: `${vItem.size}px`,
-                      transform: `translateY(${vItem.start}px)`,
-                      backgroundColor: isSelected ? tokens.colorBrandBackground2 : undefined,
-                    }}
-                  >
-                    {enableSelection && (
-                      <div
-                        className={styles.cell}
-                        style={{
-                          width: 38,
-                          justifyContent: 'center',
-                          position: pinnedOffsets.size > 0 ? 'sticky' : 'relative',
-                          left: pinnedOffsets.size > 0 ? 0 : undefined,
-                          zIndex: pinnedOffsets.size > 0 ? 3 : undefined,
-                          backgroundColor: pinnedOffsets.size > 0 ? actionsBg : undefined,
-                        }}
-                      >
-                        <Checkbox
-                          checked={isSelected}
-                          onChange={() => toggleRowSelection(entry.data.id)}
-                          aria-label="Seleccionar fila"
-                        />
-                      </div>
-                    )}
-                    {rowObj.getVisibleCells().map((cell) => {
-                      const colId = cell.column.id;
-                      const meta = cell.column.columnDef.meta as DataTableColumnMeta | undefined;
-                      const width = getColWidth(colId, meta?.defaultWidth ?? 130, meta?.minWidth ?? 0);
-                      const align = columnAligns[colId] ?? meta?.align ?? 'left';
-                      const pinLeft = pinnedOffsets.get(colId);
-                      const isPinned = pinLeft !== undefined;
-                      const isLastPinned = lastPinnedColId === colId;
-                      return (
-                        <div
-                          key={cell.id}
-                          data-col-id={colId}
-                          className={styles.cell}
-                          style={{
-                            width,
-                            flexGrow: !isPinned && (meta?.isName || meta?.isCargo) ? 1 : 0,
-                            justifyContent:
-                              align === 'right' ? 'flex-end' : align === 'center' ? 'center' : 'flex-start',
-                            position: isPinned ? 'sticky' : 'relative',
-                            left: isPinned ? pinLeft : undefined,
-                            zIndex: isPinned ? 3 : undefined,
-                            backgroundColor: isPinned ? actionsBg : undefined,
-                            boxShadow: isLastPinned ? '2px 0 6px -2px rgba(0,0,0,0.16)' : undefined,
-                          }}
-                        >
-                          {flexRender(cell.column.columnDef.cell, cell.getContext())}
-                        </div>
-                      );
-                    })}
-                    {hasActionsColumn && (
-                      <div
-                        className={styles.actionsSticky}
-                        style={{ width: actionsColWidth, backgroundColor: actionsBg, zIndex: 4 }}
-                      >
-                        {onViewRow && (
-                          <Tooltip content="Ver tarjeta" relationship="label">
-                            <Button
-                              size="small"
-                              appearance="subtle"
-                              icon={<EyeRegular fontSize={18} />}
-                              onClick={() => onViewRow(entry.data)}
-                              aria-label="Ver tarjeta"
-                            />
-                          </Tooltip>
-                        )}
-                        {onEditRow && canEdit && (
-                          <Tooltip content="Editar" relationship="label">
-                            <Button
-                              size="small"
-                              appearance="subtle"
-                              icon={<EditRegular fontSize={18} />}
-                              onClick={() => onEditRow(entry.data)}
-                              aria-label="Editar"
-                            />
-                          </Tooltip>
-                        )}
-                        {onCopyRow && canEdit && (
-                          <Tooltip content="Duplicar" relationship="label">
-                            <Button
-                              size="small"
-                              appearance="subtle"
-                              icon={<CopyRegular fontSize={18} />}
-                              onClick={() => onCopyRow(entry.data)}
-                              aria-label="Duplicar"
-                            />
-                          </Tooltip>
-                        )}
-                        {onDeleteRow && canEdit && (
-                          <Tooltip content="Eliminar" relationship="label">
-                            <Button
-                              size="small"
-                              appearance="subtle"
-                              icon={<DeleteRegular fontSize={18} style={{ color: tokens.colorPaletteRedForeground1 }} />}
-                              onClick={() => onDeleteRow(entry.data)}
-                              aria-label="Eliminar"
-                            />
-                          </Tooltip>
-                        )}
-                      </div>
-                    )}
-                  </div>
+                    data={entry.data}
+                    rowObj={rowObj}
+                    size={vItem.size}
+                    start={vItem.start}
+                    isSelected={isSelected}
+                    muted={muted}
+                    zebra={zebra}
+                    enableSelection={enableSelection}
+                    hasPinned={pinnedOffsets.size > 0}
+                    pinnedOffsets={pinnedOffsets}
+                    lastPinnedColId={lastPinnedColId}
+                    columnAligns={columnAligns}
+                    columnWidths={columnWidths}
+                    hasActionsColumn={hasActionsColumn}
+                    actionsColWidth={actionsColWidth}
+                    canEdit={canEdit}
+                    hasView={Boolean(onViewRow)}
+                    hasEdit={Boolean(onEditRow)}
+                    hasCopy={Boolean(onCopyRow)}
+                    hasDelete={Boolean(onDeleteRow)}
+                    rowClass={styles.dataRow}
+                    zebraClass={styles.zebraRow}
+                    mutedClass={styles.mutedRow}
+                    selectedClass={styles.selectedRow}
+                    cellClass={styles.cell}
+                    actionsClass={styles.actionsSticky}
+                    onToggleSelection={stableToggleSelection}
+                    onView={stableViewRow}
+                    onEdit={stableEditRow}
+                    onCopy={stableCopyRow}
+                    onDelete={stableDeleteRow}
+                  />
                 );
               })}
             </div>

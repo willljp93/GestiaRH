@@ -3,14 +3,13 @@ import {
   Card,
   Dropdown,
   makeStyles,
-  MessageBar,
-  MessageBarBody,
   Option,
   Tab,
   TabList,
   Text,
   tokens,
 } from '@fluentui/react-components';
+import { AvisoCard } from '../components/AvisoCard';
 import { DataTable, type DataColumnDef, type DataTableColumnMeta } from '../components/DataTable/DataTable';
 import { useComparisonQuery, useMonthsQuery } from '../api/hooks';
 import type { ComparisonEstamentoRow, ComparisonMovement } from '../api/types';
@@ -27,7 +26,7 @@ const useStyles = makeStyles({
   header: {
     display: 'flex',
     alignItems: 'center',
-    justifyContent: 'space-between',
+    justifyContent: 'flex-end',
     gap: '12px',
     flexWrap: 'wrap',
   },
@@ -188,15 +187,6 @@ export function ComparativoPage() {
   return (
     <div className={styles.page}>
       <div className={styles.header}>
-        <div>
-          <Text size={600} weight="semibold" style={{ display: 'block' }}>
-            Comparativo mensual
-          </Text>
-          <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
-            Comparación por Área y plaza entre dos meses (incluye pluriempleo y omite vacantes sin carné en los movimientos)
-          </Text>
-        </div>
-
         <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
           <Dropdown
             size="small"
@@ -206,8 +196,8 @@ export function ComparativoPage() {
             onOptionSelect={(_, d) => d.optionValue && setBaseId(d.optionValue)}
           >
             {months.map((m) => (
-              <Option key={m.monthId} value={m.monthId} text={`${m.label} (${m.period})`}>
-                {m.label} ({m.period})
+              <Option key={m.monthId} value={m.monthId} text={m.label}>
+                {m.label}
               </Option>
             ))}
           </Dropdown>
@@ -220,24 +210,39 @@ export function ComparativoPage() {
             onOptionSelect={(_, d) => d.optionValue && setTargetId(d.optionValue)}
           >
             {months.map((m) => (
-              <Option key={m.monthId} value={m.monthId} text={`${m.label} (${m.period})`}>
-                {m.label} ({m.period})
+              <Option key={m.monthId} value={m.monthId} text={m.label}>
+                {m.label}
               </Option>
             ))}
           </Dropdown>
         </div>
       </div>
 
-      {sameMonth && (
-        <MessageBar intent="warning"><MessageBarBody>Seleccione dos meses distintos: ahora el mes base y el comparado son el mismo.</MessageBarBody></MessageBar>
-      )}
-      {error && (
-        <MessageBar intent="error">
-          <MessageBarBody>{error instanceof Error ? error.message : 'Error comparando meses.'}</MessageBarBody>
-        </MessageBar>
-      )}
+      {sameMonth ? (
+        <AvisoCard
+          intent="warning"
+          title={
+            months.length < 2
+              ? 'Todavía no hay dos meses para comparar'
+              : 'El mes base y el comparado son el mismo'
+          }
+          body={
+            months.length < 2
+              ? 'Cree o importe otro mes y vuelva aquí para ver las diferencias entre uno y otro.'
+              : 'Elija dos meses distintos en los selectores de arriba para ver las diferencias de plantilla y nómina.'
+          }
+        />
+      ) : (
+        <>
+          {error && (
+            <AvisoCard
+              intent="error"
+              title="No se pudieron comparar los meses"
+              body={error instanceof Error ? error.message : 'Inténtelo de nuevo en unos segundos.'}
+            />
+          )}
 
-      <div className={styles.kpiStrip}>
+          <div className={styles.kpiStrip}>
         <Card className={styles.kpiCard}>
           <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>Variación de plantilla</Text>
           <Text size={500} weight="semibold" className="tabular-nums" style={{ display: 'block', whiteSpace: 'nowrap' }}>
@@ -295,6 +300,8 @@ export function ComparativoPage() {
           emptyTitle="Sin movimientos entre los meses seleccionados"
           emptyDescription="Los registros coinciden en CI/plaza, cargo y salario calculado."
         />
+      )}
+        </>
       )}
     </div>
   );

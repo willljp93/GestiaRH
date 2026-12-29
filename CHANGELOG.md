@@ -2,6 +2,15 @@
 
 ## Sin publicar
 
+### Paquete prueba CI #100 — Fase 1 (2026-12-29)
+- **Componentes base**: interruptor segmentado tipo pastilla único en Indicadores, código/nombre, Grupo Número/Romano y alineación; avisos con un solo componente de altura automática (texto completo, sin cortes).
+- **Encabezados sin duplicar** en Resumen, Comparativo, Auditoría, Meses, Informes, Cumpleaños y Ajustes; número de compilación junto a la versión.
+- **Grupo único** (fuera la columna Romano separada) y **esquema fijo** con candado solo en ID, Nombre y CI: etiqueta y nota editables siempre, el resto editable y eliminable; las etiquetas del esquema mandan en Plantilla.
+- **Situación laboral** con Cert. médico y Lic. maternidad en el catálogo y en Indicadores.
+- **Plantilla**: fuera el botón Cuadros, filtros «Nombre (código)» con filtro activo marcado y × para limpiar, fila bajo el cursor y seleccionada con acento, fila de grupo fija al desplazar, anchos y Acciones compactos.
+- **Administración**: Catálogos como desplegable, Añadir arriba, buscador sobre la tabla a todo el ancho, fuera el acceso a Editar resumen y sección propia **Respaldos** (crear, listar y restaurar) fuera de Zona peligrosa.
+- **Resumen** con gráficos por colores y aviso flotante acorde al tema; **Informes** en dos columnas; **Cumpleaños** con clic en el nombre para abrir la tarjeta; Meses y Comparativo en lenguaje llano sin avisos duplicados.
+
 ### Paquete de correcciones 2026-12-28 noche
 - **Importación legible y catálogos sin duplicados**: paso 1 con resumen llano, diferencia de la columna Z en una frase, avisos agrupados, detalle de columnas cerrado, hoja «Revisar» oculta y sin campos «Auto»; la columna W «G. ELEC» ya no se mapea ni suma y «Condiciones Laborables» se lee como importe, no como carné; los valores de catálogo ya existentes se reutilizan sin crear duplicados.
 - **Nombre GestiaRH en todo**: carpeta de datos, base, respaldos, binario, artefactos y paquetes pasan a GestiaRH sin migración de la carpeta anterior, conservando el identificador interno.

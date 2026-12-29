@@ -350,17 +350,17 @@ export function DashboardPage({ effectiveMode }: { effectiveMode: 'light' | 'dar
   const accentRgb = resolveAccentRgb(accentPreset);
   const chartPalette = useMemo(() => {
     if (dashboardColorPreset === 'clinical') {
-      return ['#0f766e', '#0d9488', '#15803d', '#0284c7', '#4f46e5', '#64748b'];
+      return ['#0f766e', '#0284c7', '#15803d', '#d97706', '#7c3aed', '#db2777', '#0d9488', '#4f46e5', '#b45309', '#64748b'];
     }
     if (dashboardColorPreset === 'ocean') {
-      return ['#0067c0', '#d97706', '#15803d', '#7c3aed', '#db2777', '#475569'];
+      return ['#0067c0', '#d97706', '#15803d', '#7c3aed', '#db2777', '#0f766e', '#b91c1c', '#0284c7', '#65a30d', '#475569'];
     }
     if (dashboardColorPreset === 'contrast') {
       return effectiveMode === 'dark'
-        ? ['#38bdf8', '#fbbf24', '#4ade80', '#f472b6', '#c084fc', '#fb7185']
-        : ['#0f172a', '#b91c1c', '#15803d', '#1d4ed8', '#7e22ce', '#b45309'];
+        ? ['#38bdf8', '#fbbf24', '#4ade80', '#f472b6', '#c084fc', '#fb7185', '#2dd4bf', '#facc15', '#93c5fd', '#fdba74']
+        : ['#0f172a', '#b91c1c', '#15803d', '#1d4ed8', '#7e22ce', '#b45309', '#0f766e', '#be185d', '#0369a1', '#4d7c0f'];
     }
-    return [accentHex, '#0284c7', '#0f766e', '#6366f1', '#15803d', '#d97706'];
+    return [accentHex, '#0284c7', '#0f766e', '#d97706', '#7c3aed', '#db2777', '#15803d', '#b91c1c', '#4f46e5', '#64748b'];
   }, [accentHex, dashboardColorPreset, effectiveMode]);
 
   const buildChartOption = (w: DashboardWidget) => {
@@ -397,21 +397,43 @@ export function DashboardPage({ effectiveMode }: { effectiveMode: 'light' | 'dar
     const values = points.map((p) => p.value);
     const isMoney = (w.metric === 'sum' || w.metric === 'avg') && isMoneyColumn(w.columnKey);
     const primaryColor = chartPalette[0] ?? accentHex;
+    const colorAt = (i: number) => chartPalette[i % chartPalette.length] ?? primaryColor;
+    // El valor del gráfico viene en pesos; el dinero se muestra en CUP.
+    const formatValue = (val: number) =>
+      isMoney ? formatCubanCents(Math.round(val * 100), true) : formatIntegerLocale(val);
+    const formatValueShort = (val: number) =>
+      isMoney ? formatCubanCentsCompact(Math.round(val * 100)) : formatIntegerLocale(val);
+    // Tooltip acorde al tema: oscuro en tema oscuro, claro en tema claro.
+    const tooltipStyle = {
+      backgroundColor: effectiveMode === 'dark' ? '#292929' : '#ffffff',
+      borderColor: effectiveMode === 'dark' ? '#484848' : '#d1d1d1',
+      borderWidth: 1,
+      textStyle: { color: effectiveMode === 'dark' ? '#f5f5f5' : '#242424', fontSize: 12 },
+      extraCssText: 'border-radius:6px;box-shadow:0 4px 16px rgba(0,0,0,0.22);',
+    };
 
     if (w.chartType === 'pie') {
       return {
         color: chartPalette,
-        tooltip: { trigger: 'item', formatter: '{b}: {c} ({d}%)' },
+        tooltip: {
+          ...tooltipStyle,
+          trigger: 'item',
+          formatter: (params: { name: string; value: number; percent: number }) =>
+            `${params.name}: ${formatValue(params.value)} (${params.percent}%)`,
+        },
         legend: {
-          type: 'plain',
+          type: 'scroll',
           bottom: 2,
           left: 'center',
           width: '94%',
-          itemWidth: 10,
-          itemHeight: 10,
-          itemGap: 10,
+          icon: 'roundRect',
+          itemWidth: 12,
+          itemHeight: 12,
+          itemGap: 12,
           padding: [4, 8, 2, 8],
-          textStyle: { color: mutedColor, fontSize: 11 },
+          pageIconColor: mutedColor,
+          pageTextStyle: { color: mutedColor },
+          textStyle: { color: textColor, fontSize: 11 },
         },
         series: [
           {
@@ -427,9 +449,10 @@ export function DashboardPage({ effectiveMode }: { effectiveMode: 'light' | 'dar
             label: {
               color: textColor,
               fontSize: 11,
-              formatter: '{b}: {c}',
+              formatter: (params: { name: string; value: number }) =>
+                `${params.name}: ${formatValueShort(params.value)}`,
               overflow: 'break',
-              width: 115,
+              width: 130,
             },
             labelLine: { length: 8, length2: 6 },
             data: points.map((p) => ({ name: p.label, value: p.value })),
@@ -438,43 +461,75 @@ export function DashboardPage({ effectiveMode }: { effectiveMode: 'light' | 'dar
       };
     }
 
+    const isLine = w.chartType === 'line';
+    const longestLabel = labels.reduce((max, l) => Math.max(max, l.length), 0);
     return {
       color: chartPalette,
       tooltip: {
+        ...tooltipStyle,
         trigger: 'axis',
-        valueFormatter: (val: unknown) =>
-          isMoney
-            ? formatCubanCents(Math.round(Number(val) * 100), true)
-            : formatIntegerLocale(Number(val)),
+        axisPointer: { type: isLine ? 'line' : 'shadow' },
+        valueFormatter: (val: unknown) => formatValue(Number(val)),
       },
-      grid: { left: 16, right: 16, top: 18, bottom: 26, containLabel: true },
+      grid: { left: 16, right: 16, top: 34, bottom: 26, containLabel: true },
       xAxis: {
         type: 'category',
         data: labels,
-        axisLabel: { color: mutedColor, fontSize: 11, rotate: labels.length > 6 ? 24 : 0 },
+        axisTick: { show: false },
+        axisLabel: {
+          color: textColor,
+          fontSize: 11,
+          interval: 0,
+          hideOverlap: true,
+          rotate: labels.length > 6 || longestLabel > 14 ? 28 : 0,
+        },
         axisLine: { lineStyle: { color: gridLineColor } },
       },
       yAxis: {
         type: 'value',
-        axisLabel: { color: mutedColor, fontSize: 11 },
-        splitLine: { lineStyle: { color: gridLineColor } },
+        name: isMoney ? 'CUP' : METRIC_LABELS[w.metric],
+        nameTextStyle: { color: mutedColor, fontSize: 11, align: 'left' },
+        nameGap: 10,
+        axisLabel: {
+          color: mutedColor,
+          fontSize: 11,
+          formatter: (val: number) => formatValueShort(val),
+        },
+        splitLine: { lineStyle: { color: gridLineColor, type: 'dashed' } },
       },
       series: [
         {
-          type: w.chartType === 'line' ? 'line' : 'bar',
+          type: isLine ? 'line' : 'bar',
+          name: w.title,
           smooth: true,
-          data: values,
-          itemStyle: { color: primaryColor, borderRadius: w.chartType === 'line' ? 0 : [4, 4, 0, 0] },
+          // Un color por categoría/grupo, también en los puntos de la línea.
+          colorBy: 'data',
+          data: values.map((value, i) => ({
+            value,
+            itemStyle: { color: colorAt(i) },
+          })),
+          barMaxWidth: 44,
+          itemStyle: { borderRadius: isLine ? 0 : [6, 6, 0, 0] },
+          label: {
+            show: true,
+            position: 'top',
+            color: textColor,
+            fontSize: 11,
+            fontWeight: 600,
+            formatter: (params: { value: number }) =>
+              params.value === 0 ? '' : formatValueShort(params.value),
+          },
+          labelLayout: { hideOverlap: true },
           lineStyle: { width: 2.5, color: primaryColor },
-          areaStyle:
-            w.chartType === 'line'
-              ? {
-                  color:
-                    dashboardColorPreset === 'accent'
-                      ? `rgba(${accentRgb}, 0.16)`
-                      : `${primaryColor}28`,
-                }
-              : undefined,
+          symbolSize: 7,
+          areaStyle: isLine
+            ? {
+                color:
+                  dashboardColorPreset === 'accent'
+                    ? `rgba(${accentRgb}, 0.16)`
+                    : `${primaryColor}28`,
+              }
+            : undefined,
         },
       ],
     };
@@ -684,15 +739,11 @@ export function DashboardPage({ effectiveMode }: { effectiveMode: 'light' | 'dar
   return (
     <div className={styles.page}>
       <div className={styles.header}>
-        <div>
-          <Text size={600} weight="semibold" style={{ display: 'block' }}>
-            Resumen
-          </Text>
-          <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
-            Cifras principales del mes · {activeMonthObj?.label ?? 'Sin meses creados'}{' '}
-            {activeMonthObj ? (activeMonthObj.closed ? '· Cerrado' : '· Abierto') : ''}
-          </Text>
-        </div>
+        <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
+          {activeMonthObj
+            ? `${activeMonthObj.label} · ${activeMonthObj.closed ? 'Cerrado' : 'Abierto'}`
+            : 'Sin meses creados'}
+        </Text>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
           <Dropdown
@@ -705,7 +756,7 @@ export function DashboardPage({ effectiveMode }: { effectiveMode: 'light' | 'dar
           >
             {months.map((m) => (
               <Option key={m.monthId} value={m.monthId} text={m.label}>
-                {m.label} ({m.period}){m.closed ? ' · Cerrado' : ''}
+                {m.label}{m.closed ? ' · Cerrado' : ''}
               </Option>
             ))}
           </Dropdown>
@@ -1102,18 +1153,22 @@ export function DashboardPage({ effectiveMode }: { effectiveMode: 'light' | 'dar
                   {renderFilterValueField()}
                 </div>
 
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', gap: '12px', flexWrap: 'wrap' }}>
+                <div style={{ display: 'flex', alignItems: 'flex-end', gap: '12px', flexWrap: 'wrap' }}>
                   <Button
                     appearance="primary"
                     size="small"
                     icon={<AddRegular />}
                     onClick={handleAddDraftWidget}
                     disabled={!draftTitle.trim() || (Boolean(draftFilterKey) && !draftFilterValue.trim())}
+                    style={{ flexShrink: 0 }}
                   >
                     Añadir a la lista
                   </Button>
 
-                  <Field label="Paleta de colores de los gráficos" style={{ minWidth: '220px' }}>
+                  <Field
+                    label="Paleta de colores de los gráficos"
+                    style={{ flex: '1 1 260px', minWidth: '220px' }}
+                  >
                     <Dropdown
                       size="small"
                       value={

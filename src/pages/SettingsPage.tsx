@@ -187,15 +187,6 @@ export function SettingsPage({ onOpenPasswordDialog }: SettingsPageProps) {
   return (
     <div className={styles.page}>
       <div className={styles.stack}>
-        <div>
-          <Text size={600} weight="semibold" style={{ display: 'block' }}>
-            Ajustes
-          </Text>
-          <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
-            Perfil personal, colores, estilo de acceso, tabla y preferencias de lectura
-          </Text>
-        </div>
-
       <div className={styles.stack} style={{ gap: '12px' }}>
         {/* 1. Configuración institucional, inicio de sesión y tarjetas */}
         <Card className={styles.card} style={{ padding: '16px', gap: '12px' }}>

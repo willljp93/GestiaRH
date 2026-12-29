@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { SortingState } from '@tanstack/react-table';
 import { useQueryClient } from '@tanstack/react-query';
 import {
@@ -17,8 +17,6 @@ import {
   MessageBarActions,
   MessageBarBody,
   Option,
-  Radio,
-  RadioGroup,
   Switch,
   Text,
   tokens,
@@ -26,7 +24,6 @@ import {
 } from '@fluentui/react-components';
 import {
   AddRegular,
-  ArrowDownloadRegular,
   ChevronLeftRegular,
   ChevronRightRegular,
   DeleteRegular,
@@ -35,6 +32,7 @@ import {
   FullScreenMinimizeRegular,
 } from '@fluentui/react-icons';
 import { DataTable, type DataColumnDef, type DataTableColumnMeta } from '../components/DataTable/DataTable';
+import { SegmentedControl } from '../components/SegmentedControl';
 import { WorkerCardModal } from '../components/WorkerCardModal';
 import { WorkerModal } from '../components/WorkerModal';
 import { dataAdapter } from '../api/adapter';
@@ -99,18 +97,60 @@ const useStyles = makeStyles({
     gap: '6px',
     padding: '2px 0',
   },
-  indicatorModeBtns: {
-    display: 'inline-flex',
-    gap: '2px',
-    flexShrink: 0,
-  },
   inlineFilters: {
     display: 'flex',
     alignItems: 'center',
     gap: '6px',
-    flexWrap: 'wrap',
+    flexWrap: 'nowrap',
+  },
+  activeFilter: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: '2px',
+    padding: '2px',
+    borderRadius: '6px',
+    backgroundColor: tokens.colorBrandBackground2,
+    border: `1px solid ${tokens.colorBrandStroke2}`,
+    flexShrink: 0,
+  },
+  inactiveFilter: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    flexShrink: 0,
   },
 });
+
+/** Filtro activo (estilo C): fondo suave de acento y × para limpiar sin abrir el desplegable. */
+function FilterShell({
+  active,
+  clearLabel,
+  onClear,
+  children,
+}: {
+  active: boolean;
+  clearLabel: string;
+  onClear: () => void;
+  children: ReactNode;
+}) {
+  const styles = useStyles();
+  return (
+    <span className={active ? styles.activeFilter : styles.inactiveFilter}>
+      {children}
+      {active && (
+        <Tooltip content={clearLabel} relationship="label">
+          <Button
+            size="small"
+            appearance="subtle"
+            icon={<DismissRegular fontSize={14} />}
+            aria-label={clearLabel}
+            onClick={onClear}
+            style={{ minWidth: '22px', width: '22px', height: '24px', padding: 0, flexShrink: 0 }}
+          />
+        </Tooltip>
+      )}
+    </span>
+  );
+}
 
 const GROUP_BY_OPTIONS = [
   { value: 'estamento', label: 'Agrupar: Área' },
@@ -126,8 +166,7 @@ const HEADER_TOOLTIPS: Record<string, string> = {
   id_tarjeta: 'Identificador numérico anual asignado al trabajador',
   ci: 'Carné de identidad (11 dígitos)',
   categoria: 'Categoría ocupacional (pase el cursor por cada fila para ver el código)',
-  grupo: 'Grupo de escala salarial en número decimal (pase el cursor por cada fila para ver el romano y el salario)',
-  grupo_romano: 'Grupo de escala salarial en número romano (pase el cursor por cada fila para ver el decimal y el salario)',
+  grupo: 'Grupo de escala salarial (pase el cursor por cada fila para ver el otro formato y el salario)',
   estamento: 'Área o departamento al que pertenece la plaza',
   vinculo: 'Situación laboral del trabajador (Plantilla, Pluriempleo, Contrato Determinado, Misión, Prestaciones, Subsidio, Peritaje o Licencia sin Sueldo)',
   sal_escala: 'Salario escala básico mensual en pesos cubanos (CUP)',
@@ -149,11 +188,32 @@ const HEADER_TOOLTIPS: Record<string, string> = {
   total_calculado: 'Suma total de todos los conceptos salariales del mes (CUP)',
 };
 
+// true = forma legible (nombre / número), false = código corto (código / romano).
 const ALT_NAME_COLUMNS = [
-  { key: 'categoria', label: 'Categorías', catalogKey: 'categorias' as const },
-  { key: 'vinculo', label: 'Situación laboral', catalogKey: 'vinculos' as const },
-  { key: 'cargo', label: 'Cargos', catalogKey: 'cargos' as const },
+  { key: 'categoria', label: 'Categorías', trueLabel: 'Nombre', falseLabel: 'Código', trueFirst: false },
+  { key: 'grupo', label: 'Grupo', trueLabel: 'Número', falseLabel: 'Romano', trueFirst: true },
+  { key: 'vinculo', label: 'Situación laboral', trueLabel: 'Nombre', falseLabel: 'Código', trueFirst: false },
+  { key: 'cargo', label: 'Cargos', trueLabel: 'Nombre', falseLabel: 'Código', trueFirst: false },
 ];
+
+/** «Nombre (código)» en una línea; sin paréntesis si el código repite el nombre. */
+function formatNameCode(name: string, code?: string | null): string {
+  const cleanName = (name ?? '').trim();
+  const cleanCode = (code ?? '').trim();
+  if (!cleanName) return cleanCode;
+  if (!cleanCode || cleanCode.toLowerCase() === cleanName.toLowerCase()) return cleanName;
+  // Etiquetas tipo «C — Cuadros»: el nombre útil es lo que va tras el código.
+  const stripped = cleanName.startsWith(`${cleanCode} — `)
+    ? cleanName.slice(cleanCode.length + 3).trim()
+    : cleanName;
+  return `${stripped} (${cleanCode})`;
+}
+
+/** Ancho ajustado al texto visible del filtro (con tope para no empujar la barra). */
+function filterWidth(text: string, active: boolean, max = 230): number {
+  const base = Math.round(text.length * 6.6) + 40 + (active ? 26 : 0);
+  return Math.min(max, Math.max(84, base));
+}
 
 const BUILTIN_SITUACIONES = [
   'Plantilla',
@@ -215,9 +275,17 @@ function isIndicatorActive(
     case 'pluriempleo':
       return w.vinculo === 'Pluriempleo';
     case 'certificado_medico':
-      return w.certificadoMedico;
+      return (
+        w.certificadoMedico ||
+        w.vinculo.trim() === 'Cert. médico' ||
+        w.vinculo.trim() === 'Certificado médico'
+      );
     case 'licencia_maternidad':
-      return w.licenciaMaternidad;
+      return (
+        w.licenciaMaternidad ||
+        w.vinculo.trim() === 'Lic. maternidad' ||
+        w.vinculo.trim() === 'Licencia de maternidad'
+      );
     case 'contrato_determinado':
       return w.vinculo === 'Contrato Determinado';
     case 'vacante':
@@ -335,7 +403,6 @@ export function PlantillaPage() {
   const [filterArea, setFilterArea] = useState('');
   const [filterVinculo, setFilterVinculo] = useState('');
   const [filterVacante, setFilterVacante] = useState<'all' | 'vacante' | 'cubierta'>('all');
-  const [filterSoloCuadros, setFilterSoloCuadros] = useState(false);
   const [filterAuditOnly, setFilterAuditOnly] = useState(false);
   const [reclassifyOpen, setReclassifyOpen] = useState(false);
   const [reclassifyArea, setReclassifyArea] = useState('');
@@ -374,7 +441,6 @@ export function PlantillaPage() {
     filterArea,
     filterVinculo,
     filterVacante,
-    filterSoloCuadros,
     filterAuditOnly,
     plantillaQuickFilter,
     prefs.showVacantes,
@@ -414,7 +480,6 @@ export function PlantillaPage() {
       vinculos: vinculos.length > 0 ? vinculos : undefined,
       plazaOcupada,
       includeVacantes: prefs.showVacantes || filterVacante === 'vacante',
-      soloCuadros: filterSoloCuadros || undefined,
       auditOnly: filterAuditOnly || undefined,
       groupBy: effectiveGroupBy,
       sortBy: primarySort?.id || undefined,
@@ -430,7 +495,6 @@ export function PlantillaPage() {
     filterGrupo,
     filterVinculo,
     filterVacante,
-    filterSoloCuadros,
     filterAuditOnly,
     plantillaQuickFilter,
     prefs.showVacantes,
@@ -497,6 +561,13 @@ export function PlantillaPage() {
         .map((c) => c.label),
     [catalogs]
   );
+  const areaCatalogItems = useMemo(
+    () =>
+      catalogs.filter(
+        (c) => c.catalogKey === 'estamentos' && c.active && c.label.toLowerCase() !== 'cuadros'
+      ),
+    [catalogs]
+  );
   const categoriaCatalogOpts = useMemo(
     () => catalogs.filter((c) => c.catalogKey === 'categorias' && c.active),
     [catalogs]
@@ -522,6 +593,14 @@ export function PlantillaPage() {
       }
     }
     return list;
+  }, [catalogs]);
+
+  const vinculoCatalogItemByLabel = useMemo(() => {
+    const map = new Map<string, CatalogItem>();
+    for (const c of catalogs.filter((x) => x.catalogKey === 'vinculos' && x.active)) {
+      map.set(c.label.trim().toLowerCase(), c);
+    }
+    return map;
   }, [catalogs]);
 
   // Búsqueda rápida de catálogos para tooltips y nombres alternativos
@@ -554,10 +633,11 @@ export function PlantillaPage() {
         baseCols.push({
           id: 'id_tarjeta',
           accessorFn: (w) => w.idTarjeta ?? 999999999,
-          header: col.label || '# Tarj.',
+          header: col.label,
           meta: {
-            label: col.label || '# Tarjeta',
-            defaultWidth: 64,
+            label: col.label,
+            defaultWidth: 56,
+            minWidth: 42,
             align: 'center',
             tooltip: HEADER_TOOLTIPS.id_tarjeta,
           } satisfies DataTableColumnMeta,
@@ -574,8 +654,8 @@ export function PlantillaPage() {
           header: col.label,
           meta: {
             label: col.label,
-            defaultWidth: 225,
-            minWidth: 195,
+            defaultWidth: 215,
+            minWidth: 120,
             isName: true,
           } satisfies DataTableColumnMeta,
           cell: ({ row }) => {
@@ -636,7 +716,7 @@ export function PlantillaPage() {
           id: 'cargo',
           accessorKey: 'cargo',
           header: col.label,
-          meta: { label: col.label, defaultWidth: 195, minWidth: 175, isCargo: true } satisfies DataTableColumnMeta,
+          meta: { label: col.label, defaultWidth: 180, minWidth: 100, isCargo: true } satisfies DataTableColumnMeta,
           cell: ({ row }) => {
             const raw = row.original.cargo || '';
             const item = catalogLookup.get(`cargos:${raw.trim().toUpperCase()}`);
@@ -660,8 +740,8 @@ export function PlantillaPage() {
           header: col.label,
           meta: {
             label: col.label,
-            defaultWidth: 120,
-            minWidth: 118,
+            defaultWidth: 114,
+            minWidth: 92,
             align: 'center',
             tooltip: HEADER_TOOLTIPS.ci,
           } satisfies DataTableColumnMeta,
@@ -685,11 +765,11 @@ export function PlantillaPage() {
         baseCols.push({
           id: 'categoria',
           accessorKey: 'categoria',
-          header: 'Cat.',
+          header: col.label,
           meta: {
-            label: col.label || 'Categoría',
-            defaultWidth: 102,
-            minWidth: 100,
+            label: col.label,
+            defaultWidth: 96,
+            minWidth: 58,
             align: 'left',
             tooltip: HEADER_TOOLTIPS.categoria,
           } satisfies DataTableColumnMeta,
@@ -724,81 +804,57 @@ export function PlantillaPage() {
           }
           return parts.join(' · ');
         };
-        baseCols.push(
-          {
-            id: 'grupo',
-            accessorFn: (w) => romanToInt(w.grupo || '') ?? 0,
-            header: 'Grupo',
-            meta: {
-              label: 'Grupo (decimal)',
-              defaultWidth: 66,
-              align: 'center',
-              tooltip: HEADER_TOOLTIPS.grupo,
-            } satisfies DataTableColumnMeta,
-            cell: ({ row }) => {
-              const code = row.original.grupo || '';
-              const num = romanToInt(code);
-              const item = catalogLookup.get(`grupos:${code.trim().toUpperCase()}`);
-              const salario = salarioTooltip(row.original, code);
-              const tooltip =
-                [
-                  code ? `Romano: ${code}` : 'Sin escala asignada',
-                  item?.description || '',
-                  salario,
-                ]
-                  .filter(Boolean)
-                  .join(' — ') || 'Sin escala asignada';
-              return (
-                <Tooltip content={tooltip} relationship="description">
-                  <span className="mono-num">{num ?? (code || '—')}</span>
-                </Tooltip>
-              );
-            },
+        const showNumber = prefs.showAltNamesByColumn.grupo !== false;
+        baseCols.push({
+          id: 'grupo',
+          accessorFn: (w) => romanToInt(w.grupo || '') ?? 0,
+          header: col.label,
+          meta: {
+            label: col.label,
+            defaultWidth: 78,
+            minWidth: 52,
+            align: 'center',
+            tooltip: HEADER_TOOLTIPS.grupo,
+          } satisfies DataTableColumnMeta,
+          cell: ({ row }) => {
+            const code = row.original.grupo || '';
+            const num = romanToInt(code);
+            const item = catalogLookup.get(`grupos:${code.trim().toUpperCase()}`);
+            const salario = salarioTooltip(row.original, code);
+            const tooltip =
+              [
+                code
+                  ? showNumber
+                    ? `Romano: ${code}`
+                    : num != null
+                      ? `Número: ${num}`
+                      : code
+                  : 'Sin escala asignada',
+                item?.description || '',
+                salario,
+              ]
+                .filter(Boolean)
+                .join(' — ') || 'Sin escala asignada';
+            return (
+              <Tooltip content={tooltip} relationship="description">
+                <span className="mono-num">
+                  {showNumber ? (num ?? (code || '—')) : code || '—'}
+                </span>
+              </Tooltip>
+            );
           },
-          {
-            id: 'grupo_romano',
-            accessorFn: (w) => w.grupo || '',
-            header: 'Romano',
-            enableSorting: false,
-            meta: {
-              label: 'Grupo (romano)',
-              defaultWidth: 74,
-              align: 'center',
-              tooltip: HEADER_TOOLTIPS.grupo_romano,
-            } satisfies DataTableColumnMeta,
-            cell: ({ row }) => {
-              const code = row.original.grupo || '';
-              const num = romanToInt(code);
-              const item = catalogLookup.get(`grupos:${code.trim().toUpperCase()}`);
-              const salario = salarioTooltip(row.original, code);
-              const tooltip =
-                [
-                  num ? `Grupo ${num}` : code || 'Sin escala asignada',
-                  item?.description || '',
-                  salario,
-                ]
-                  .filter(Boolean)
-                  .join(' — ') || 'Sin escala asignada';
-              return (
-                <Tooltip content={tooltip} relationship="description">
-                  <span className="mono-num">{code || '—'}</span>
-                </Tooltip>
-              );
-            },
-          }
-        );
+        });
       } else if (col.key === 'estamento' || col.key === 'vinculo') {
-        const displayLabel = col.key === 'estamento' ? 'Área' : 'Situación laboral';
         const catalogKey = col.key === 'estamento' ? 'estamentos' : 'vinculos';
         const useName = prefs.showAltNamesByColumn[col.key] !== false;
         baseCols.push({
           id: col.key,
           accessorKey: col.key,
-          header: displayLabel,
+          header: col.label,
           meta: {
-            label: displayLabel,
-            defaultWidth: col.key === 'vinculo' ? Math.max(col.width || 130, 170) : 145,
-            minWidth: 140,
+            label: col.label,
+            defaultWidth: col.key === 'vinculo' ? 155 : 135,
+            minWidth: 84,
             align: 'left',
             tooltip: HEADER_TOOLTIPS[col.key],
           } satisfies DataTableColumnMeta,
@@ -834,6 +890,7 @@ export function PlantillaPage() {
           meta: {
             label: col.label,
             defaultWidth: col.width,
+            minWidth: 64,
             align: 'left',
           } satisfies DataTableColumnMeta,
           cell: ({ row }) => (
@@ -850,6 +907,7 @@ export function PlantillaPage() {
           meta: {
             label: col.label,
             defaultWidth: col.width,
+            minWidth: 56,
             align: 'center',
             tooltip: HEADER_TOOLTIPS.antig_anios,
           } satisfies DataTableColumnMeta,
@@ -870,6 +928,7 @@ export function PlantillaPage() {
           meta: {
             label: col.label,
             defaultWidth: col.width,
+            minWidth: 64,
             align: 'center',
             tooltip: HEADER_TOOLTIPS.vac_acumuladas,
           } satisfies DataTableColumnMeta,
@@ -887,6 +946,7 @@ export function PlantillaPage() {
           meta: {
             label: col.label,
             defaultWidth: col.width,
+            minWidth: 76,
             align: 'right',
             tooltip: HEADER_TOOLTIPS.total_calculado,
           } satisfies DataTableColumnMeta,
@@ -902,6 +962,7 @@ export function PlantillaPage() {
           meta: {
             label: col.label,
             defaultWidth: col.width,
+            minWidth: 64,
             align: 'right',
             tooltip: HEADER_TOOLTIPS[col.key] ?? `Monto en pesos cubanos (CUP) de ${col.label}`,
           } satisfies DataTableColumnMeta,
@@ -925,6 +986,7 @@ export function PlantillaPage() {
           meta: {
             label: col.label,
             defaultWidth: col.width,
+            minWidth: 48,
             align: 'center',
             tooltip: HEADER_TOOLTIPS[col.key],
           } satisfies DataTableColumnMeta,
@@ -942,6 +1004,7 @@ export function PlantillaPage() {
         meta: {
           label: `Indicador: ${ind.label}`,
           defaultWidth: 105,
+          minWidth: 64,
           align: 'center',
           tooltip: ind.description,
         } satisfies DataTableColumnMeta,
@@ -988,11 +1051,12 @@ export function PlantillaPage() {
           c.key !== 'antig_anios' &&
           !INDICATOR_GOVERNED_SCHEMA_KEYS.has(c.key)
       )
-      .flatMap((c) => (c.key === 'grupo' ? ['grupo', 'grupo_romano'] : [c.key]));
+      .map((c) => c.key);
     if (prefs.hiddenColumns === null || prefs.hiddenColumns === undefined) {
       return schemaDefaultHidden;
     }
-    return prefs.hiddenColumns;
+    // La antigua columna «Romano» ya no existe: se descarta de preferencias guardadas.
+    return prefs.hiddenColumns.filter((c) => c !== 'grupo_romano');
   }, [schema, prefs.hiddenColumns]);
 
   const toggleColumn = (colId: string) => {
@@ -1018,7 +1082,6 @@ export function PlantillaPage() {
     setFilterArea('');
     setFilterVinculo('');
     setFilterVacante('all');
-    setFilterSoloCuadros(false);
     setFilterAuditOnly(false);
     setPlantillaQuickFilter(null);
     setPage(1);
@@ -1072,9 +1135,138 @@ export function PlantillaPage() {
     (filterArea ? 1 : 0) +
     (filterVinculo ? 1 : 0) +
     (filterVacante !== 'all' ? 1 : 0) +
-    (filterSoloCuadros ? 1 : 0) +
     (filterAuditOnly ? 1 : 0) +
     (plantillaQuickFilter ? 1 : 0);
+
+  // Textos visibles de filtros: «Nombre (código)» en una línea.
+  const grupoFilterItem = grupoCatalogOpts.find((g) => g.code === filterGrupo);
+  const grupoFilterText = filterGrupo
+    ? romanToInt(filterGrupo) != null
+      ? `Grupo ${romanToInt(filterGrupo)} (${filterGrupo})`
+      : formatNameCode(grupoFilterItem?.label ?? filterGrupo, filterGrupo)
+    : 'Escala salarial';
+  const categoriaFilterItem = categoriaCatalogOpts.find((c) => c.code === filterCategoria);
+  const categoriaFilterText = filterCategoria
+    ? formatNameCode(
+        categoriaFilterItem?.altName?.trim() || categoriaFilterItem?.label || filterCategoria,
+        filterCategoria
+      )
+    : 'Categoría';
+  const areaFilterItem = areaCatalogItems.find((a) => a.label === filterArea);
+  const areaFilterText = filterArea
+    ? formatNameCode(filterArea, areaFilterItem?.code)
+    : 'Área';
+  const vinculoFilterItem = filterVinculo
+    ? vinculoCatalogItemByLabel.get(filterVinculo.trim().toLowerCase())
+    : undefined;
+  const vinculoFilterText = filterVinculo
+    ? formatNameCode(filterVinculo, vinculoFilterItem?.code)
+    : 'Situación laboral';
+  const plazaFilterText =
+    filterVacante === 'vacante'
+      ? 'Solo vacantes'
+      : filterVacante === 'cubierta'
+        ? 'Solo cubiertas'
+        : 'Plaza';
+
+  const indicatorHalf = Math.ceil(INDICATOR_META.length / 2);
+  const indicatorColumns = [
+    INDICATOR_META.slice(0, indicatorHalf),
+    INDICATOR_META.slice(indicatorHalf),
+  ];
+
+  // Acciones de fila estables: permiten memorizar filas en DataTable.
+  const handleViewRow = useCallback((w: WorkerRecord) => setViewingWorker(w), []);
+  const handleEditRow = useCallback((w: WorkerRecord) => {
+    setEditingWorker(w);
+    setModalOpen(true);
+  }, []);
+  const handleCopyRow = useCallback((w: WorkerRecord) => {
+    setEditingWorker({
+      ...w,
+      id: '',
+      idTarjeta: null,
+      ci: '',
+      plaza: 'Plantilla',
+      nombre: `${w.nombre} (Copia)`,
+    });
+    setModalOpen(true);
+  }, []);
+  const activeMonthLabel = activeMonth?.label ?? '';
+  const handleDeleteRow = useCallback(
+    (w: WorkerRecord) => {
+      setDeleteTargetIds([w.id]);
+      setDeleteTargetSummary(
+        `¿Eliminar a "${w.nombre}" (${w.ci || 'Sin carné'} · ${w.plaza}) del mes ${activeMonthLabel}?`
+      );
+    },
+    [activeMonthLabel]
+  );
+  const handleTogglePinColumn = useCallback(
+    (colId: string) => {
+      const cur = prefs.pinnedColumnIds ?? [];
+      updateTablePrefs('plantilla', {
+        pinnedColumnIds: cur.includes(colId) ? cur.filter((c) => c !== colId) : [...cur, colId],
+      });
+    },
+    [prefs.pinnedColumnIds, updateTablePrefs]
+  );
+  const handleResizeColumn = useCallback(
+    (colId: string, width: number) =>
+      updateTablePrefs('plantilla', {
+        columnWidths: { ...prefs.columnWidths, [colId]: width },
+      }),
+    [prefs.columnWidths, updateTablePrefs]
+  );
+  const handleChangeColumnAlign = useCallback(
+    (colId: string, align: 'left' | 'center' | 'right') =>
+      updateTablePrefs('plantilla', {
+        columnAligns: { ...prefs.columnAligns, [colId]: align },
+      }),
+    [prefs.columnAligns, updateTablePrefs]
+  );
+  const handleGetGroupValue = useCallback(
+    (w: WorkerRecord) => {
+      if (effectiveGroupBy === 'estamento_con_cuadros') {
+        return w.esCuadro ? 'Cuadros' : w.estamento;
+      }
+      if (prefs.groupBy === 'categoria') return w.categoria;
+      if (prefs.groupBy === 'grupo') return w.grupo;
+      if (prefs.groupBy === 'cargo') return w.cargo;
+      if (prefs.groupBy === 'plaza') return w.plaza;
+      if (prefs.groupBy === 'vinculo') return w.vinculo;
+      return w.estamento;
+    },
+    [effectiveGroupBy, prefs.groupBy]
+  );
+  const handleSummarizeGroup = useCallback(
+    (groupKey: string, items: WorkerRecord[]) => {
+      const serverSum = groupSummaryMap.get(groupKey);
+      if (serverSum) {
+        const pageNote = serverSum.count > items.length ? ` (mostrando ${items.length})` : '';
+        const cuadrosNote = serverSum.cuadroCount ? ` · ${serverSum.cuadroCount} cuadros` : '';
+        return {
+          groupKey,
+          label: groupKey,
+          count: serverSum.count,
+          detailText: `${serverSum.count} plazas${pageNote} · ${serverSum.occupiedCount} cubiertas · ${serverSum.vacantCount} vacantes${cuadrosNote}`,
+          totalText: formatCubanCents(serverSum.totalCents, true),
+        };
+      }
+      const cubiertas = items.filter((i) => i.plazaOcupada).length;
+      const vacantes = items.length - cubiertas;
+      const cuadros = items.filter((i) => i.esCuadro).length;
+      const sum = items.reduce((a, i) => a + i.calculatedTotalCents, 0);
+      return {
+        groupKey,
+        label: groupKey,
+        count: items.length,
+        detailText: `${items.length} plazas · ${cubiertas} cubiertas · ${vacantes} vacantes${cuadros ? ` · ${cuadros} cuadros` : ''}`,
+        totalText: formatCubanCents(sum, true),
+      };
+    },
+    [groupSummaryMap]
+  );
 
   return (
     <div className={styles.page}>
@@ -1220,7 +1412,7 @@ export function PlantillaPage() {
         isRowMuted={(w) => !w.plazaOcupada}
         zebraRows={zebraRows}
         pinnedColumnIds={prefs.pinnedColumnIds ?? ['id_tarjeta','nombre']}
-        onTogglePinColumn={(colId) => { const cur = prefs.pinnedColumnIds ?? []; updateTablePrefs('plantilla', { pinnedColumnIds: cur.includes(colId) ? cur.filter((c) => c !== colId) : [...cur, colId] }); }}
+        onTogglePinColumn={handleTogglePinColumn}
         searchPlaceholder="Buscar por tarjeta, nombre, carné, cargo o plaza…"
         searchValue={searchText}
         onSearchChange={(val) => {
@@ -1238,179 +1430,174 @@ export function PlantillaPage() {
         groupByOptions={GROUP_BY_OPTIONS}
         groupBy={prefs.groupBy}
         onGroupByChange={(g) => updateTablePrefs('plantilla', { groupBy: g })}
-        getGroupValue={(w) => {
-          if (effectiveGroupBy === 'estamento_con_cuadros') {
-            return w.esCuadro ? 'Cuadros' : w.estamento;
-          }
-          if (prefs.groupBy === 'categoria') return w.categoria;
-          if (prefs.groupBy === 'grupo') return w.grupo;
-          if (prefs.groupBy === 'cargo') return w.cargo;
-          if (prefs.groupBy === 'plaza') return w.plaza;
-          if (prefs.groupBy === 'vinculo') return w.vinculo;
-          return w.estamento;
-        }}
-        summarizeGroup={(groupKey, items) => {
-          const serverSum = groupSummaryMap.get(groupKey);
-          if (serverSum) {
-            const pageNote = serverSum.count > items.length ? ` (mostrando ${items.length})` : '';
-            const cuadrosNote = serverSum.cuadroCount ? ` · ${serverSum.cuadroCount} cuadros` : '';
-            return {
-              groupKey,
-              label: groupKey,
-              count: serverSum.count,
-              detailText: `${serverSum.count} plazas${pageNote} · ${serverSum.occupiedCount} cubiertas · ${serverSum.vacantCount} vacantes${cuadrosNote}`,
-              totalText: formatCubanCents(serverSum.totalCents, true),
-            };
-          }
-          const cubiertas = items.filter((i) => i.plazaOcupada).length;
-          const vacantes = items.length - cubiertas;
-          const cuadros = items.filter((i) => i.esCuadro).length;
-          const sum = items.reduce((a, i) => a + i.calculatedTotalCents, 0);
-          return {
-            groupKey,
-            label: groupKey,
-            count: items.length,
-            detailText: `${items.length} plazas · ${cubiertas} cubiertas · ${vacantes} vacantes${cuadros ? ` · ${cuadros} cuadros` : ''}`,
-            totalText: formatCubanCents(sum, true),
-          };
-        }}
+        getGroupValue={handleGetGroupValue}
+        summarizeGroup={handleSummarizeGroup}
+        singleRowToolbar
         inlineFilterControls={
           <div className={styles.inlineFilters}>
-            <Dropdown
-              size="small"
-              aria-label="Filtrar por escala salarial"
-              value={filterGrupo ? `Escala: ${filterGrupo}` : 'Escala salarial'}
-              selectedOptions={[filterGrupo || '__all']}
-              onOptionSelect={(_, d) => {
-                setFilterGrupo(d.optionValue === '__all' ? '' : String(d.optionValue ?? ''));
-                setPage(1);
-              }}
-              style={{ minWidth: '132px', width: 'auto' }}
+            <FilterShell
+              active={Boolean(filterGrupo)}
+              clearLabel="Limpiar filtro de escala salarial"
+              onClear={() => { setFilterGrupo(''); setPage(1); }}
             >
-              <Option value="__all">Todas las escalas</Option>
-              {grupoCatalogOpts.map((g) => (
-                <Option
-                  key={g.id}
-                  value={g.code}
-                  text={`${romanToInt(g.code) ? `Grupo ${romanToInt(g.code)} · ` : ''}${g.code}`}
-                >
-                  {romanToInt(g.code) ? `Grupo ${romanToInt(g.code)} · ` : ''}{g.code}
-                </Option>
-              ))}
-            </Dropdown>
+              <Dropdown
+                size="small"
+                aria-label="Filtrar por escala salarial"
+                value={grupoFilterText}
+                selectedOptions={[filterGrupo || '__all']}
+                onOptionSelect={(_, d) => {
+                  setFilterGrupo(d.optionValue === '__all' ? '' : String(d.optionValue ?? ''));
+                  setPage(1);
+                }}
+                style={{ width: `${filterWidth(grupoFilterText, Boolean(filterGrupo))}px`, minWidth: `${filterWidth(grupoFilterText, Boolean(filterGrupo))}px`, flexShrink: 0 }}
+              >
+                <Option value="__all">Todas las escalas</Option>
+                {grupoCatalogOpts.map((g) => {
+                  const text =
+                    romanToInt(g.code) != null
+                      ? `Grupo ${romanToInt(g.code)} (${g.code})`
+                      : formatNameCode(g.label, g.code);
+                  return (
+                    <Option key={g.id} value={g.code} text={text}>
+                      {text}
+                    </Option>
+                  );
+                })}
+              </Dropdown>
+            </FilterShell>
 
-            <Dropdown
-              size="small"
-              aria-label="Filtrar por categoría"
-              value={filterCategoria ? `Cat.: ${filterCategoria}` : 'Categoría'}
-              selectedOptions={[filterCategoria || '__all']}
-              onOptionSelect={(_, d) => {
-                setFilterCategoria(d.optionValue === '__all' ? '' : String(d.optionValue ?? ''));
-                setPage(1);
-              }}
-              style={{ minWidth: '112px', width: 'auto' }}
+            <FilterShell
+              active={Boolean(filterCategoria)}
+              clearLabel="Limpiar filtro de categoría"
+              onClear={() => { setFilterCategoria(''); setPage(1); }}
             >
-              <Option value="__all">Todas las categorías</Option>
-              {categoriaCatalogOpts.map((c) => (
-                <Option key={c.id} value={c.code} text={`${c.code} — ${c.altName || c.label}`}>
-                  {c.code} — {c.altName || c.label}
-                </Option>
-              ))}
-            </Dropdown>
+              <Dropdown
+                size="small"
+                aria-label="Filtrar por categoría"
+                value={categoriaFilterText}
+                selectedOptions={[filterCategoria || '__all']}
+                onOptionSelect={(_, d) => {
+                  setFilterCategoria(d.optionValue === '__all' ? '' : String(d.optionValue ?? ''));
+                  setPage(1);
+                }}
+                style={{ width: `${filterWidth(categoriaFilterText, Boolean(filterCategoria))}px`, minWidth: `${filterWidth(categoriaFilterText, Boolean(filterCategoria))}px`, flexShrink: 0 }}
+              >
+                <Option value="__all">Todas las categorías</Option>
+                {categoriaCatalogOpts.map((c) => {
+                  const text = formatNameCode(c.altName?.trim() || c.label, c.code);
+                  return (
+                    <Option key={c.id} value={c.code} text={text}>
+                      {text}
+                    </Option>
+                  );
+                })}
+              </Dropdown>
+            </FilterShell>
 
-            <Dropdown
-              size="small"
-              aria-label="Filtrar por área"
-              value={filterArea || 'Área'}
-              selectedOptions={[filterArea || '__all']}
-              onOptionSelect={(_, d) => {
-                setFilterArea(d.optionValue === '__all' ? '' : String(d.optionValue ?? ''));
-                setPage(1);
-              }}
-              style={{ minWidth: '104px', width: 'auto', maxWidth: '220px' }}
+            <FilterShell
+              active={Boolean(filterArea)}
+              clearLabel="Limpiar filtro de área"
+              onClear={() => { setFilterArea(''); setPage(1); }}
             >
-              <Option value="__all">Todas las áreas</Option>
-              {areaCatalogOpts.map((a) => (
-                <Option key={a} value={a}>
-                  {a}
-                </Option>
-              ))}
-            </Dropdown>
+              <Dropdown
+                size="small"
+                aria-label="Filtrar por área"
+                value={areaFilterText}
+                selectedOptions={[filterArea || '__all']}
+                onOptionSelect={(_, d) => {
+                  setFilterArea(d.optionValue === '__all' ? '' : String(d.optionValue ?? ''));
+                  setPage(1);
+                }}
+                style={{ width: `${filterWidth(areaFilterText, Boolean(filterArea))}px`, minWidth: `${filterWidth(areaFilterText, Boolean(filterArea))}px`, flexShrink: 0 }}
+              >
+                <Option value="__all">Todas las áreas</Option>
+                {areaCatalogItems.map((a) => {
+                  const text = formatNameCode(a.label, a.code);
+                  return (
+                    <Option key={a.id} value={a.label} text={text}>
+                      {text}
+                    </Option>
+                  );
+                })}
+              </Dropdown>
+            </FilterShell>
 
-            <Dropdown
-              size="small"
-              aria-label="Filtrar por situación laboral"
-              value={filterVinculo || 'Situación laboral'}
-              selectedOptions={[filterVinculo || '__all']}
-              onOptionSelect={(_, d) => {
-                setFilterVinculo(d.optionValue === '__all' ? '' : String(d.optionValue ?? ''));
-                setPage(1);
-              }}
-              style={{ minWidth: '148px', width: 'auto', maxWidth: '220px' }}
+            <FilterShell
+              active={Boolean(filterVinculo)}
+              clearLabel="Limpiar filtro de situación laboral"
+              onClear={() => { setFilterVinculo(''); setPage(1); }}
             >
-              <Option value="__all">Todas las situaciones</Option>
-              {vinculoCatalogOpts.map((v) => (
-                <Option key={v} value={v}>
-                  {v}
-                </Option>
-              ))}
-            </Dropdown>
+              <Dropdown
+                size="small"
+                aria-label="Filtrar por situación laboral"
+                value={vinculoFilterText}
+                selectedOptions={[filterVinculo || '__all']}
+                onOptionSelect={(_, d) => {
+                  setFilterVinculo(d.optionValue === '__all' ? '' : String(d.optionValue ?? ''));
+                  setPage(1);
+                }}
+                style={{ width: `${filterWidth(vinculoFilterText, Boolean(filterVinculo))}px`, minWidth: `${filterWidth(vinculoFilterText, Boolean(filterVinculo))}px`, flexShrink: 0 }}
+              >
+                <Option value="__all">Todas las situaciones</Option>
+                {vinculoCatalogOpts.map((v) => {
+                  const item = vinculoCatalogItemByLabel.get(v.trim().toLowerCase());
+                  const text = formatNameCode(v, item?.code);
+                  return (
+                    <Option key={v} value={v} text={text}>
+                      {text}
+                    </Option>
+                  );
+                })}
+              </Dropdown>
+            </FilterShell>
 
-            <Dropdown
-              size="small"
-              aria-label="Filtrar por estado de plaza"
-              value={
-                filterVacante === 'vacante'
-                  ? 'Solo vacantes'
-                  : filterVacante === 'cubierta'
-                    ? 'Solo cubiertas'
-                    : 'Plaza'
-              }
-              selectedOptions={[filterVacante]}
-              onOptionSelect={(_, d) => {
-                setFilterVacante((d.optionValue as 'all' | 'vacante' | 'cubierta') || 'all');
-                setPage(1);
-              }}
-              style={{ minWidth: '108px', width: 'auto' }}
+            <FilterShell
+              active={filterVacante !== 'all'}
+              clearLabel="Limpiar filtro de plaza"
+              onClear={() => { setFilterVacante('all'); setPage(1); }}
             >
-              <Option value="all">Todas las plazas</Option>
-              <Option value="cubierta">Solo cubiertas</Option>
-              <Option value="vacante">Solo vacantes</Option>
-            </Dropdown>
+              <Dropdown
+                size="small"
+                aria-label="Filtrar por estado de plaza"
+                value={plazaFilterText}
+                selectedOptions={[filterVacante]}
+                onOptionSelect={(_, d) => {
+                  setFilterVacante((d.optionValue as 'all' | 'vacante' | 'cubierta') || 'all');
+                  setPage(1);
+                }}
+                style={{ width: `${filterWidth(plazaFilterText, filterVacante !== 'all')}px`, minWidth: `${filterWidth(plazaFilterText, filterVacante !== 'all')}px`, flexShrink: 0 }}
+              >
+                <Option value="all">Todas las plazas</Option>
+                <Option value="cubierta">Solo cubiertas</Option>
+                <Option value="vacante">Solo vacantes</Option>
+              </Dropdown>
+            </FilterShell>
 
-            <Button
-              size="small"
-              appearance={filterSoloCuadros ? 'primary' : 'outline'}
-              onClick={() => {
-                setFilterSoloCuadros((v) => !v);
-                setPage(1);
-              }}
+            <FilterShell
+              active={filterAuditOnly}
+              clearLabel="Limpiar filtro de auditoría"
+              onClear={() => { setFilterAuditOnly(false); setPage(1); }}
             >
-              Cuadros
-            </Button>
-
-            <Button
-              size="small"
-              appearance={filterAuditOnly ? 'primary' : 'outline'}
-              onClick={() => {
-                setFilterAuditOnly((v) => !v);
-                setPage(1);
-              }}
-            >
-              Auditoría
-            </Button>
+              <Button
+                size="small"
+                appearance={filterAuditOnly ? 'subtle' : 'outline'}
+                aria-pressed={filterAuditOnly}
+                onClick={() => {
+                  setFilterAuditOnly((v) => !v);
+                  setPage(1);
+                }}
+              >
+                Auditoría
+              </Button>
+            </FilterShell>
           </div>
         }
         hiddenColumns={effectiveHiddenColumns}
         onToggleColumn={toggleColumn}
         columnAligns={prefs.columnAligns}
-        onChangeColumnAlign={(colId, align) =>
-          updateTablePrefs('plantilla', { columnAligns: { ...prefs.columnAligns, [colId]: align } })
-        }
+        onChangeColumnAlign={handleChangeColumnAlign}
         columnWidths={prefs.columnWidths}
-        onResizeColumn={(colId, width) =>
-          updateTablePrefs('plantilla', { columnWidths: { ...prefs.columnWidths, [colId]: width } })
-        }
+        onResizeColumn={handleResizeColumn}
         cargoMode={prefs.cargoMode}
         onCargoModeChange={(mode) => updateTablePrefs('plantilla', { cargoMode: mode })}
         settingsPopoverExtra={
@@ -1429,10 +1616,20 @@ export function PlantillaPage() {
               <Text weight="semibold" size={300}>
                 Visualización general
               </Text>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(230px,1fr))', gap: '4px 16px' }}>
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '20px',
+                  flexWrap: 'nowrap',
+                  overflowX: 'auto',
+                  whiteSpace: 'nowrap',
+                  paddingBottom: '2px',
+                }}
+              >
                 <Switch
                   checked={prefs.showVacantes}
-                  label="Mostrar plazas vacantes (en gris)"
+                  label="Plazas vacantes"
                   onChange={(_, d) => {
                     setPage(1);
                     updateTablePrefs('plantilla', { showVacantes: d.checked });
@@ -1440,7 +1637,7 @@ export function PlantillaPage() {
                 />
                 <Switch
                   checked={prefs.groupCuadrosAsArea}
-                  label="Agrupar Cuadros aparte del Área"
+                  label="Cuadros aparte"
                   onChange={(_, d) => {
                     setPage(1);
                     updateTablePrefs('plantilla', { groupCuadrosAsArea: d.checked });
@@ -1448,7 +1645,7 @@ export function PlantillaPage() {
                 />
                 <Switch
                   checked={zebraRows}
-                  label="Filas alternadas (color suave)"
+                  label="Filas alternadas"
                   onChange={(_, d) => setZebraRows(d.checked)}
                 />
               </div>
@@ -1473,12 +1670,17 @@ export function PlantillaPage() {
                   Alternar código / nombre
                 </Text>
                 <Text size={100} style={{ color: tokens.colorNeutralForeground3 }}>
-                  Elija si cada columna muestra el nombre completo o el código corto.
+                  Elija si cada columna muestra el nombre completo o el código corto. En Grupo, el número o el romano.
                 </Text>
               </div>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(240px,1fr))', gap: '8px 16px' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '8px 16px' }}>
                 {ALT_NAME_COLUMNS.map((ac) => {
                   const showName = prefs.showAltNamesByColumn[ac.key] !== false;
+                  const options = [
+                    { value: 'nombre', label: ac.trueLabel },
+                    { value: 'codigo', label: ac.falseLabel },
+                  ];
+                  if (!ac.trueFirst) options.reverse();
                   return (
                     <div
                       key={ac.key}
@@ -1491,41 +1693,29 @@ export function PlantillaPage() {
                         borderRadius: '6px',
                         backgroundColor: tokens.colorNeutralBackground1,
                         border: `1px solid ${tokens.colorNeutralStroke2}`,
+                        minWidth: 0,
                       }}
                     >
-                      <Text size={200} weight="medium">{ac.label}</Text>
-                      <div style={{ display: 'inline-flex', gap: '4px' }}>
-                        <Button
-                          size="small"
-                          appearance={!showName ? 'primary' : 'subtle'}
-                          aria-pressed={!showName}
-                          onClick={() =>
-                            updateTablePrefs('plantilla', {
-                              showAltNamesByColumn: {
-                                ...prefs.showAltNamesByColumn,
-                                [ac.key]: false,
-                              },
-                            })
-                          }
-                        >
-                          Código
-                        </Button>
-                        <Button
-                          size="small"
-                          appearance={showName ? 'primary' : 'subtle'}
-                          aria-pressed={showName}
-                          onClick={() =>
-                            updateTablePrefs('plantilla', {
-                              showAltNamesByColumn: {
-                                ...prefs.showAltNamesByColumn,
-                                [ac.key]: true,
-                              },
-                            })
-                          }
-                        >
-                          Nombre
-                        </Button>
-                      </div>
+                      <Text
+                        size={200}
+                        weight="medium"
+                        style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+                      >
+                        {ac.label}
+                      </Text>
+                      <SegmentedControl
+                        ariaLabel={`Mostrar ${ac.label} como ${ac.trueLabel} o ${ac.falseLabel}`}
+                        options={options}
+                        value={showName ? 'nombre' : 'codigo'}
+                        onChange={(v) =>
+                          updateTablePrefs('plantilla', {
+                            showAltNamesByColumn: {
+                              ...prefs.showAltNamesByColumn,
+                              [ac.key]: v === 'nombre',
+                            },
+                          })
+                        }
+                      />
                     </div>
                   );
                 })}
@@ -1543,43 +1733,58 @@ export function PlantillaPage() {
                 gap: '8px',
               }}
             >
-              <Text weight="semibold" size={300}>
-                Indicadores (Etiqueta · Columna · Oculto)
-              </Text>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(280px,1fr))', gap: '4px 16px' }}>
-                {INDICATOR_META.map((ind) => {
-                  const mode = prefs.indicatorDisplay[ind.key];
-                  return (
-                    <div key={ind.key} className={styles.indicatorRow}>
-                      <Text size={200} style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                        {ind.shortLabel}
-                      </Text>
-                      <div className={styles.indicatorModeBtns}>
-                        <Button
-                          size="small"
-                          appearance={mode === 'tag' ? 'primary' : 'subtle'} aria-pressed={mode === 'tag'}
-                          onClick={() => setIndicatorMode(ind.key, 'tag')}
-                        >
-                          Etiqueta
-                        </Button>
-                        <Button
-                          size="small"
-                          appearance={mode === 'column' ? 'primary' : 'subtle'} aria-pressed={mode === 'column'}
-                          onClick={() => setIndicatorMode(ind.key, 'column')}
-                        >
-                          Col
-                        </Button>
-                        <Button
-                          size="small"
-                          appearance={mode === 'hidden' ? 'primary' : 'subtle'} aria-pressed={mode === 'hidden'}
-                          onClick={() => setIndicatorMode(ind.key, 'hidden')}
-                        >
-                          Oculto
-                        </Button>
-                      </div>
+              <div>
+                <Text weight="semibold" size={300} style={{ display: 'block' }}>
+                  Indicadores
+                </Text>
+                <Text size={100} style={{ color: tokens.colorNeutralForeground3 }}>
+                  Etiqueta junto al nombre, columna propia u oculto.
+                </Text>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'stretch', gap: '16px' }}>
+                {indicatorColumns.map((half, halfIdx) => (
+                  <Fragment key={halfIdx}>
+                    {halfIdx > 0 && (
+                      <div
+                        aria-hidden="true"
+                        style={{
+                          width: '2px',
+                          borderRadius: '2px',
+                          backgroundColor: tokens.colorNeutralStroke1,
+                          flexShrink: 0,
+                        }}
+                      />
+                    )}
+                    <div
+                      style={{ flex: '1 1 0', minWidth: 0, display: 'flex', flexDirection: 'column', gap: '4px' }}
+                    >
+                      {half.map((ind) => {
+                        const mode = prefs.indicatorDisplay[ind.key];
+                        return (
+                          <div key={ind.key} className={styles.indicatorRow}>
+                            <Text
+                              size={200}
+                              title={ind.description}
+                              style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}
+                            >
+                              {ind.shortLabel}
+                            </Text>
+                            <SegmentedControl
+                              ariaLabel={`Indicador ${ind.label}`}
+                              options={[
+                                { value: 'tag', label: 'Etiqueta' },
+                                { value: 'column', label: 'Columna' },
+                                { value: 'hidden', label: 'Oculto' },
+                              ]}
+                              value={mode}
+                              onChange={(v) => setIndicatorMode(ind.key, v as IndicatorDisplayMode)}
+                            />
+                          </div>
+                        );
+                      })}
                     </div>
-                  );
-                })}
+                  </Fragment>
+                ))}
               </div>
             </div>
           </div>
@@ -1590,28 +1795,10 @@ export function PlantillaPage() {
         allFilteredIds={hasCompleteFilteredIds ? filteredIds : undefined}
         allFilteredCount={filteredCount}
         canEdit={canMutate}
-        onViewRow={(w) => setViewingWorker(w)}
-        onEditRow={(w) => {
-          setEditingWorker(w);
-          setModalOpen(true);
-        }}
-        onCopyRow={(w) => {
-          setEditingWorker({
-            ...w,
-            id: '',
-            idTarjeta: null,
-            ci: '',
-            plaza: 'Plantilla',
-            nombre: `${w.nombre} (Copia)`,
-          });
-          setModalOpen(true);
-        }}
-        onDeleteRow={(w) => {
-          setDeleteTargetIds([w.id]);
-          setDeleteTargetSummary(
-            `¿Eliminar a "${w.nombre}" (${w.ci || 'Sin carné'} · ${w.plaza}) del mes ${activeMonth?.label ?? ''}?`
-          );
-        }}
+        onViewRow={handleViewRow}
+        onEditRow={handleEditRow}
+        onCopyRow={handleCopyRow}
+        onDeleteRow={handleDeleteRow}
         quickFilterTags={
           searchText.trim() || plantillaQuickFilter || activeFilterCount > 0 ? (
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', flexWrap: 'wrap' }}>
