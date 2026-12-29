@@ -268,6 +268,7 @@ async function captureTheme(browser, theme, results) {
     // 6. Importador Excel (asistente de 5 pasos con análisis de ejemplo)
     await page.getByRole('button', { name: 'Administración', exact: true }).click();
     await page.getByText('Datos', { exact: true }).first().waitFor();
+    await page.getByText('Aplicación', { exact: true }).first().click();
     await page.getByText('Importar / Exportar', { exact: true }).first().click();
     await page.getByRole('button', { name: 'Abrir Asistente de Importación Excel', exact: true }).click();
     await page.getByRole('dialog').waitFor();
