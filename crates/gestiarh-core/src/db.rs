@@ -3016,9 +3016,9 @@ pub fn create_backup_kind(
         _ => "previa",
     };
     let backup_path = if let Some(dest) = dest {
-        let parent = dest.parent().ok_or_else(|| {
-            RhError::BackupFailed("La carpeta elegida no es válida.".into())
-        })?;
+        let parent = dest
+            .parent()
+            .ok_or_else(|| RhError::BackupFailed("La carpeta elegida no es válida.".into()))?;
         if !parent.exists() {
             return Err(RhError::BackupFailed(
                 "La carpeta elegida no existe.".into(),
@@ -3048,7 +3048,11 @@ pub fn create_backup_kind(
         let backup_dir = default_backup_dir(db_path);
         fs::create_dir_all(&backup_dir)?;
         let ts = Utc::now().format("%Y%m%d_%H%M%S_%3f");
-        backup_dir.join(format!("gestiarh_copia_{kind}_{ts}.sqlite"))
+        backup_dir.join(if kind == "previa" {
+            gestiarh_backup_file_name(&ts.to_string())
+        } else {
+            format!("gestiarh_copia_{kind}_{ts}.sqlite")
+        })
     };
     let escaped = backup_path.to_string_lossy().replace('\'', "''");
     conn.execute_batch(&format!("VACUUM INTO '{escaped}';"))?;
@@ -3088,9 +3092,9 @@ fn backup_kind_of(path: &str) -> String {
 
 /// Borra copias viejas de un tipo dejando las `keep` más recientes.
 fn prune_backups(conn: &Connection, kind: &str, keep: usize) {
-    let Ok(mut stmt) = conn.prepare(
-        "SELECT id, path FROM backups_log ORDER BY created_at DESC LIMIT 200",
-    ) else {
+    let Ok(mut stmt) =
+        conn.prepare("SELECT id, path FROM backups_log ORDER BY created_at DESC LIMIT 200")
+    else {
         return;
     };
     let rows: Vec<(String, String)> = stmt
