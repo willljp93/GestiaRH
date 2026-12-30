@@ -719,14 +719,32 @@ export function DataTable<T extends { id: string }>({
     [ids[i], ids[j]] = [ids[j], ids[i]];
     updateTablePrefs(tableId, { columnOrder: ids });
   };
-  const dropColumn = (targetId: string) => {
-    if (!dragColId || dragColId === targetId) return;
+  // Arrastre con pointer events: el drag HTML5 sale prohibido en WebView2.
+  const startPointerDrag = (colId: string, e: React.PointerEvent) => {
+    e.preventDefault();
+    const row = (e.currentTarget as HTMLElement).closest('[data-col-row]') as HTMLElement | null;
+    const rowH = Math.max(24, row?.getBoundingClientRect().height ?? 32);
     const ids = orderedColumns.map((c) => c.id ?? ('accessorKey' in c ? String(c.accessorKey) : ''));
-    const from = ids.indexOf(dragColId); const to = ids.indexOf(targetId);
-    if (from < 0 || to < 0) return;
-    ids.splice(to, 0, ids.splice(from, 1)[0]);
-    updateTablePrefs(tableId, { columnOrder: ids });
-    setDragColId(null);
+    const index = ids.indexOf(colId);
+    if (index < 0) return;
+    const startY = e.clientY;
+    setDragColId(colId);
+    const onMove = (ev: PointerEvent) => {
+      const steps = Math.round((ev.clientY - startY) / rowH);
+      const desired = Math.min(ids.length - 1, Math.max(0, index + steps));
+      const current = ids.indexOf(colId);
+      if (desired !== current) {
+        ids.splice(desired, 0, ids.splice(current, 1)[0]);
+        updateTablePrefs(tableId, { columnOrder: [...ids] });
+      }
+    };
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      setDragColId(null);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
   };
   const visibleColumns = useMemo(() => {
     return orderedColumns.filter((col) => {
@@ -1078,13 +1096,9 @@ export function DataTable<T extends { id: string }>({
                           const align = columnAligns[colId] ?? meta?.align ?? 'left';
                           const pinned = Boolean(pinnedColumnIds?.includes(colId));
                           return (
-                            <div key={colId} draggable
-                              onDragStart={() => setDragColId(colId)}
-                              onDragEnd={() => setDragColId(null)}
-                              onDragOver={(e) => e.preventDefault()}
-                              onDrop={(e) => { e.preventDefault(); dropColumn(colId); }}
+                            <div key={colId} data-col-row={colId}
                               style={{ display: 'grid', gridTemplateColumns: '28px 52px minmax(0, 1fr) 40px 76px auto', alignItems: 'center', gap: '8px', padding: '2px 4px', borderRadius: '6px', opacity: dragColId === colId ? 0.45 : 1, backgroundColor: dragColId && dragColId !== colId ? tokens.colorSubtleBackgroundHover : undefined }}>
-                              <span title="Arrastrar para ordenar" aria-label={`Arrastrar columna ${label}`} style={{ cursor: 'grab', display: 'inline-flex', color: tokens.colorNeutralForeground3 }}>
+                              <span title="Arrastrar para ordenar" aria-label={`Arrastrar columna ${label}`} onPointerDown={(e) => startPointerDrag(colId, e)} style={{ cursor: dragColId === colId ? 'grabbing' : 'grab', display: 'inline-flex', color: tokens.colorNeutralForeground3, touchAction: 'none', userSelect: 'none' }}>
                                 <ReOrderDotsVerticalRegular fontSize={18} />
                                 <span style={{ display: 'inline-flex', flexDirection: 'column' }}>
                                   <button type="button" aria-label={`Subir columna ${label}`} onClick={() => moveColumn(colId, -1)} style={{ border: 'none', background: 'transparent', cursor: 'pointer', padding: 0, lineHeight: 0, minHeight: 0, color: 'inherit' }}><ChevronUpRegular fontSize={12} /></button>

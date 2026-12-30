@@ -4,6 +4,7 @@
 
 ### Paquete prueba CI #106 (2026-12-30)
 - **Respaldos**: la última copia manual ya se actualiza al guardar donde elija; nombres y textos breves y profesionales; detalles de la copia a restaurar visibles.
+- **Columnas y alineación**: arrastrar con el ratón funciona (pointer events), además de las flechas.
 - **Auditoría**: ancho de columnas movible de verdad, guardado, con texto que se acomoda según el ancho.
 - **Avisos**: notificaciones flotantes que no mueven la interfaz; el historial se mantiene.
 - **Diseño**: DESIGN.md de GestiaRH en el repo.
