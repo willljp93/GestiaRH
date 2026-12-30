@@ -3101,8 +3101,12 @@ pub fn create_backup_kind(
             params![tmp_path.to_string_lossy().as_ref()],
         )?;
         let verified = verify_backup_file(conn, &tmp_path)?;
-        // Volcar a disco antes de activar el nombre definitivo.
-        fs::File::open(&tmp_path)?.sync_all()?;
+        // Volcar a disco antes de activar el nombre definitivo. En Windows
+        // sync_all exige un handle con escritura, no de solo lectura.
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&tmp_path)?
+            .sync_all()?;
         fs::rename(&tmp_path, &backup_path)?;
         Ok(verified)
     })();
