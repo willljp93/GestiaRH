@@ -162,11 +162,15 @@ const useStyles = makeStyles({
     gap: '12px',
   },
   bannersWrap: {
+    position: 'fixed',
+    right: '16px',
+    bottom: '16px',
+    zIndex: 1000,
+    width: 'min(400px, calc(100vw - 32px))',
     display: 'flex',
     flexDirection: 'column',
-    gap: '6px',
-    padding: '10px 16px 0 16px',
-    flexShrink: 0,
+    gap: '8px',
+    pointerEvents: 'none',
   },
   content: {
     flex: 1,
@@ -906,10 +910,10 @@ function WorkspaceShell() {
               </header>
               )}
 
-              {!(activeRoute === 'plantilla' && plantillaFullscreen) && banners.length > 0 && (
+              {banners.length > 0 && (
                 <div className={styles.bannersWrap}>
                   {banners.map((b) => (
-                    <div key={b.id} style={{ position: 'relative' }}>
+                    <div key={b.id} style={{ position: 'relative', pointerEvents: 'auto', boxShadow: tokens.shadow16, borderRadius: '10px' }}>
                       <AvisoCard intent={b.intent} title={b.title} body={b.body} />
                       <Button appearance="transparent" icon={<DismissRegular />} aria-label="Cerrar notificación"
                         onClick={() => dismissBanner(b.id)}

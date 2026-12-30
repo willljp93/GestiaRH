@@ -3060,10 +3060,11 @@ pub fn create_backup_kind(
     let id = Uuid::new_v4().to_string();
     let created_at = Utc::now().to_rfc3339();
     let path_str = backup_path.to_string_lossy().to_string();
+    ensure_backup_kind_column(conn);
     conn.execute(
-        "INSERT INTO backups_log (id, path, sha256, bytes, integrity_ok, verified_tables, created_at)
-         VALUES (?1, ?2, ?3, ?4, 1, ?5, ?6)",
-        params![id, path_str, sha256, byte_len as i64, verified_tables, created_at],
+        "INSERT INTO backups_log (id, path, sha256, bytes, integrity_ok, verified_tables, created_at, kind)
+         VALUES (?1, ?2, ?3, ?4, 1, ?5, ?6, ?7)",
+        params![id, path_str, sha256, byte_len as i64, verified_tables, created_at, kind],
     )?;
     if keep > 0 && dest.is_none() {
         prune_backups(conn, kind, keep);
@@ -3078,6 +3079,10 @@ pub fn create_backup_kind(
         created_at,
         kind: kind.to_string(),
     })
+}
+
+fn ensure_backup_kind_column(conn: &Connection) {
+    let _ = conn.execute("ALTER TABLE backups_log ADD COLUMN kind TEXT NOT NULL DEFAULT ''", []);
 }
 
 fn backup_kind_of(path: &str) -> String {
@@ -3115,8 +3120,9 @@ fn prune_backups(conn: &Connection, kind: &str, keep: usize) {
 }
 
 pub fn list_backups(conn: &Connection) -> RhResult<Vec<BackupInfo>> {
+    ensure_backup_kind_column(conn);
     let mut stmt = conn.prepare(
-        "SELECT id, path, sha256, bytes, integrity_ok, verified_tables, created_at
+        "SELECT id, path, sha256, bytes, integrity_ok, verified_tables, created_at, kind
          FROM backups_log ORDER BY created_at DESC LIMIT 50",
     )?;
     let rows = stmt
@@ -3129,7 +3135,10 @@ pub fn list_backups(conn: &Connection) -> RhResult<Vec<BackupInfo>> {
                 integrity_ok: r.get::<_, i64>(4)? != 0,
                 verified_tables: r.get(5)?,
                 created_at: r.get(6)?,
-                kind: backup_kind_of(&r.get::<_, String>(1)?),
+                kind: {
+                    let stored: String = r.get(7).unwrap_or_default();
+                    if stored.is_empty() { backup_kind_of(&r.get::<_, String>(1)?) } else { stored }
+                },
             })
         })?
         .collect::<Result<Vec<_>, _>>()?;

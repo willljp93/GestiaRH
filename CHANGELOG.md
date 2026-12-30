@@ -2,6 +2,11 @@
 
 ## Sin publicar
 
+### Paquete prueba CI #106 (2026-12-30)
+- **Respaldos**: la última copia manual ya se actualiza al guardar donde elija; nombres y textos breves y profesionales; detalles de la copia a restaurar visibles.
+- **Avisos**: notificaciones flotantes que no mueven la interfaz; el historial se mantiene.
+- **Diseño**: DESIGN.md de GestiaRH en el repo.
+
 ### Paquete prueba CI #103 (2026-12-29)
 - **Columnas y alineación**: arrastrar filas para ordenar qué columna sale primero (solo ahí, no en los encabezados) y negrita por columna con interruptor; todo guardado. Texto de filas en peso normal.
 - **Filtro activo**: la × dentro del filtro en vez de la flecha, fondo suave de acento en todo el control; el botón Auditoría queda como estaba. Campos de entrada sin recuadro de foco: solo la línea inferior.

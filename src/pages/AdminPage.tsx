@@ -133,7 +133,7 @@ const SECTIONS = [
   { key: 'plazas', group: 'Datos', label: 'Plazas aprobadas', desc: 'Plazas autorizadas por Área y Cargo, comparadas con las cubiertas y las vacantes.', icon: <PeopleRegular fontSize={18} /> },
   { key: 'usuarios', group: 'Aplicación', label: 'Usuarios', desc: 'Cuentas de Administrador y Solo lectura, fotos, cambio de clave y registro de entradas.', icon: <PeopleRegular fontSize={18} /> },
   { key: 'excel', group: 'Aplicación', label: 'Importar / Exportar', desc: 'Traer datos desde Excel con ayuda paso a paso y guardar libros Excel.', icon: <DatabaseRegular fontSize={18} /> },
-  { key: 'respaldos', group: 'Aplicación', label: 'Respaldos', desc: 'Guardar copias de seguridad de los datos y volver a una copia anterior.', icon: <ShieldCheckmarkRegular fontSize={18} /> },
+  { key: 'respaldos', group: 'Aplicación', label: 'Respaldos', desc: 'Copias de seguridad y restauración.', icon: <ShieldCheckmarkRegular fontSize={18} /> },
   { key: 'peligro', group: 'Aplicación', label: 'Zona peligrosa', desc: 'Acciones que borran datos. Piden confirmación escrita y su contraseña.', icon: <WarningRegular fontSize={18} /> },
 ] as const;
 
@@ -1283,7 +1283,7 @@ export function AdminPage() {
               </details>
               <Button size="small" appearance="subtle" style={{ marginTop: '6px' }}
                 onClick={() => { setRestorePath(b.path); setRestoreSha(b.sha256); setRestoreConfirm(''); setRestorePassword(''); }}>
-                Usar para restaurar
+                Restaurar
               </Button>
             </>) : <Text size={200} style={{ display: 'block', marginTop: '4px', color: tokens.colorNeutralForeground3 }}>Todavía no hay ninguna.</Text>}
           </div>
@@ -1291,22 +1291,19 @@ export function AdminPage() {
         return (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', flex: 1, minHeight: 0, overflowY: 'auto', paddingRight: '4px', width: '100%' }}>
           <section aria-label="Crear copias de seguridad" style={{ display: 'flex', flexDirection: 'column', gap: '12px', padding: '14px', borderRadius: '10px', border: `1px solid ${tokens.colorBrandStroke2}`, backgroundColor: tokens.colorBrandBackground2 }}>
-            <Text weight="semibold" size={400}>Crear una copia de seguridad</Text>
-            <Text size={200} style={{ color: tokens.colorNeutralForeground2 }}>
-              Guarde una copia de todos los datos. La rápida queda en la carpeta de la aplicación; la otra la guarda donde usted elija, por ejemplo en una memoria USB.
-            </Text>
+            <Text weight="semibold" size={400}>Copias de seguridad</Text>
             <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
               <Button appearance="primary" icon={<ShieldCheckmarkRegular />} disabled={createBackup.isPending}
                 onClick={async () => {
                   try {
                     const b = await dataAdapter.createVerifiedBackupNow('rapida', bp.keepCount);
                     await qc.invalidateQueries({ queryKey: ['backups'] });
-                    pushBanner({ intent: 'success', title: 'Copia rápida creada', body: `${formatDateTimeLocale(b.createdAt)} · ${formatBackupSize(b.bytes)}. Quedó guardada en la carpeta de la aplicación.` });
+                    pushBanner({ intent: 'success', title: 'Copia rápida creada', body: `${formatDateTimeLocale(b.createdAt)} · ${formatBackupSize(b.bytes)}` });
                   } catch (err) {
                     pushBanner({ intent: 'error', title: 'No se pudo crear la copia', body: err instanceof Error ? err.message : 'Intente nuevamente.' });
                   }
                 }}>
-                Crear copia rápida ahora
+                Copia rápida
               </Button>
               <Button appearance="outline" icon={<ArrowDownloadRegular />}
                 onClick={async () => {
@@ -1314,23 +1311,23 @@ export function AdminPage() {
                     const b = await dataAdapter.createBackupWhereChosen();
                     if (!b) return;
                     await qc.invalidateQueries({ queryKey: ['backups'] });
-                    pushBanner({ intent: 'success', title: 'Copia guardada donde eligió', body: `${formatDateTimeLocale(b.createdAt)} · ${formatBackupSize(b.bytes)}.` });
+                    pushBanner({ intent: 'success', title: 'Copia guardada', body: `${formatDateTimeLocale(b.createdAt)} · ${formatBackupSize(b.bytes)}.` });
                   } catch (err) {
                     pushBanner({ intent: 'error', title: 'No se pudo guardar la copia', body: err instanceof Error ? err.message : 'Intente nuevamente.' });
                   }
                 }}>
-                Guardar copia donde yo elija…
+                Guardar copia…
               </Button>
             </div>
             <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap' }}>
               {card('Última copia rápida', lastQuick)}
               {card('Última copia automática', lastAuto)}
-              {card('Última copia guardada por usted', lastChosen)}
+              {card('Última copia manual', lastChosen)}
             </div>
             <Divider />
             <Text weight="semibold" size={300}>Copias automáticas</Text>
             <div style={{ display: 'flex', gap: '16px', flexWrap: 'wrap', alignItems: 'end' }}>
-              <Switch checked={bp.autoOnOpen} label="Guardar una copia al abrir la aplicación"
+              <Switch checked={bp.autoOnOpen} label="Al abrir la aplicación"
                 onChange={(_, d) => setBackupPrefs({ autoOnOpen: d.checked })} />
               <Field label="También cada">
                 <Dropdown size="small" value={bp.intervalHours === 0 ? 'No repetir' : `${bp.intervalHours} horas`}
@@ -1340,27 +1337,24 @@ export function AdminPage() {
                   <Option value="4">4 horas</Option><Option value="8">8 horas</Option><Option value="24">24 horas</Option>
                 </Dropdown>
               </Field>
-              <Field label="Cuántas copias guardar de cada tipo">
+              <Field label="Copias a conservar">
                 <Dropdown size="small" value={String(bp.keepCount)} selectedOptions={[String(bp.keepCount)]}
                   onOptionSelect={(_, d) => d.optionValue !== undefined && setBackupPrefs({ keepCount: Number(d.optionValue) })}>
                   <Option value="3">3</Option><Option value="5">5</Option><Option value="10">10</Option><Option value="20">20</Option>
                 </Dropdown>
               </Field>
             </div>
-            <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
-              Al pasar de esa cantidad, las copias más viejas de ese tipo se borran solas. Las que guarda donde usted elija no se borran.
-            </Text>
           </section>
 
           <section aria-label="Restaurar una copia" style={{ display: 'flex', flexDirection: 'column', gap: '10px', padding: '14px', borderRadius: '10px', border: `1px solid ${tokens.colorPaletteRedBorder2}`, backgroundColor: tokens.colorNeutralBackground2 }}>
-            <Text weight="semibold" size={400}>Restaurar una copia</Text>
+            <Text weight="semibold" size={400}>Restaurar</Text>
             <Text size={200} style={{ color: tokens.colorNeutralForeground2 }}>
-              Esto vuelve los datos a como estaban en la copia elegida. Antes se comprueba que la copia esté sana y se guarda otra copia de los datos actuales, por si algo sale mal. Al terminar tendrá que entrar de nuevo con su usuario.
+              Se guardará una copia de los datos actuales antes de restaurar.
             </Text>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: '8px', alignItems: 'end' }}>
               <Field label="Copia elegida">
-                <Input value={restorePath ? 'Copia seleccionada (vea los detalles arriba o elija otra)' : ''}
-                  readOnly placeholder="Escoja una copia de arriba o búsquela con Examinar…" />
+                <Input value={restorePath ? restorePath.split(/[\\/]/).pop() ?? restorePath : ''}
+                  readOnly placeholder="Seleccione una copia" />
               </Field>
               <Button appearance="outline" onClick={async () => {
                 try {
@@ -1373,8 +1367,11 @@ export function AdminPage() {
             </div>
             {restorePath && (
               <details>
-                <summary style={{ cursor: 'pointer', fontSize: '12px', color: tokens.colorNeutralForeground3 }}>Ver detalles de la copia elegida</summary>
-                <Text size={100} className="mono-num" style={{ display: 'block', overflowWrap: 'anywhere', color: tokens.colorNeutralForeground3 }}>{restorePath}</Text>
+                <summary style={{ cursor: 'pointer', fontSize: '12px', color: tokens.colorNeutralForeground3 }}>Ver detalles</summary>
+                {(() => { const sel = backups.find((b) => b.path === restorePath); return (<>
+                  {sel && <Text size={200} style={{ display: 'block', marginTop: '4px' }}>{formatDateTimeLocale(sel.createdAt)} · {formatBackupSize(sel.bytes)} · {sel.integrityOk ? 'Copia correcta' : 'Copia por revisar'}</Text>}
+                  <Text size={100} className="mono-num" style={{ display: 'block', marginTop: '4px', overflowWrap: 'anywhere', color: tokens.colorNeutralForeground3 }}>{restorePath}</Text>
+                </>); })()}
               </details>
             )}
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
@@ -1383,7 +1380,7 @@ export function AdminPage() {
               </Field>
               <Field label="Contraseña actual del administrador">
                 <Input type="password" value={restorePassword} onChange={(_, d) => setRestorePassword(d.value)}
-                  placeholder="Ingrese su contraseña para autorizar" autoComplete="current-password" />
+                  placeholder="Contraseña del administrador" autoComplete="current-password" />
               </Field>
             </div>
             <div>
@@ -1394,13 +1391,13 @@ export function AdminPage() {
                   try {
                     await dataAdapter.restoreBackup(restorePath.trim(), restoreSha.trim() || null, restoreConfirm.trim(), restorePassword);
                     setRestorePassword(''); qc.clear();
-                    pushBanner({ intent: 'success', title: 'Copia restaurada', body: 'Los datos volvieron a la copia elegida. Antes se guardó otra copia de los datos que tenía. Entre de nuevo con su usuario.' });
+                    pushBanner({ intent: 'success', title: 'Copia restaurada', body: 'Entre de nuevo con su usuario.' });
                   } catch (err) {
                     setRestorePassword('');
-                    pushBanner({ intent: 'error', title: 'No se restauró nada (sus datos quedaron igual)', body: err instanceof Error ? err.message : 'No se pudo restaurar la copia.' });
+                    pushBanner({ intent: 'error', title: 'No se pudo restaurar', body: err instanceof Error ? err.message : 'No se pudo restaurar la copia.' });
                   } finally { setRestoring(false); }
                 }}>
-                {restoring ? 'Comprobando y restaurando…' : 'Restaurar esta copia'}
+                {restoring ? 'Restaurando…' : 'Restaurar'}
               </Button>
             </div>
           </section>
