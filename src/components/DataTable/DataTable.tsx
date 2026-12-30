@@ -1233,14 +1233,12 @@ export function DataTable<T extends { id: string }>({
                       {sorted === 'asc' && <ArrowSortUpLinesRegular fontSize={13} />}
                       {sorted === 'desc' && <ArrowSortDownLinesRegular fontSize={13} />}
                     </button>
-                    {onResizeColumn && (
-                      <div
-                        className={styles.resizer}
-                        onMouseDown={(e) => startResize(e, colId, width, meta?.minWidth ?? 40)}
-                        onDoubleClick={(e) => autoFitColumn(e, colId)}
-                        title="Arrastrar para ajustar o doble clic para autoajustar"
-                      />
-                    )}
+                    <div
+                      className={styles.resizer}
+                      onMouseDown={(e) => startResize(e, colId, width, meta?.minWidth ?? 40)}
+                      onDoubleClick={(e) => autoFitColumn(e, colId)}
+                      title="Arrastrar para ajustar o doble clic para autoajustar"
+                    />
                   </div>
                 );
               })
