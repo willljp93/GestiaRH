@@ -10,6 +10,8 @@ import {
 } from 'echarts/components';
 import { CanvasRenderer } from 'echarts/renderers';
 import type { EChartsCoreOption } from 'echarts/core';
+import { dataAdapter } from '../api/adapter';
+import { useAppStore } from '../store/useAppStore';
 
 echarts.use([
   BarChart,
@@ -51,9 +53,30 @@ export function EChartPanel({ option, height = 270 }: EChartPanelProps) {
   }, []);
 
   useEffect(() => {
-    if (instanceRef.current) {
-      instanceRef.current.setOption(option, { notMerge: true });
+    const chart = instanceRef.current;
+    if (!chart) return;
+    // WebView2 bloquea la descarga de saveAsImage: guardar vía Tauri.
+    const opt = option as Record<string, any>;
+    const feature = opt?.toolbox?.feature;
+    if (feature?.saveAsImage) {
+      const name = String(feature.saveAsImage.name ?? 'grafico');
+      const { saveAsImage: _drop, ...rest } = feature;
+      opt.toolbox = { ...opt.toolbox, feature: { ...rest, mySave: {
+        show: true, title: 'Guardar imagen',
+        icon: 'path://M14 3h-4V1H6v2H2v18h20V7l-8-4zM8 3h4v4H8V3zm12 16H4V5h2v6h12V5h2l2 2v12z',
+        onclick: async () => {
+          try {
+            const url = chart.getDataURL({ type: 'png', pixelRatio: 2, backgroundColor: '#1b1f24' });
+            const bytes = Uint8Array.from(atob(url.split(',')[1]), (c) => c.charCodeAt(0));
+            const saved = await dataAdapter.saveWorkerCardPng(`${name}.png`, bytes);
+            if (saved) useAppStore.getState().pushBanner({ intent: 'success', title: 'Imagen guardada', body: `${name}.png` });
+          } catch (err) {
+            useAppStore.getState().pushBanner({ intent: 'error', title: 'No se pudo guardar la imagen', body: err instanceof Error ? err.message : 'Intente nuevamente.' });
+          }
+        },
+      } } };
     }
+    chart.setOption(opt as EChartsCoreOption, { notMerge: true });
   }, [option]);
 
   return <div ref={containerRef} style={{ width: '100%', height: `${height}px` }} />;

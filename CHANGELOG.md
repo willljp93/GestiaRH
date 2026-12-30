@@ -4,12 +4,14 @@
 
 ### Paquete prueba CI #106 (2026-12-30)
 - **Respaldos**: la última copia manual ya se actualiza al guardar donde elija; nombres y textos breves y profesionales; detalles de la copia a restaurar visibles.
+- **Resumen**: «Guardar imagen» de la caja de herramientas guarda de verdad en la aplicación instalada.
 - **Columnas y alineación**: arrastrar con el ratón funciona (pointer events), además de las flechas.
 - **Auditoría**: ancho de columnas movible de verdad, guardado, con texto que se acomoda según el ancho.
 - **Avisos**: notificaciones flotantes que no mueven la interfaz; el historial se mantiene.
 - **Diseño**: DESIGN.md de GestiaRH en el repo.
 
 ### Paquete prueba CI #103 (2026-12-29)
+- **Resumen**: «Guardar imagen» de la caja de herramientas guarda de verdad en la aplicación instalada.
 - **Columnas y alineación**: arrastrar filas para ordenar qué columna sale primero (solo ahí, no en los encabezados) y negrita por columna con interruptor; todo guardado. Texto de filas en peso normal.
 - **Filtro activo**: la × dentro del filtro en vez de la flecha, fondo suave de acento en todo el control; el botón Auditoría queda como estaba. Campos de entrada sin recuadro de foco: solo la línea inferior.
 - **Resumen**: gráficos sin etiquetas solapadas (valores donde caben, escala en horizontal si hay muchos grupos, dona sin encimes), engranaje de configuración por gráfico (valores, colores, orientación, orden y cantidad) y caja de herramientas (guardar imagen, ver datos, acercar, restablecer).

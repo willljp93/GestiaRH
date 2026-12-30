@@ -2289,7 +2289,10 @@ export const dataAdapter = {
       });
       return true;
     }
-    return false;
+    const url = URL.createObjectURL(new Blob([bytes.buffer as ArrayBuffer], { type: 'image/png' }));
+    const a = document.createElement('a'); a.href = url; a.download = defaultFileName; a.click();
+    URL.revokeObjectURL(url);
+    return true;
   },
 
   // --- Notificaciones por usuario (SQLite en Tauri, aisladas por userId en vista web) ---
