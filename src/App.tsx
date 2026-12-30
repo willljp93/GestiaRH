@@ -51,6 +51,7 @@ import {
 import { AppIcon } from './components/AppIcon';
 import { AvisoCard } from './components/AvisoCard';
 import { AuthGate } from './components/AuthGate';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import {
   buildFluentTheme,
   resolveAccentRgb,
@@ -935,6 +936,7 @@ function WorkspaceShell() {
                     : styles.content
                 }
               >
+                <ErrorBoundary>
                 <Suspense
                   fallback={
                     <div
@@ -967,6 +969,7 @@ function WorkspaceShell() {
                     />
                   )}
                 </Suspense>
+                </ErrorBoundary>
               </main>
             </div>
           </div>

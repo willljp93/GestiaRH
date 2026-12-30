@@ -19,9 +19,9 @@ use crate::auth::{
 };
 use crate::ci::{normalize_grupo, validate_period, Ci11};
 use crate::db::{
-    create_verified_backup, gestiarh_backup_file_name, gestiarh_db_path_from, list_backups,
-    open_database, restore_verified_backup, run_migrations, sha256_hex, verify_backup_file,
-    CURRENT_SCHEMA_VERSION,
+    create_backup_kind, create_verified_backup, gestiarh_backup_file_name, gestiarh_db_path_from,
+    list_backups, open_database, restore_verified_backup, run_migrations, sha256_hex,
+    verify_backup_file, CURRENT_SCHEMA_VERSION,
 };
 use crate::error::RhError;
 use crate::excel::{
@@ -1006,11 +1006,82 @@ fn hashed_session_tokens_and_progressive_rate_limit() {
 
     // Expirar bloqueo temporal manualmente y comprobar que la clave correcta vuelve a entrar
     conn.execute(
-        "UPDATE auth_rate_limits SET locked_until = '2020-01-01T00:00:00+00:00'",
+        "UPDATE auth_rate_limits
+         SET locked_until = '2020-01-01T00:00:00+00:00', locked_until_epoch = 1577836800",
         [],
     )
     .unwrap();
     assert!(login_session(&conn, "root", "ClaveSegura2025").is_ok());
+}
+
+#[test]
+fn auth_sin_enumeracion_epoch_y_rate_limit_fail_closed() {
+    let mut conn = Connection::open_in_memory().unwrap();
+    run_migrations(&conn).unwrap();
+    let boot = bootstrap_admin(&mut conn, "root", "Admin", "ClaveSegura2025").unwrap();
+
+    // Cuenta inexistente y clave incorrecta: mismo mensaje exacto.
+    let no_existe = login_session(&conn, "fantasma", "ClaveMala!").unwrap_err();
+    let clave_mala = login_session(&conn, "root", "ClaveMala!").unwrap_err();
+    assert_eq!(no_existe.to_string(), clave_mala.to_string());
+
+    // La sesión guarda epoch numérico y expira por él aunque el texto diga
+    // otra cosa.
+    let epoch: i64 = conn
+        .query_row("SELECT expires_at_epoch FROM sessions LIMIT 1", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert!(epoch > chrono::Utc::now().timestamp());
+    conn.execute(
+        "UPDATE sessions SET expires_at_epoch = 1577836800,
+                             expires_at = '2999-01-01T00:00:00+00:00'",
+        [],
+    )
+    .unwrap();
+    assert!(validate_session(&conn, &boot.session.token).is_err());
+
+    // Fail-closed: sin tabla de bloqueos, el acceso se deniega con el
+    // error real en vez de dejar pasar el intento.
+    conn.execute_batch("DROP TABLE auth_rate_limits;").unwrap();
+    let err = login_session(&conn, "root", "ClaveSegura2025").unwrap_err();
+    assert!(matches!(err, RhError::Database(_)), "fue: {err}");
+}
+
+#[test]
+fn copia_elegida_no_borra_destino_si_falla() {
+    let tmp_dir = std::env::temp_dir().join(format!("rh_bkp_{}", Uuid::new_v4()));
+    fs::create_dir_all(&tmp_dir).unwrap();
+    let db_path = tmp_dir.join("live.sqlite");
+    let mut conn = open_database(&db_path).unwrap();
+    bootstrap_admin(&mut conn, "root", "Admin", "ClaveSegura2025").unwrap();
+
+    // Destino ocupado por una carpeta: la activación final debe fallar sin
+    // borrarla y sin dejar temporales.
+    let dest = tmp_dir.join("copia.sqlite");
+    fs::create_dir_all(&dest).unwrap();
+    fs::write(dest.join("centinela.txt"), b"intacto").unwrap();
+    assert!(create_backup_kind(&conn, &db_path, "elegida", Some(&dest), 0).is_err());
+    assert_eq!(
+        fs::read(dest.join("centinela.txt")).unwrap(),
+        b"intacto".to_vec()
+    );
+    let leftovers: Vec<_> = fs::read_dir(&tmp_dir)
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .filter(|e| e.file_name().to_string_lossy().contains(".tmp-"))
+        .collect();
+    assert!(leftovers.is_empty(), "quedaron temporales: {leftovers:?}");
+
+    // Y una copia elegida válida reemplaza el archivo anterior.
+    let dest2 = tmp_dir.join("copia2.sqlite");
+    fs::write(&dest2, b"viejo").unwrap();
+    let info = create_backup_kind(&conn, &db_path, "elegida", Some(&dest2), 0).unwrap();
+    assert!(info.integrity_ok);
+    assert_ne!(fs::read(&dest2).unwrap(), b"viejo".to_vec());
+
+    drop(conn);
+    let _ = fs::remove_dir_all(&tmp_dir);
 }
 
 #[test]

@@ -134,27 +134,48 @@ fn lockout_seconds_for_attempts(attempts: i64) -> i64 {
 }
 
 fn check_rate_limit(conn: &Connection, rate_key: &str) -> RhResult<()> {
-    let row: Option<(i64, Option<String>)> = conn
-        .query_row(
-            "SELECT failed_attempts, locked_until FROM auth_rate_limits WHERE rate_key = ?1",
-            params![rate_key],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .ok();
-    let Some((attempts, Some(until_str))) = row else {
-        return Ok(());
+    // Fail-closed: un error al leer el bloqueo nunca deja pasar el intento.
+    let row = conn.query_row(
+        "SELECT failed_attempts, locked_until, locked_until_epoch
+         FROM auth_rate_limits WHERE rate_key = ?1",
+        params![rate_key],
+        |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, Option<String>>(1)?,
+                r.get::<_, Option<i64>>(2)?,
+            ))
+        },
+    );
+    let (attempts, until_str, until_epoch) = match row {
+        Ok(v) => v,
+        Err(rusqlite::Error::QueryReturnedNoRows) => return Ok(()),
+        Err(e) => return Err(RhError::Database(e)),
     };
-    let Ok(until) = chrono::DateTime::parse_from_rfc3339(&until_str) else {
-        return Ok(());
+    // El epoch numérico manda; el texto solo es respaldo de bases viejas.
+    let until_epoch = match (until_epoch, until_str.as_deref()) {
+        (Some(epoch), _) => Some(epoch),
+        (None, Some(text)) => match chrono::DateTime::parse_from_rfc3339(text) {
+            Ok(dt) => Some(dt.timestamp()),
+            // Fecha ilegible con bloqueo registrado: se mantiene el bloqueo.
+            Err(_) => {
+                return Err(RhError::RateLimited(
+                    "Demasiados intentos fallidos. Espere unos minutos y vuelva a intentarlo."
+                        .into(),
+                ))
+            }
+        },
+        (None, None) => None,
     };
-    let now = Utc::now();
-    let remaining = (until.with_timezone(&Utc) - now).num_seconds();
-    if remaining > 0 {
-        let msg = format!(
-            "Cuenta bloqueada temporalmente tras {attempts} intentos fallidos. \
-             Reintente en {remaining} s."
-        );
-        return Err(RhError::RateLimited(msg));
+    if let Some(until) = until_epoch {
+        let remaining = until - Utc::now().timestamp();
+        if remaining > 0 {
+            let msg = format!(
+                "Cuenta bloqueada temporalmente tras {attempts} intentos fallidos. \
+                 Reintente en {remaining} s."
+            );
+            return Err(RhError::RateLimited(msg));
+        }
     }
     Ok(())
 }
@@ -166,13 +187,17 @@ fn register_rate_failure(
     username: &str,
     user_id: Option<&str>,
 ) -> RhResult<Option<i64>> {
-    let prev: i64 = conn
-        .query_row(
-            "SELECT failed_attempts FROM auth_rate_limits WHERE rate_key = ?1",
-            params![rate_key],
-            |r| r.get(0),
-        )
-        .unwrap_or(0);
+    // Fail-closed: si no se puede leer ni guardar el intento, el error sube
+    // y el acceso se deniega igual; nunca se reinicia el conteo en silencio.
+    let prev = match conn.query_row(
+        "SELECT failed_attempts FROM auth_rate_limits WHERE rate_key = ?1",
+        params![rate_key],
+        |r| r.get::<_, i64>(0),
+    ) {
+        Ok(v) => v,
+        Err(rusqlite::Error::QueryReturnedNoRows) => 0,
+        Err(e) => return Err(RhError::Database(e)),
+    };
     let attempts = prev + 1;
     let lock_secs = lockout_seconds_for_attempts(attempts);
     let now = Utc::now();
@@ -182,32 +207,46 @@ fn register_rate_failure(
     } else {
         None
     };
+    let locked_until_epoch = if lock_secs > 0 {
+        Some(now.timestamp() + lock_secs)
+    } else {
+        None
+    };
 
     conn.execute(
-        "INSERT INTO auth_rate_limits (rate_key, failed_attempts, locked_until, last_failed_at)
-         VALUES (?1, ?2, ?3, ?4)
+        "INSERT INTO auth_rate_limits
+            (rate_key, failed_attempts, locked_until, locked_until_epoch, last_failed_at)
+         VALUES (?1, ?2, ?3, ?4, ?5)
          ON CONFLICT(rate_key) DO UPDATE SET
             failed_attempts = excluded.failed_attempts,
             locked_until = excluded.locked_until,
+            locked_until_epoch = excluded.locked_until_epoch,
             last_failed_at = excluded.last_failed_at",
-        params![rate_key, attempts, locked_until, now_str],
+        params![
+            rate_key,
+            attempts,
+            locked_until,
+            locked_until_epoch,
+            now_str
+        ],
     )?;
 
     if lock_secs > 0 {
         let detail = format!(
             "Bloqueo temporal aplicado por {lock_secs} s tras {attempts} intentos ({event_type})."
         );
-        let _ = record_auth_audit(conn, "rate_limited", username, user_id, false, &detail);
+        record_auth_audit(conn, "rate_limited", username, user_id, false, &detail)?;
         return Ok(Some(lock_secs));
     }
     Ok(None)
 }
 
-fn clear_rate_limit(conn: &Connection, rate_key: &str) {
-    let _ = conn.execute(
+fn clear_rate_limit(conn: &Connection, rate_key: &str) -> RhResult<()> {
+    conn.execute(
         "DELETE FROM auth_rate_limits WHERE rate_key = ?1",
         params![rate_key],
-    );
+    )?;
+    Ok(())
 }
 
 fn hash_secret(secret: &str) -> RhResult<String> {
@@ -227,6 +266,13 @@ fn verify_secret(secret: &str, hash: &str) -> bool {
                 .ok()
         })
         .is_some()
+}
+
+/// Hash de relleno para verificar también cuando la cuenta no existe: así
+/// el tiempo de respuesta no revela si un usuario está registrado.
+fn dummy_secret_hash() -> &'static str {
+    static DUMMY: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    DUMMY.get_or_init(|| hash_secret("cuenta-inexistente-relleno").unwrap_or_default())
 }
 
 pub fn generate_recovery_code() -> String {
@@ -306,11 +352,19 @@ fn create_session_for_user(conn: &Connection, user: UserAccount) -> RhResult<Ses
     let token_hash = hash_session_token(&token);
     let now = Utc::now();
     let created_at = now.to_rfc3339();
-    let expires_at = (now + Duration::hours(SESSION_TTL_HOURS)).to_rfc3339();
+    let expires = now + Duration::hours(SESSION_TTL_HOURS);
+    let expires_at = expires.to_rfc3339();
     conn.execute(
-        "INSERT INTO sessions (token_hash, user_id, created_at, expires_at, revoked_at)
-         VALUES (?1, ?2, ?3, ?4, NULL)",
-        params![token_hash, user.id, created_at, expires_at],
+        "INSERT INTO sessions
+            (token_hash, user_id, created_at, expires_at, expires_at_epoch, revoked_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, NULL)",
+        params![
+            token_hash,
+            user.id,
+            created_at,
+            expires_at,
+            expires.timestamp()
+        ],
     )?;
     Ok(SessionInfo {
         user,
@@ -397,7 +451,10 @@ pub fn bootstrap_admin(
     })
 }
 
-fn fetch_user_with_hash(conn: &Connection, username: &str) -> RhResult<(UserAccount, String)> {
+fn fetch_user_with_hash(
+    conn: &Connection,
+    username: &str,
+) -> RhResult<Option<(UserAccount, String)>> {
     let uname = username.trim().to_lowercase();
     conn.query_row(
         "SELECT id, username, display_name, role, password_hash, can_export,
@@ -427,68 +484,67 @@ fn fetch_user_with_hash(conn: &Connection, username: &str) -> RhResult<(UserAcco
             ))
         },
     )
-    .map_err(|_| RhError::Auth("Credenciales inválidas.".into()))
+    .map(Some)
+    .or_else(|e| match e {
+        rusqlite::Error::QueryReturnedNoRows => Ok(None),
+        other => Err(RhError::Database(other)),
+    })
 }
 
 pub fn login_session(conn: &Connection, username: &str, password: &str) -> RhResult<SessionInfo> {
     let uname = username.trim().to_lowercase();
     let rate_key = format!("login:{uname}");
     if let Err(err) = check_rate_limit(conn, &rate_key) {
-        let _ = record_auth_audit(
+        record_auth_audit(
             conn,
             "login",
             &uname,
             None,
             false,
             "Intento durante bloqueo.",
-        );
+        )?;
         return Err(err);
     }
 
-    let (user, hash) = match fetch_user_with_hash(conn, &uname) {
-        Ok(res) => res,
-        Err(err) => {
-            let _ = record_auth_audit(conn, "login", &uname, None, false, "Usuario no encontrado.");
-            if let Ok(Some(secs)) = register_rate_failure(conn, &rate_key, "login", &uname, None) {
-                let msg = format!("Demasiados intentos fallidos. Reintente en {secs} s.");
-                return Err(RhError::RateLimited(msg));
-            }
-            return Err(err);
-        }
+    // Sin enumeración: cuenta inexistente, clave incorrecta y cuenta
+    // deshabilitada responden igual y tardan lo mismo (verificación de
+    // relleno cuando no hay cuenta). El detalle solo queda en auditoría.
+    let found = fetch_user_with_hash(conn, &uname)?;
+    let (user, password_ok) = match &found {
+        Some((user, hash)) => (Some(user.clone()), verify_secret(password, hash)),
+        None => (None, verify_secret(password, dummy_secret_hash())),
     };
-
-    if !user.active {
-        let _ = record_auth_audit(
+    let active_ok = user.as_ref().map(|u| u.active).unwrap_or(false);
+    if !password_ok || !active_ok {
+        let detail = match (&user, password_ok) {
+            (None, _) => "Usuario no encontrado.",
+            (Some(_), false) => "Contraseña incorrecta.",
+            (Some(_), true) => "Intento de acceso a cuenta deshabilitada.",
+        };
+        record_auth_audit(
             conn,
             "login",
             &uname,
-            Some(&user.id),
+            user.as_ref().map(|u| u.id.as_str()),
             false,
-            "Intento de acceso a cuenta deshabilitada.",
-        );
-        let msg = "Esta cuenta se encuentra deshabilitada.";
-        return Err(RhError::Auth(msg.into()));
-    }
-
-    if !verify_secret(password, &hash) {
-        let _ = record_auth_audit(
+            detail,
+        )?;
+        // Fail-closed: si no se puede registrar el fallo, ese error manda.
+        if let Some(secs) = register_rate_failure(
             conn,
+            &rate_key,
             "login",
             &uname,
-            Some(&user.id),
-            false,
-            "Contraseña incorrecta.",
-        );
-        if let Ok(Some(secs)) =
-            register_rate_failure(conn, &rate_key, "login", &uname, Some(&user.id))
-        {
+            user.as_ref().map(|u| u.id.as_str()),
+        )? {
             let msg = format!("Demasiados intentos fallidos. Reintente en {secs} s.");
             return Err(RhError::RateLimited(msg));
         }
         return Err(RhError::Auth("Credenciales inválidas.".into()));
     }
+    let user = user.expect("cuenta activa verificada");
 
-    clear_rate_limit(conn, &rate_key);
+    clear_rate_limit(conn, &rate_key)?;
     let session = create_session_for_user(conn, user.clone())?;
     record_auth_audit(
         conn,
@@ -509,14 +565,14 @@ pub fn validate_session(conn: &Connection, token: &str) -> RhResult<UserAccount>
     let token_hash = hash_session_token(clean_token);
 
     let row = conn.query_row(
-        "SELECT s.expires_at, s.revoked_at, u.id, u.username, u.display_name, u.role,
+        "SELECT s.expires_at, s.expires_at_epoch, s.revoked_at, u.id, u.username, u.display_name, u.role,
                 u.can_export, u.must_change_password, u.active, u.created_at, u.avatar_data
          FROM sessions s
          INNER JOIN users u ON u.id = s.user_id
          WHERE s.token_hash = ?1",
         params![token_hash],
         |r| {
-            let role_s: String = r.get(5)?;
+            let role_s: String = r.get(6)?;
             let role = if role_s == "admin" {
                 Role::Admin
             } else {
@@ -524,36 +580,50 @@ pub fn validate_session(conn: &Connection, token: &str) -> RhResult<UserAccount>
             };
             Ok((
                 r.get::<_, String>(0)?,
-                r.get::<_, Option<String>>(1)?,
+                r.get::<_, Option<i64>>(1)?,
+                r.get::<_, Option<String>>(2)?,
                 UserAccount {
-                    id: r.get(2)?,
-                    username: r.get(3)?,
-                    display_name: r.get(4)?,
+                    id: r.get(3)?,
+                    username: r.get(4)?,
+                    display_name: r.get(5)?,
                     role,
-                    can_export: r.get::<_, i64>(6)? != 0,
-                    must_change_password: r.get::<_, i64>(7)? != 0,
-                    active: r.get::<_, i64>(8)? != 0,
-                    created_at: r.get(9)?,
-                    avatar_data: r.get(10)?,
+                    can_export: r.get::<_, i64>(7)? != 0,
+                    must_change_password: r.get::<_, i64>(8)? != 0,
+                    active: r.get::<_, i64>(9)? != 0,
+                    created_at: r.get(10)?,
+                    avatar_data: r.get(11)?,
                 },
             ))
         },
     );
 
-    let (expires_at, revoked_at, user) =
-        row.map_err(|_| RhError::Auth("Sesión inválida o cerrada. Inicie sesión.".into()))?;
+    let (expires_at, expires_epoch, revoked_at, user) = row.map_err(|e| match e {
+        rusqlite::Error::QueryReturnedNoRows => {
+            RhError::Auth("Sesión inválida o cerrada. Inicie sesión.".into())
+        }
+        other => RhError::Database(other),
+    })?;
 
     if revoked_at.is_some() {
         let msg = "La sesión fue cerrada. Inicie sesión nuevamente.";
         return Err(RhError::Auth(msg.into()));
     }
 
-    let now = Utc::now().to_rfc3339();
-    if expires_at <= now {
-        let _ = conn.execute(
+    // Expiración por epoch numérico; el texto solo respalda bases viejas y
+    // una fecha ilegible cuenta como expirada (fail-closed).
+    let expires_epoch = expires_epoch.or_else(|| {
+        chrono::DateTime::parse_from_rfc3339(&expires_at)
+            .ok()
+            .map(|dt| dt.timestamp())
+    });
+    if expires_epoch
+        .map(|e| e <= Utc::now().timestamp())
+        .unwrap_or(true)
+    {
+        conn.execute(
             "UPDATE sessions SET revoked_at = ?1 WHERE token_hash = ?2 AND revoked_at IS NULL",
-            params![now, token_hash],
-        );
+            params![Utc::now().to_rfc3339(), token_hash],
+        )?;
         let msg = "La sesión ha expirado. Inicie sesión nuevamente.";
         return Err(RhError::Auth(msg.into()));
     }
@@ -621,7 +691,8 @@ pub fn change_password(
         return Err(RhError::Validation(msg.into()));
     }
 
-    let (_, current_hash) = fetch_user_with_hash(conn, &actor.username)?;
+    let (_, current_hash) = fetch_user_with_hash(conn, &actor.username)?
+        .ok_or_else(|| RhError::Auth("Credenciales inválidas.".into()))?;
     if !verify_secret(current_password, &current_hash) {
         let _ = record_auth_audit(
             conn,
@@ -687,84 +758,72 @@ pub fn reset_password_with_recovery_code(
     let uname = username.trim().to_lowercase();
     let rate_key = format!("recover:{uname}");
     if let Err(err) = check_rate_limit(conn, &rate_key) {
-        let _ = record_auth_audit(
+        record_auth_audit(
             conn,
             "recovery_used",
             &uname,
             None,
             false,
             "Intento de recuperación durante bloqueo.",
-        );
+        )?;
         return Err(err);
     }
 
-    let row = conn
-        .query_row(
-            "SELECT id, recovery_code_hash, active FROM users WHERE username = ?1",
-            params![uname],
-            |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, Option<String>>(1)?,
-                    r.get::<_, i64>(2)? != 0,
-                ))
-            },
-        )
-        .map_err(|_| RhError::Auth("Usuario o código de recuperación inválido.".into()));
-
-    let (id, rec_hash, active) = match row {
-        Ok(v) => v,
-        Err(err) => {
-            let _ = record_auth_audit(
-                conn,
-                "recovery_used",
-                &uname,
-                None,
-                false,
-                "Usuario inválido en recuperación.",
-            );
-            if let Ok(Some(secs)) = register_rate_failure(conn, &rate_key, "recover", &uname, None)
-            {
-                let msg = format!("Demasiados intentos de recuperación. Reintente en {secs} s.");
-                return Err(RhError::RateLimited(msg));
-            }
-            return Err(err);
-        }
+    // Sin enumeración: usuario inexistente, cuenta deshabilitada, sin
+    // código activo y código incorrecto responden igual y tardan lo mismo.
+    let row = conn.query_row(
+        "SELECT id, recovery_code_hash, active FROM users WHERE username = ?1",
+        params![uname],
+        |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, Option<String>>(1)?,
+                r.get::<_, i64>(2)? != 0,
+            ))
+        },
+    );
+    let found = match row {
+        Ok(v) => Some(v),
+        Err(rusqlite::Error::QueryReturnedNoRows) => None,
+        Err(e) => return Err(RhError::Database(e)),
     };
-
-    if !active {
-        let _ = record_auth_audit(
+    let code_ok = match &found {
+        Some((_, Some(stored), _)) => verify_secret(recovery_code.trim(), stored),
+        _ => verify_secret(recovery_code.trim(), dummy_secret_hash()),
+    };
+    let active_ok = found
+        .as_ref()
+        .map(|(_, _, active)| *active)
+        .unwrap_or(false);
+    if !code_ok || !active_ok {
+        let detail = match (&found, code_ok) {
+            (None, _) => "Usuario inválido en recuperación.",
+            (Some((_, None, _)), _) => "Sin código de recuperación activo.",
+            (Some(_), false) => "Código de recuperación incorrecto.",
+            (Some(_), true) => "Cuenta deshabilitada intentó recuperación.",
+        };
+        record_auth_audit(
             conn,
             "recovery_used",
             &uname,
-            Some(&id),
+            found.as_ref().map(|(id, _, _)| id.as_str()),
             false,
-            "Cuenta deshabilitada intentó recuperación.",
-        );
-        let msg = "Esta cuenta se encuentra deshabilitada.";
-        return Err(RhError::Auth(msg.into()));
-    }
-
-    let stored = rec_hash.ok_or_else(|| {
-        RhError::Auth("No existe un código de recuperación activo para esta cuenta.".into())
-    })?;
-    if !verify_secret(recovery_code.trim(), &stored) {
-        let _ = record_auth_audit(
+            detail,
+        )?;
+        if let Some(secs) = register_rate_failure(
             conn,
-            "recovery_used",
+            &rate_key,
+            "recover",
             &uname,
-            Some(&id),
-            false,
-            "Código de recuperación incorrecto.",
-        );
-        if let Ok(Some(secs)) = register_rate_failure(conn, &rate_key, "recover", &uname, Some(&id))
-        {
+            found.as_ref().map(|(id, _, _)| id.as_str()),
+        )? {
             let msg = format!("Demasiados intentos de recuperación. Reintente en {secs} s.");
             return Err(RhError::RateLimited(msg));
         }
-        let msg = "Código de recuperación inválido.";
+        let msg = "Usuario o código de recuperación inválido.";
         return Err(RhError::Auth(msg.into()));
     }
+    let (id, _, _) = found.expect("cuenta activa con código verificado");
 
     let new_hash = hash_secret(new_password)?;
     let next_recovery = generate_recovery_code();
@@ -772,7 +831,7 @@ pub fn reset_password_with_recovery_code(
     let now = Utc::now().to_rfc3339();
 
     let tx = conn.transaction()?;
-    clear_rate_limit(&tx, &rate_key);
+    clear_rate_limit(&tx, &rate_key)?;
     tx.execute(
         "UPDATE users
          SET password_hash = ?1, recovery_code_hash = ?2, must_change_password = 0
@@ -1221,13 +1280,19 @@ pub fn verify_admin_password(
         let msg = "Debe ingresar su contraseña actual de administrador para confirmar esta acción.";
         return Err(RhError::Auth(msg.into()));
     }
-    let pw_hash: String = conn
-        .query_row(
-            "SELECT password_hash FROM users WHERE id = ?1 AND active = 1",
-            params![actor.id],
-            |r| r.get(0),
-        )
-        .map_err(|_| RhError::Auth("La cuenta administradora no está activa.".into()))?;
+    let pw_hash: String = match conn.query_row(
+        "SELECT password_hash FROM users WHERE id = ?1 AND active = 1",
+        params![actor.id],
+        |r| r.get(0),
+    ) {
+        Ok(v) => v,
+        Err(rusqlite::Error::QueryReturnedNoRows) => {
+            return Err(RhError::Auth(
+                "La cuenta administradora no está activa.".into(),
+            ))
+        }
+        Err(e) => return Err(RhError::Database(e)),
+    };
     if !verify_secret(current_password, &pw_hash) {
         let lock_secs = register_rate_failure(
             conn,
@@ -1252,7 +1317,7 @@ pub fn verify_admin_password(
         let msg = "La contraseña de administrador es incorrecta. Operación cancelada.";
         return Err(RhError::Auth(msg.into()));
     }
-    clear_rate_limit(conn, &rate_key);
+    clear_rate_limit(conn, &rate_key)?;
     Ok(())
 }
 

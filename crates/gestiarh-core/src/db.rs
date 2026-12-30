@@ -1110,6 +1110,40 @@ pub fn run_migrations(conn: &Connection) -> RhResult<()> {
         }
     }
 
+    // Expiración numérica (epoch, segundos UTC): la comparación de fechas
+    // como texto es frágil ante formatos distintos. Las columnas de texto
+    // se conservan por compatibilidad; el epoch manda al validar.
+    if has_table(conn, "sessions")? && !has_column(conn, "sessions", "expires_at_epoch")? {
+        conn.execute(
+            "ALTER TABLE sessions ADD COLUMN expires_at_epoch INTEGER",
+            [],
+        )?;
+    }
+    if has_table(conn, "sessions")? {
+        conn.execute(
+            "UPDATE sessions
+             SET expires_at_epoch = CAST(strftime('%s', expires_at) AS INTEGER)
+             WHERE expires_at_epoch IS NULL",
+            [],
+        )?;
+    }
+    if has_table(conn, "auth_rate_limits")?
+        && !has_column(conn, "auth_rate_limits", "locked_until_epoch")?
+    {
+        conn.execute(
+            "ALTER TABLE auth_rate_limits ADD COLUMN locked_until_epoch INTEGER",
+            [],
+        )?;
+    }
+    if has_table(conn, "auth_rate_limits")? {
+        conn.execute(
+            "UPDATE auth_rate_limits
+             SET locked_until_epoch = CAST(strftime('%s', locked_until) AS INTEGER)
+             WHERE locked_until_epoch IS NULL AND locked_until IS NOT NULL",
+            [],
+        )?;
+    }
+
     Ok(())
 }
 
@@ -3040,9 +3074,8 @@ pub fn create_backup_kind(
                 "No se puede guardar la copia encima de los datos en uso.".into(),
             ));
         }
-        if dest.exists() {
-            fs::remove_file(dest)?;
-        }
+        // Nunca se borra el destino antes: la copia nueva se prepara y se
+        // verifica en un temporal hermano y solo al final lo reemplaza.
         dest.to_path_buf()
     } else {
         let backup_dir = default_backup_dir(db_path);
@@ -3054,9 +3087,34 @@ pub fn create_backup_kind(
             format!("gestiarh_copia_{kind}_{ts}.sqlite")
         })
     };
-    let escaped = backup_path.to_string_lossy().replace('\'', "''");
-    conn.execute_batch(&format!("VACUUM INTO '{escaped}';"))?;
-    let (sha256, byte_len, verified_tables) = verify_backup_file(conn, &backup_path)?;
+    // Temporal hermano único: si algo falla, el destino anterior queda
+    // intacto y el temporal se limpia. La ruta va como parámetro, nunca
+    // interpolada en el SQL.
+    let tmp_path = {
+        let mut os = backup_path.as_os_str().to_os_string();
+        os.push(format!(".tmp-{}", Uuid::new_v4()));
+        PathBuf::from(os)
+    };
+    let prepare = (|| -> RhResult<(String, u64, String)> {
+        conn.execute(
+            "VACUUM INTO ?1",
+            params![tmp_path.to_string_lossy().as_ref()],
+        )?;
+        let verified = verify_backup_file(conn, &tmp_path)?;
+        // Volcar a disco antes de activar el nombre definitivo.
+        fs::File::open(&tmp_path)?.sync_all()?;
+        fs::rename(&tmp_path, &backup_path)?;
+        Ok(verified)
+    })();
+    let (sha256, byte_len, verified_tables) = match prepare {
+        Ok(v) => v,
+        Err(e) => {
+            let _ = fs::remove_file(&tmp_path);
+            let _ = fs::remove_file(sidecar_path(&tmp_path, "-wal"));
+            let _ = fs::remove_file(sidecar_path(&tmp_path, "-shm"));
+            return Err(e);
+        }
+    };
     let id = Uuid::new_v4().to_string();
     let created_at = Utc::now().to_rfc3339();
     let path_str = backup_path.to_string_lossy().to_string();
@@ -3252,6 +3310,50 @@ fn rollback_db_files(
     errs
 }
 
+/// Tras un fallo de restauración: devuelve los archivos anteriores a su
+/// sitio y reabre la base original en `conn`. Si ni así abre, activa la
+/// copia previa verificada como base. Solo si todo falla devuelve los
+/// errores acumulados (la copia previa sigue en disco para rescate manual).
+#[allow(clippy::too_many_arguments)]
+fn reopen_after_failed_restore(
+    conn: &mut Connection,
+    db_path: &Path,
+    prev_db: &Path,
+    prev_wal: &Path,
+    prev_shm: &Path,
+    wal_path: &Path,
+    shm_path: &Path,
+    safety_path: &Path,
+) -> Vec<String> {
+    let mut errs = rollback_db_files(db_path, prev_db, prev_wal, prev_shm, wal_path, shm_path);
+    match open_database(db_path) {
+        Ok(reopened) => {
+            *conn = reopened;
+            return errs;
+        }
+        Err(e) => errs.push(format!("No se pudo reabrir la base anterior: {e}")),
+    }
+    for path in [db_path, wal_path, shm_path] {
+        if path.exists() {
+            let _ = fs::remove_file(path);
+        }
+    }
+    match fs::copy(safety_path, db_path) {
+        Ok(_) => match open_database(db_path) {
+            Ok(reopened) => *conn = reopened,
+            Err(e) => errs.push(format!(
+                "No se pudo abrir ni la copia previa verificada ({}): {e}",
+                safety_path.display()
+            )),
+        },
+        Err(e) => errs.push(format!(
+            "No se pudo recuperar la copia previa verificada ({}): {e}",
+            safety_path.display()
+        )),
+    }
+    errs
+}
+
 /// Restaura de forma segura un respaldo SQLite verificado:
 /// 1) Impide autorrestauración y valida tamaño, SHA-256, integridad y tablas.
 /// 2) Crea un respaldo previo verificado de la base activa antes de tocarla.
@@ -3312,108 +3414,163 @@ pub fn restore_verified_backup(
         return Err(err);
     }
 
+    // Abrir (y migrar) la copia verificada ANTES de tocar la conexión viva:
+    // si no abre, no se ha movido ni un archivo de la base activa.
+    match open_database(&tmp_restore) {
+        Ok(probe) => {
+            let _ = probe.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
+            drop(probe);
+            let _ = fs::remove_file(sidecar_path(&tmp_restore, "-wal"));
+            let _ = fs::remove_file(sidecar_path(&tmp_restore, "-shm"));
+        }
+        Err(err) => {
+            let _ = fs::remove_file(&tmp_restore);
+            let _ = fs::remove_file(sidecar_path(&tmp_restore, "-wal"));
+            let _ = fs::remove_file(sidecar_path(&tmp_restore, "-shm"));
+            return Err(RhError::BackupFailed(format!(
+                "La copia elegida no pudo abrirse; no se tocó la base en uso: {err}"
+            )));
+        }
+    }
+
+    let safety_path = PathBuf::from(&safety_backup.path);
     let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
     let old_conn = std::mem::replace(conn, Connection::open_in_memory()?);
     drop(old_conn);
 
+    // A partir de aquí, cualquier fallo revierte los archivos y reabre la
+    // base original (o, en el peor caso, la copia previa verificada): la
+    // conexión nunca queda apuntando a una memoria vacía.
+    macro_rules! fail_restore {
+        ($msg:expr) => {{
+            let _ = fs::remove_file(&tmp_restore);
+            let errs = reopen_after_failed_restore(
+                conn,
+                db_path,
+                &prev_db,
+                &prev_wal,
+                &prev_shm,
+                &wal_path,
+                &shm_path,
+                &safety_path,
+            );
+            let suffix = if errs.is_empty() {
+                " Se revirtió intacta la base anterior.".to_string()
+            } else {
+                format!(" Advertencias al revertir: {}", errs.join("; "))
+            };
+            return Err(RhError::BackupFailed(format!("{}{suffix}", $msg)));
+        }};
+    }
+
     if db_path.exists() {
         if let Err(e) = fs::rename(db_path, &prev_db) {
-            let _ = fs::remove_file(&tmp_restore);
-            if let Ok(reopened) = open_database(db_path) {
-                *conn = reopened;
+            // La base activa sigue en su sitio: basta reabrirla.
+            match open_database(db_path) {
+                Ok(reopened) => *conn = reopened,
+                Err(_) => {
+                    let errs = reopen_after_failed_restore(
+                        conn,
+                        db_path,
+                        &prev_db,
+                        &prev_wal,
+                        &prev_shm,
+                        &wal_path,
+                        &shm_path,
+                        &safety_path,
+                    );
+                    let _ = fs::remove_file(&tmp_restore);
+                    return Err(RhError::BackupFailed(format!(
+                        "No se pudo apartar la base activa: {e}. Advertencias al revertir: {}",
+                        errs.join("; ")
+                    )));
+                }
             }
-            let msg = format!("No se pudo apartar la base activa: {e}");
-            return Err(RhError::BackupFailed(msg));
+            let _ = fs::remove_file(&tmp_restore);
+            return Err(RhError::BackupFailed(format!(
+                "No se pudo apartar la base activa: {e}. Se revirtió intacta la base anterior."
+            )));
         }
     }
     if wal_path.exists() {
         if let Err(e) = fs::rename(&wal_path, &prev_wal) {
-            let _ = fs::remove_file(&tmp_restore);
-            let _ = fs::rename(&prev_db, db_path);
-            if let Ok(reopened) = open_database(db_path) {
-                *conn = reopened;
-            }
-            let msg = format!("No se pudo apartar archivo temporal WAL: {e}");
-            return Err(RhError::BackupFailed(msg));
+            fail_restore!(format!(
+                "No se pudo apartar el archivo temporal de la base: {e}."
+            ));
         }
     }
     if shm_path.exists() {
         if let Err(e) = fs::rename(&shm_path, &prev_shm) {
-            let _ = fs::remove_file(&tmp_restore);
-            let _ = fs::rename(&prev_db, db_path);
-            if prev_wal.exists() {
-                let _ = fs::rename(&prev_wal, &wal_path);
-            }
-            if let Ok(reopened) = open_database(db_path) {
-                *conn = reopened;
-            }
-            let msg = format!("No se pudo apartar archivo temporal SHM: {e}");
-            return Err(RhError::BackupFailed(msg));
+            fail_restore!(format!(
+                "No se pudo apartar el archivo temporal de la base: {e}."
+            ));
         }
     }
-
     if let Err(e) = fs::rename(&tmp_restore, db_path) {
-        let _ = fs::remove_file(&tmp_restore);
-        let rollback_errs = rollback_db_files(
-            db_path, &prev_db, &prev_wal, &prev_shm, &wal_path, &shm_path,
-        );
-        if let Ok(reopened) = open_database(db_path) {
-            *conn = reopened;
-        }
-        let suffix = if rollback_errs.is_empty() {
-            String::new()
-        } else {
-            format!(" Advertencias al revertir: {}", rollback_errs.join("; "))
-        };
-        let msg = format!("No se pudo activar el archivo restaurado: {e}.{suffix}");
-        return Err(RhError::BackupFailed(msg));
+        fail_restore!(format!("No se pudo activar la copia restaurada: {e}."));
     }
 
     let reopened = match open_database(db_path) {
         Ok(c) => c,
         Err(err) => {
-            let rollback_errs = rollback_db_files(
-                db_path, &prev_db, &prev_wal, &prev_shm, &wal_path, &shm_path,
+            fail_restore!(format!("La copia restaurada no pudo abrirse: {err}."));
+        }
+    };
+    *conn = reopened;
+
+    // Cerrar sesiones y registrar la copia previa; si esto falla también se
+    // revierte todo (los archivos anteriores aún no se han borrado).
+    let now = Utc::now().to_rfc3339();
+    let finish = (|| -> RhResult<usize> {
+        let revoked = conn.execute(
+            "UPDATE sessions SET revoked_at = ?1 WHERE revoked_at IS NULL",
+            params![now],
+        )?;
+        let log_id = Uuid::new_v4().to_string();
+        conn.execute(
+            "INSERT OR IGNORE INTO backups_log (
+                id, path, sha256, bytes, integrity_ok, verified_tables, created_at
+             ) VALUES (?1, ?2, ?3, ?4, 1, ?5, ?6)",
+            params![
+                log_id,
+                safety_backup.path,
+                safety_backup.sha256,
+                safety_backup.bytes as i64,
+                safety_backup.verified_tables,
+                now
+            ],
+        )?;
+        Ok(revoked)
+    })();
+    let revoked_sessions = match finish {
+        Ok(n) => n,
+        Err(err) => {
+            let broken = std::mem::replace(conn, Connection::open_in_memory()?);
+            drop(broken);
+            let errs = reopen_after_failed_restore(
+                conn,
+                db_path,
+                &prev_db,
+                &prev_wal,
+                &prev_shm,
+                &wal_path,
+                &shm_path,
+                &safety_path,
             );
-            if let Ok(orig) = open_database(db_path) {
-                *conn = orig;
-            }
-            let suffix = if rollback_errs.is_empty() {
-                "se revirtió intacta".to_string()
+            let suffix = if errs.is_empty() {
+                " Se revirtió intacta la base anterior.".to_string()
             } else {
-                format!("reversión con advertencias ({})", rollback_errs.join("; "))
+                format!(" Advertencias al revertir: {}", errs.join("; "))
             };
             return Err(RhError::BackupFailed(format!(
-                "La base restaurada no pudo abrirse ni migrarse; {suffix}: {err}"
+                "No se pudo completar la restauración: {err}.{suffix}"
             )));
         }
     };
 
-    *conn = reopened;
     let _ = fs::remove_file(&prev_db);
     let _ = fs::remove_file(&prev_wal);
     let _ = fs::remove_file(&prev_shm);
-
-    let now = Utc::now().to_rfc3339();
-    let revoked_sessions = conn.execute(
-        "UPDATE sessions SET revoked_at = ?1 WHERE revoked_at IS NULL",
-        params![now],
-    )?;
-
-    let log_id = Uuid::new_v4().to_string();
-    conn.execute(
-        "INSERT OR IGNORE INTO backups_log (
-            id, path, sha256, bytes, integrity_ok, verified_tables, created_at
-         ) VALUES (?1, ?2, ?3, ?4, 1, ?5, ?6)",
-        params![
-            log_id,
-            safety_backup.path,
-            safety_backup.sha256,
-            safety_backup.bytes as i64,
-            safety_backup.verified_tables,
-            now
-        ],
-    )?;
 
     Ok(RestoreBackupResult {
         restored_from_path: backup_str,
