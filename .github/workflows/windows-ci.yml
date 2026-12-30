@@ -29,6 +29,10 @@ jobs:
           toolchain: stable
           components: rustfmt, clippy
 
+      - name: Cache Cargo dependencies and build artifacts
+        uses: Swatinem/rust-cache@v2
+          
+
       - name: Ensure Cargo.lock exists
         shell: pwsh
         run: |
@@ -56,7 +60,7 @@ jobs:
         run: npm run build
 
       - name: Build Tauri 2 installer and portable executable
-        run: npx --yes @tauri-apps/cli@2 build -- --locked
+        run: npx --no-install tauri build -- --locked
 
       - name: Stage portable and normal NSIS installer
         shell: pwsh
@@ -84,7 +88,7 @@ jobs:
           Remove-Item -Recurse -Force -ErrorAction SilentlyContinue "target/release/bundle/nsis"
 
       - name: Build Tauri 2 offline NSIS installer (embedded WebView2)
-        run: npx --yes @tauri-apps/cli@2 build --bundles nsis --config src-tauri/tauri.webview2.conf.json -- --locked
+        run: npx --no-install tauri build --bundles nsis --config src-tauri/tauri.webview2.conf.json -- --locked
 
       - name: Stage and verify Windows deliverables
         shell: pwsh
@@ -170,4 +174,43 @@ jobs:
           path: artifacts/screenshots/
           if-no-files-found: error
           retention-days: 14
+
+  security-audit:
+    name: Security audit (report only)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install frontend dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Run npm audit (report only)
+        continue-on-error: true
+        run: npm audit --audit-level=moderate
+
+      - name: Install Rust stable toolchain
+        uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # master (stable)
+        with:
+          toolchain: stable
+
+      - name: Ensure Cargo.lock exists
+        run: |
+          if [ ! -f Cargo.lock ]; then cargo generate-lockfile; fi
+
+      - name: Install cargo-audit
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit
+
+      - name: Run cargo audit (report only)
+        continue-on-error: true
+        run: cargo audit
+
 
