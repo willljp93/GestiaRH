@@ -1,8 +1,6 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import {
-  Avatar,
-  Badge,
   Button,
   Dialog,
   DialogActions,
@@ -15,50 +13,26 @@ import {
   Input,
   makeStyles,
   MessageBar,
-  MessageBarActions,
   MessageBarBody,
   MessageBarTitle,
-  Popover,
-  PopoverSurface,
-  PopoverTrigger,
   Spinner,
-  Text,
   tokens,
-  Tooltip,
 } from '@fluentui/react-components';
-import {
-  AlertRegular,
-  ArrowTrendingLinesRegular,
-  BoardRegular,
-  CalendarMonthRegular,
-  CheckmarkCircleRegular,
-  ClipboardPasteRegular,
-  CopyRegular,
-  CutRegular,
-  DeleteRegular,
-  DismissRegular,
-  EyeOffRegular,
-  EyeRegular,
-  KeyRegular,
-  NavigationRegular,
-  SelectAllOnRegular,
-  PeopleTeamRegular,
-  SettingsRegular,
-  ShieldCheckmarkRegular,
-  SignOutRegular,
-  WrenchRegular,
-} from '@fluentui/react-icons';
-import { AppIcon } from './components/AppIcon';
+import { DismissRegular, EyeOffRegular, EyeRegular } from '@fluentui/react-icons';
 import { AvisoCard } from './components/AvisoCard';
 import { AuthGate } from './components/AuthGate';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { AppSidebar } from './components/shell/AppSidebar';
+import { AppTopHeader } from './components/shell/AppTopHeader';
+import { TextContextMenu } from './components/shell/TextContextMenu';
+import { NAV_ITEMS } from './components/shell/navigation';
 import {
   buildFluentTheme,
   resolveAccentRgb,
   resolveAccentSwatch,
   resolveEffectiveMode,
 } from './theme/fluentTheme';
-import { setBannerListener, useAppStore, type NavRoute } from './store/useAppStore';
+import { setBannerListener, useAppStore } from './store/useAppStore';
 import { dataAdapter, IS_TAURI_RUNTIME } from './api/adapter';
 import {
   qk,
@@ -67,7 +41,7 @@ import {
   useMarkNotificationReadMutation,
   useNotificationsQuery,
 } from './api/hooks';
-import { APP_BUILD, type SessionInfo } from './api/types';
+import type { SessionInfo } from './api/types';
 
 const DashboardPage = lazy(() =>
   import('./pages/DashboardPage').then((m) => ({ default: m.DashboardPage }))
@@ -109,58 +83,12 @@ const useStyles = makeStyles({
     width: '100vw',
     overflow: 'hidden',
   },
-  sidebar: {
-    display: 'flex',
-    flexDirection: 'column',
-    borderRight: `1px solid ${tokens.colorNeutralStroke2}`,
-    padding: '12px 10px',
-    gap: '8px',
-    flexShrink: 0,
-    transition: 'width 160ms ease',
-  },
-  brandRow: {
-    display: 'flex',
-    alignItems: 'center',
-    gap: '10px',
-    padding: '4px 6px 10px 6px',
-  },
-  navList: {
-    display: 'flex',
-    flexDirection: 'column',
-    gap: '4px',
-    flex: 1,
-  },
-  navBtn: {
-    justifyContent: 'flex-start',
-    height: '36px',
-    padding: '0 10px',
-    borderRadius: '6px',
-    whiteSpace: 'nowrap',
-  },
-  sidebarFooter: {
-    display: 'flex',
-    flexDirection: 'column',
-    gap: '6px',
-    paddingTop: '10px',
-    borderTop: `1px solid ${tokens.colorNeutralStroke2}`,
-    fontSize: '12px',
-  },
   mainCol: {
     flex: 1,
     display: 'flex',
     flexDirection: 'column',
     minWidth: 0,
     height: '100%',
-  },
-  topHeader: {
-    height: '48px',
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    padding: '0 16px',
-    borderBottom: `1px solid ${tokens.colorNeutralStroke2}`,
-    flexShrink: 0,
-    gap: '12px',
   },
   bannersWrap: {
     position: 'fixed',
@@ -190,237 +118,6 @@ const useStyles = makeStyles({
     overflow: 'hidden',
   },
 });
-
-const NAV_ITEMS: Array<{ key: NavRoute; label: string; icon: React.ReactElement; adminOnly?: boolean }> = [
-  { key: 'dashboard', label: 'Resumen', icon: <BoardRegular fontSize={18} /> },
-  { key: 'plantilla', label: 'Plantilla', icon: <PeopleTeamRegular fontSize={18} /> },
-  { key: 'comparativo', label: 'Comparativo', icon: <ArrowTrendingLinesRegular fontSize={18} /> },
-  { key: 'auditoria', label: 'Auditoría', icon: <ShieldCheckmarkRegular fontSize={18} /> },
-  { key: 'meses', label: 'Meses', icon: <CalendarMonthRegular fontSize={18} /> },
-  { key: 'informes', label: 'Informes', icon: <BoardRegular fontSize={18} /> },
-  { key: 'cumpleanos', label: 'Cumpleaños', icon: <PeopleTeamRegular fontSize={18} /> },
-  { key: 'administracion', label: 'Administración', icon: <WrenchRegular fontSize={18} />, adminOnly: true },
-  { key: 'settings', label: 'Ajustes', icon: <SettingsRegular fontSize={18} /> },
-];
-
-
-const VIEW_META: Record<NavRoute, { label: string; subtext: string }> = {
-  dashboard: { label: 'Resumen', subtext: 'Plantilla, vacantes y nómina del mes en un vistazo' },
-  plantilla: { label: 'Plantilla', subtext: 'Trabajadores del mes, plazas cubiertas y vacantes' },
-  comparativo: { label: 'Comparativo', subtext: 'Cambios de plantilla y nómina entre meses' },
-  auditoria: { label: 'Auditoría', subtext: 'Avisos y diferencias por revisar en los datos' },
-  meses: { label: 'Meses', subtext: 'Periodos de trabajo, apertura y cierre de meses' },
-  informes: { label: 'Informes', subtext: 'Reportes y documentos para imprimir o guardar' },
-  cumpleanos: { label: 'Cumpleaños', subtext: 'Cumpleaños de los trabajadores por fecha' },
-  administracion: { label: 'Administración', subtext: 'Catálogos, plazas aprobadas, esquema, usuarios e importación' },
-  settings: { label: 'Ajustes', subtext: 'Apariencia, perfil y preferencias de la aplicación' },
-};
-
-type TextMenuState = {
-  x: number;
-  y: number;
-  target: HTMLElement;
-  editable: HTMLInputElement | HTMLTextAreaElement | HTMLElement | null;
-  canEdit: boolean;
-  isPassword: boolean;
-  selectedText: string;
-};
-
-function replaceInputSelection(
-  el: HTMLInputElement | HTMLTextAreaElement,
-  text: string
-) {
-  const start = el.selectionStart ?? el.value.length;
-  const end = el.selectionEnd ?? el.value.length;
-  const next = el.value.slice(0, start) + text + el.value.slice(end);
-  const proto =
-    el instanceof HTMLTextAreaElement
-      ? HTMLTextAreaElement.prototype
-      : HTMLInputElement.prototype;
-  const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
-  if (setter) setter.call(el, next);
-  else el.value = next;
-  const caret = start + text.length;
-  try {
-    el.setSelectionRange(caret, caret);
-  } catch {
-    // Algunos tipos de campo no admiten selección programática.
-  }
-  el.dispatchEvent(new Event('input', { bubbles: true }));
-}
-
-/** Menú contextual propio: solo aparece sobre texto seleccionado o formularios. */
-function TextContextMenu() {
-  const [menu, setMenu] = useState<TextMenuState | null>(null);
-  const menuRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    const close = () => setMenu(null);
-    const onContextMenu = (e: MouseEvent) => {
-      const target = e.target as HTMLElement | null;
-      if (!target || typeof target.closest !== 'function') return;
-      const editable = target.closest(
-        'input, textarea, [contenteditable="true"]'
-      ) as TextMenuState['editable'];
-      const selectionText = window.getSelection()?.toString() ?? '';
-      if (!editable && !selectionText.trim()) {
-        // Fuera de texto/formularios no se muestra ningún menú contextual.
-        e.preventDefault();
-        setMenu(null);
-        return;
-      }
-      e.preventDefault();
-      let canEdit = false;
-      let isPassword = false;
-      let selectedText = selectionText;
-      if (editable instanceof HTMLInputElement || editable instanceof HTMLTextAreaElement) {
-        isPassword = editable instanceof HTMLInputElement && editable.type === 'password';
-        const textLike =
-          editable instanceof HTMLTextAreaElement ||
-          ['text', 'search', 'url', 'tel', 'email', 'password', 'number', ''].includes(
-            editable.type
-          );
-        canEdit = textLike && !editable.disabled && !editable.readOnly;
-        const start = editable.selectionStart;
-        const end = editable.selectionEnd;
-        if (start != null && end != null && end > start) {
-          selectedText = editable.value.slice(start, end);
-        } else if (document.activeElement === editable) {
-          selectedText = '';
-        }
-      } else if (editable) {
-        canEdit = true;
-      }
-      setMenu({
-        x: Math.min(e.clientX, window.innerWidth - 216),
-        y: Math.min(e.clientY, window.innerHeight - 196),
-        target,
-        editable,
-        canEdit,
-        isPassword,
-        selectedText,
-      });
-    };
-    const onMouseDown = (e: MouseEvent) => {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) close();
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') close();
-    };
-    document.addEventListener('contextmenu', onContextMenu);
-    document.addEventListener('mousedown', onMouseDown);
-    document.addEventListener('keydown', onKey);
-    window.addEventListener('resize', close);
-    window.addEventListener('blur', close);
-    document.addEventListener('scroll', close, true);
-    return () => {
-      document.removeEventListener('contextmenu', onContextMenu);
-      document.removeEventListener('mousedown', onMouseDown);
-      document.removeEventListener('keydown', onKey);
-      window.removeEventListener('resize', close);
-      window.removeEventListener('blur', close);
-      document.removeEventListener('scroll', close, true);
-    };
-  }, []);
-
-  if (!menu) return null;
-  const hasSelection = menu.selectedText.length > 0;
-
-  const doCopy = async () => {
-    try {
-      await navigator.clipboard.writeText(menu.selectedText);
-    } catch {
-      document.execCommand('copy');
-    }
-    setMenu(null);
-  };
-  const doCut = async () => {
-    await doCopy();
-    if (menu.editable instanceof HTMLInputElement || menu.editable instanceof HTMLTextAreaElement) {
-      menu.editable.focus();
-      replaceInputSelection(menu.editable, '');
-    } else if (menu.editable) {
-      menu.editable.focus();
-      document.execCommand('delete');
-    }
-  };
-  const doPaste = async () => {
-    setMenu(null);
-    let text = '';
-    try {
-      text = await navigator.clipboard.readText();
-    } catch {
-      return;
-    }
-    if (!text) return;
-    if (menu.editable instanceof HTMLInputElement || menu.editable instanceof HTMLTextAreaElement) {
-      menu.editable.focus();
-      replaceInputSelection(menu.editable, text);
-    } else if (menu.editable) {
-      menu.editable.focus();
-      document.execCommand('insertText', false, text);
-    }
-  };
-  const doSelectAll = () => {
-    setMenu(null);
-    if (menu.editable instanceof HTMLInputElement || menu.editable instanceof HTMLTextAreaElement) {
-      menu.editable.focus();
-      menu.editable.select();
-      return;
-    }
-    // Texto suelto: seleccionar el bloque de texto más cercano, no toda la ventana.
-    let node: HTMLElement | null = menu.editable ?? menu.target;
-    while (
-      node?.parentElement &&
-      (node.parentElement.textContent?.length ?? 0) <= 1000 &&
-      node.parentElement !== document.body
-    ) {
-      node = node.parentElement;
-    }
-    if (node) {
-      const range = document.createRange();
-      range.selectNodeContents(node);
-      const sel = window.getSelection();
-      sel?.removeAllRanges();
-      sel?.addRange(range);
-    }
-  };
-
-  const item = (
-    label: string,
-    icon: React.ReactElement,
-    onClick: () => void,
-    disabled: boolean
-  ) => (
-    <button
-      type="button"
-      role="menuitem"
-      className="gestiarh-context-menu-item"
-      disabled={disabled}
-      onMouseDown={(e) => e.preventDefault()}
-      onClick={onClick}
-    >
-      {icon}
-      <span>{label}</span>
-    </button>
-  );
-
-  return (
-    <div
-      ref={menuRef}
-      role="menu"
-      aria-label="Menú de texto"
-      className="gestiarh-context-menu"
-      style={{ left: Math.max(4, menu.x), top: Math.max(4, menu.y) }}
-    >
-      {item('Copiar', <CopyRegular fontSize={16} />, doCopy, !hasSelection || menu.isPassword)}
-      {item('Cortar', <CutRegular fontSize={16} />, doCut, !hasSelection || !menu.canEdit || menu.isPassword)}
-      {item('Pegar', <ClipboardPasteRegular fontSize={16} />, doPaste, !menu.canEdit)}
-      <div className="gestiarh-context-menu-sep" />
-      {item('Seleccionar todo', <SelectAllOnRegular fontSize={16} />, doSelectAll, false)}
-    </div>
-  );
-}
 
 function WorkspaceShell() {
   const styles = useStyles();
@@ -531,12 +228,8 @@ function WorkspaceShell() {
     };
   }, [banners, notificationTimeoutMs, dismissBanner]);
 
-  // Asegurar que lector jamás permanezca en Administración ni permanezca en ruta retirada
+  // Asegurar que lector jamás permanezca en Administración
   useEffect(() => {
-    if ((activeRoute as string) === 'vacaciones') {
-      setActiveRoute('dashboard');
-      return;
-    }
     if (sessionUser?.role === 'reader' && activeRoute === 'administracion') {
       setActiveRoute('dashboard');
     }
@@ -652,268 +345,42 @@ function WorkspaceShell() {
           <div className={styles.shell}>
             {/* Panel lateral */}
             {!(activeRoute === 'plantilla' && plantillaFullscreen) && (
-            <aside
-              className={styles.sidebar}
-              style={{
-                width: sidebarCollapsed ? '64px' : '232px',
-                backgroundColor: sidebarBg,
-                backdropFilter: material === 'solido' ? undefined : 'blur(var(--material-blur)) saturate(140%)',
-              }}
-            >
-              <div className={styles.brandRow}>
-                <AppIcon size={sidebarCollapsed ? 32 : 38} />
-                {!sidebarCollapsed && (
-                  <div style={{ overflow: 'hidden' }}>
-                    <Text weight="semibold" size={400} style={{ display: 'block', whiteSpace: 'nowrap' }}>
-                      GestiaRH
-                    </Text>
-                    <Text size={100} style={{ color: tokens.colorNeutralForeground3, display: 'block', whiteSpace: 'nowrap', fontSize: '10px' }}>
-                      {APP_BUILD}
-                    </Text>
-                  </div>
-                )}
-              </div>
-
-              <nav className={styles.navList}>
-                {visibleNav.map((item) => {
-                  const active = activeRoute === item.key;
-                  const btn = (
-                    <Button
-                      key={item.key}
-                      appearance={active ? 'subtle' : 'transparent'}
-                      icon={item.icon}
-                      className={styles.navBtn}
-                      onClick={() => setActiveRoute(item.key)}
-                      style={{
-                        backgroundColor: active ? `rgba(${resolveAccentRgb(accentPreset)}, ${effectiveMode === 'dark' ? 0.22 : 0.12})` : undefined,
-                        color: active ? tokens.colorBrandForeground1 : undefined,
-                        borderLeft: active ? `3px solid ${accentHex}` : '3px solid transparent',
-                        fontWeight: active ? 600 : 400,
-                        justifyContent: sidebarCollapsed ? 'center' : 'flex-start',
-                      }}
-                    >
-                      {!sidebarCollapsed && item.label}
-                    </Button>
-                  );
-                  return sidebarCollapsed ? (
-                    <Tooltip key={item.key} content={item.label} relationship="label" positioning="after">
-                      {btn}
-                    </Tooltip>
-                  ) : (
-                    btn
-                  );
-                })}
-              </nav>
-
-              <div className={styles.sidebarFooter}>
-                <button
-                  type="button"
-                  onClick={() => setActiveRoute('settings')}
-                  title="Abrir Ajustes y perfil"
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: sidebarCollapsed ? 'center' : 'flex-start',
-                    gap: '8px',
-                    padding: '4px 6px',
-                    borderRadius: '6px',
-                    border: 'none',
-                    background: 'transparent',
-                    color: 'inherit',
-                    cursor: 'pointer',
-                    textAlign: 'left',
-                    width: '100%',
-                  }}
-                >
-                  <Avatar
-                    size={sidebarCollapsed ? 32 : 36}
-                    name={sessionUser.displayName || sessionUser.username}
-                    image={sessionUser.avatarData ? { src: sessionUser.avatarData } : undefined}
-                  />
-                  {!sidebarCollapsed && (
-                    <div style={{ overflow: 'hidden', flex: 1 }}>
-                      <Text
-                        size={200}
-                        weight="semibold"
-                        style={{ display: 'block', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}
-                      >
-                        {sessionUser.displayName}
-                      </Text>
-                      <Text size={100} style={{ color: tokens.colorNeutralForeground3, display: 'block', whiteSpace: 'nowrap', fontSize: '10px' }}>
-                        {sessionUser.role === 'admin'
-                          ? 'Administrador'
-                          : sessionUser.canExport
-                            ? 'Lector (exportar sí)'
-                            : 'Lector (sin exportar)'}
-                      </Text>
-                    </div>
-                  )}
-                </button>
-                {IS_TAURI_RUNTIME && (
-                  <Button
-                    size="small"
-                    appearance="subtle"
-                    icon={<KeyRegular />}
-                    onClick={() => {
-                      setPwdError(null);
-                      setNewRecovery(null);
-                      setPwdDialogOpen(true);
-                    }}
-                    style={{ justifyContent: sidebarCollapsed ? 'center' : 'flex-start' }}
-                  >
-                    {!sidebarCollapsed && 'Cambiar clave'}
-                  </Button>
-                )}
-                <Button
-                  size="small"
-                  appearance="subtle"
-                  icon={<SignOutRegular />}
-                  onClick={handleLogout}
-                  style={{ justifyContent: sidebarCollapsed ? 'center' : 'flex-start' }}
-                >
-                  {!sidebarCollapsed && 'Cerrar sesión'}
-                </Button>
-              </div>
-            </aside>
+              <AppSidebar
+                collapsed={sidebarCollapsed}
+                backgroundColor={sidebarBg}
+                material={material}
+                visibleNav={visibleNav}
+                activeRoute={activeRoute}
+                onNavigate={setActiveRoute}
+                accentPreset={accentPreset}
+                accentHex={accentHex}
+                effectiveMode={effectiveMode}
+                sessionUser={sessionUser}
+                onOpenPasswordDialog={() => {
+                  setPwdError(null);
+                  setNewRecovery(null);
+                  setPwdDialogOpen(true);
+                }}
+                onLogout={handleLogout}
+              />
             )}
 
             {/* Área principal */}
             <div className={styles.mainCol}>
               {!(activeRoute === 'plantilla' && plantillaFullscreen) && (
-              <header
-                className={styles.topHeader}
-                style={{
-                  backgroundColor: topBarBg,
-                  backdropFilter: material === 'solido' ? undefined : 'blur(var(--material-blur)) saturate(140%)',
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <Button
-                    size="small"
-                    appearance="subtle"
-                    icon={<NavigationRegular />}
-                    onClick={toggleSidebar}
-                    aria-label="Contraer menú"
-                  />
-                  <div style={{ minWidth: 0, lineHeight: 1.2 }}>
-                    <Text weight="semibold" size={300} style={{ display: 'block', whiteSpace: 'nowrap' }}>
-                      {VIEW_META[activeRoute].label}
-                    </Text>
-                    <Text
-                      size={100}
-                      style={{
-                        display: 'block',
-                        color: tokens.colorNeutralForeground3,
-                        whiteSpace: 'nowrap',
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
-                      }}
-                    >
-                      {VIEW_META[activeRoute].subtext}
-                    </Text>
-                  </div>
-                </div>
-
-                <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                  <Popover positioning="below-end" withArrow>
-                    <PopoverTrigger disableButtonEnhancement>
-                      <Button
-                        size="small"
-                        appearance="subtle"
-                        aria-label={unreadCount > 0 ? `Avisos (${unreadCount} sin leer)` : 'Avisos'}
-                        style={{
-                          position: 'relative',
-                          minWidth: '38px',
-                          height: '34px',
-                          overflow: 'visible',
-                        }}
-                        icon={<AlertRegular fontSize={20} />}
-                      >
-                        {unreadCount > 0 && (
-                          <Badge
-                            size="small"
-                            color="danger"
-                            appearance="filled"
-                            style={{
-                              position: 'absolute',
-                              top: '-3px',
-                              right: '-4px',
-                              minWidth: '18px',
-                              height: '18px',
-                              padding: '0 5px',
-                              fontSize: '11px',
-                              lineHeight: '18px',
-                              fontWeight: 700,
-                              borderRadius: '999px',
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              justifyContent: 'center',
-                              pointerEvents: 'none',
-                              boxShadow: `0 0 0 2px ${tokens.colorNeutralBackground1}`,
-                            }}
-                          >
-                            {unreadCount > 99 ? '99+' : unreadCount}
-                          </Badge>
-                        )}
-                      </Button>
-                    </PopoverTrigger>
-                    <PopoverSurface style={{ width: 'min(420px, 94vw)', maxWidth: '94vw', padding: '12px', boxSizing: 'border-box' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px', gap: '8px' }}>
-                        <Text weight="semibold" size={300}>
-                          Avisos recientes ({notifications.length})
-                        </Text>
-                        <div style={{ display: 'flex', gap: '4px' }}>
-                          {unreadCount > 0 && (
-                            <Button
-                              size="small"
-                              appearance="subtle"
-                              icon={<CheckmarkCircleRegular />}
-                              onClick={() => markAllNotifsRead.mutate()}
-                              disabled={markAllNotifsRead.isPending}
-                            >
-                              Leídas
-                            </Button>
-                          )}
-                          {notifications.length > 0 && (
-                            <Button
-                              size="small"
-                              appearance="subtle"
-                              icon={<DeleteRegular />}
-                              onClick={() => clearNotifs.mutate()}
-                              disabled={clearNotifs.isPending}
-                              aria-label="Limpiar avisos"
-                            >
-                              Limpiar
-                            </Button>
-                          )}
-                        </div>
-                      </div>
-                      {notifications.length === 0 ? (
-                        <Text size={200} style={{ color: tokens.colorNeutralForeground3, display: 'block', padding: '14px 4px', textAlign: 'center' }}>
-                          No hay avisos en el historial.
-                        </Text>
-                      ) : (
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', maxHeight: 'min(360px, 60vh)', overflowY: 'auto', overflowX: 'hidden', paddingRight: '4px' }}>
-                          {notifications.map((n) => {
-                            const isRead = Boolean(n.readAt);
-                            return (
-                              <AvisoCard
-                                key={n.id}
-                                intent={n.intent}
-                                title={n.title}
-                                body={n.body}
-                                hora={new Date(n.createdAt).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' })}
-                                leido={isRead}
-                                onClick={isRead ? undefined : () => markNotifRead.mutate(n.id)}
-                              />
-                            );
-                          })}
-                        </div>
-                      )}
-                    </PopoverSurface>
-                  </Popover>
-                </div>
-              </header>
+                <AppTopHeader
+                  backgroundColor={topBarBg}
+                  material={material}
+                  activeRoute={activeRoute}
+                  onToggleSidebar={toggleSidebar}
+                  notifications={notifications}
+                  unreadCount={unreadCount}
+                  onMarkAllRead={() => markAllNotifsRead.mutate()}
+                  markAllPending={markAllNotifsRead.isPending}
+                  onClear={() => clearNotifs.mutate()}
+                  clearPending={clearNotifs.isPending}
+                  onMarkRead={(id) => markNotifRead.mutate(id)}
+                />
               )}
 
               {banners.length > 0 && (

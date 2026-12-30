@@ -2,6 +2,13 @@
 
 ## Sin publicar
 
+### Fase 2 estructural de auditoría (2026-12-30)
+- Sin cambios de comportamiento: base de datos dividida en módulos (esquema, migraciones, datos semilla y respaldos) con `synchronous = NORMAL` junto a WAL.
+- Cancelación de análisis/importación Excel por trabajo (`job_id`), token de sesión unificado en todos los comandos y rutas de archivo canonicalizadas (con base permitida cuando el llamador la conoce; los diálogos del usuario siguen libres).
+- Shell de la interfaz dividido en componentes (barra lateral, barra superior, navegación y menú de texto) y retirada la redirección legacy de la ruta Vacaciones, ya muerta.
+- Retirado el crate residual `crates/rh-core` (sin uso: fuera del workspace y sin referencias).
+
+
 ### Auditoría de diseño contra DESIGN.md (2026-12-30)
 - Textos sin cortes: importes de Auditoría, compilación legible en la barra lateral, Grupo y cargos en Plantilla, leyenda de la dona sin paginar.
 - Informes con una acción principal; Ajustes sin jerga; acento del sistema automático por defecto en DESIGN.md.

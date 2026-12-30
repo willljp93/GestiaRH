@@ -1,6 +1,6 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
-use std::path::{Component, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -56,7 +56,9 @@ pub struct AppState {
     pub db_path: PathBuf,
     pub conn: Arc<Mutex<Connection>>,
     pub window_bounds: Mutex<WindowStateConfig>,
-    pub excel_cancel: Arc<AtomicBool>,
+    /// Cancelación Excel por trabajo: cada análisis/importación registra su
+    /// propio `job_id`, para que cancelar uno no afecte a otro en curso.
+    pub excel_jobs: Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>,
 }
 
 fn map_err(err: RhError) -> ErrorPayload {
@@ -100,6 +102,20 @@ fn validate_file_path(
     must_exist: bool,
     allowed_exts: &[&str],
 ) -> Result<PathBuf, ErrorPayload> {
+    // Las rutas de diálogo las elige el usuario en el selector del sistema:
+    // no hay una base fija que imponer sin romper ese flujo.
+    validate_file_path_in(raw, must_exist, allowed_exts, None)
+}
+
+/// Como `validate_file_path`, pero canonicaliza la ruta (resuelve enlaces y
+/// segmentos relativos) y, cuando el llamador conoce una carpeta base
+/// permitida, exige que la ruta canónica quede dentro de ella.
+fn validate_file_path_in(
+    raw: &str,
+    must_exist: bool,
+    allowed_exts: &[&str],
+    allowed_base: Option<&Path>,
+) -> Result<PathBuf, ErrorPayload> {
     let trimmed = raw.trim();
     if trimmed.is_empty() || trimmed.contains('\0') {
         return Err(ErrorPayload {
@@ -132,7 +148,58 @@ fn validate_file_path(
             message: "El archivo seleccionado no existe o no es legible.".into(),
         });
     }
-    Ok(path)
+    // Canonicalizar: archivo existente tal cual; destino nuevo, su carpeta
+    // (si existe) más el nombre, para no exigir que el archivo ya exista.
+    let canonical = if must_exist {
+        fs::canonicalize(&path).unwrap_or(path)
+    } else {
+        match (path.parent(), path.file_name()) {
+            (Some(parent), Some(name)) if !parent.as_os_str().is_empty() => {
+                match fs::canonicalize(parent) {
+                    Ok(dir) => dir.join(name),
+                    Err(_) => path,
+                }
+            }
+            _ => path,
+        }
+    };
+    if let Some(base) = allowed_base {
+        let canon_base = fs::canonicalize(base).unwrap_or_else(|_| base.to_path_buf());
+        if !canonical.starts_with(&canon_base) {
+            return Err(ErrorPayload {
+                code: "VALIDATION",
+                message: "La ruta de archivo está fuera de la carpeta permitida.".into(),
+            });
+        }
+    }
+    Ok(canonical)
+}
+
+/// Registra un trabajo Excel cancelable y devuelve su bandera propia.
+/// Sin `job_id` la bandera no queda registrada (no cancelable, como antes
+/// cuando el frontend no identificaba el trabajo).
+fn register_excel_job(
+    jobs: &Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>,
+    job_id: Option<String>,
+) -> (Option<String>, Arc<AtomicBool>) {
+    let flag = Arc::new(AtomicBool::new(false));
+    let id = job_id
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    if let Some(id) = &id {
+        if let Ok(mut map) = jobs.lock() {
+            map.insert(id.clone(), Arc::clone(&flag));
+        }
+    }
+    (id, flag)
+}
+
+fn finish_excel_job(jobs: &Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>, job_id: &Option<String>) {
+    if let Some(id) = job_id {
+        if let Ok(mut map) = jobs.lock() {
+            map.remove(id);
+        }
+    }
 }
 
 fn require_session_allow_pwd_change(
@@ -700,13 +767,13 @@ async fn cmd_create_backup(
     state: State<'_, AppState>,
     kind: Option<String>,
     keep: Option<usize>,
-    token: String,
+    token: Option<String>,
 ) -> Result<BackupInfo, ErrorPayload> {
     let conn_arc = Arc::clone(&state.conn);
     let db_path = state.db_path.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let conn = lock_conn_arc(&conn_arc)?;
-        let actor = require_session(&conn, Some(token))?;
+        let actor = require_session(&conn, token)?;
         require_admin(&actor).map_err(map_err)?;
         create_backup_kind(
             &conn,
@@ -725,13 +792,13 @@ async fn cmd_create_backup(
 async fn cmd_create_backup_to(
     state: State<'_, AppState>,
     output_path: String,
-    token: String,
+    token: Option<String>,
 ) -> Result<BackupInfo, ErrorPayload> {
     let conn_arc = Arc::clone(&state.conn);
     let db_path = state.db_path.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let conn = lock_conn_arc(&conn_arc)?;
-        let actor = require_session(&conn, Some(token))?;
+        let actor = require_session(&conn, token)?;
         require_admin(&actor).map_err(map_err)?;
         let path = validate_file_path(&output_path, false, &["sqlite", "db"])?;
         create_backup_kind(&conn, &db_path, "elegida", Some(&path), 0).map_err(map_err)
@@ -760,11 +827,27 @@ fn cmd_set_window_material(window: tauri::WebviewWindow, material: String) {
 #[tauri::command]
 fn cmd_cancel_excel_task(
     state: State<'_, AppState>,
+    job_id: Option<String>,
     token: Option<String>,
 ) -> Result<(), ErrorPayload> {
     let conn = lock_conn(&state)?;
     let _actor = require_session(&conn, token)?;
-    state.excel_cancel.store(true, Ordering::Relaxed);
+    if let Ok(map) = state.excel_jobs.lock() {
+        match job_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            // Cancelar solo el trabajo indicado.
+            Some(id) => {
+                if let Some(flag) = map.get(id) {
+                    flag.store(true, Ordering::Relaxed);
+                }
+            }
+            // Sin id (frontend anterior): cancelar todo lo que esté en curso.
+            None => {
+                for flag in map.values() {
+                    flag.store(true, Ordering::Relaxed);
+                }
+            }
+        }
+    }
     Ok(())
 }
 
@@ -793,12 +876,13 @@ async fn cmd_analyze_excel(
     file_path: String,
     overrides_by_sheet: Option<BTreeMap<String, BTreeMap<String, String>>>,
     target_periods_by_sheet: Option<BTreeMap<String, String>>,
+    job_id: Option<String>,
     token: Option<String>,
 ) -> Result<Vec<ExcelSheetAnalysis>, ErrorPayload> {
     let conn_arc = Arc::clone(&state.conn);
-    let cancel = Arc::clone(&state.excel_cancel);
-    cancel.store(false, Ordering::Relaxed);
-    tauri::async_runtime::spawn_blocking(move || {
+    let jobs = Arc::clone(&state.excel_jobs);
+    let (job_id, cancel) = register_excel_job(&jobs, job_id);
+    let result = tauri::async_runtime::spawn_blocking(move || {
         let conn = lock_conn_arc(&conn_arc)?;
         let actor = require_session(&conn, token)?;
         require_admin(&actor).map_err(map_err)?;
@@ -813,7 +897,9 @@ async fn cmd_analyze_excel(
         .map_err(map_err)
     })
     .await
-    .map_err(join_err)?
+    .map_err(join_err)?;
+    finish_excel_job(&jobs, &job_id);
+    result
 }
 
 #[tauri::command]
@@ -841,6 +927,7 @@ async fn cmd_import_excel_with_options(
     file_path: String,
     mappings: Vec<ImportSheetMapping>,
     options: ImportExecutionOptions,
+    job_id: Option<String>,
     token: Option<String>,
 ) -> Result<Vec<ImportSummary>, ErrorPayload> {
     let sha = options
@@ -858,9 +945,9 @@ async fn cmd_import_excel_with_options(
     }
     let conn_arc = Arc::clone(&state.conn);
     let db_path = state.db_path.clone();
-    let cancel = Arc::clone(&state.excel_cancel);
-    cancel.store(false, Ordering::Relaxed);
-    tauri::async_runtime::spawn_blocking(move || {
+    let jobs = Arc::clone(&state.excel_jobs);
+    let (job_id, cancel) = register_excel_job(&jobs, job_id);
+    let result = tauri::async_runtime::spawn_blocking(move || {
         let mut conn = lock_conn_arc(&conn_arc)?;
         let actor = require_session(&conn, token)?;
         let path = validate_file_path(&file_path, true, &["xlsx", "xlsm"])?;
@@ -876,7 +963,9 @@ async fn cmd_import_excel_with_options(
         .map_err(map_err)
     })
     .await
-    .map_err(join_err)?
+    .map_err(join_err)?;
+    finish_excel_job(&jobs, &job_id);
+    result
 }
 
 #[tauri::command]
@@ -1343,7 +1432,7 @@ pub fn run() {
             db_path,
             conn: Arc::new(Mutex::new(conn)),
             window_bounds: Mutex::new(initial_bounds),
-            excel_cancel: Arc::new(AtomicBool::new(false)),
+            excel_jobs: Arc::new(Mutex::new(HashMap::new())),
         })
         .setup(|app| {
             if let Some(win) = app.get_webview_window("main") {
@@ -1498,4 +1587,57 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("Error ejecutando GestiaRH");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validate_file_path_canonicalizes_existing_and_new_files() {
+        let dir = std::env::temp_dir().join(format!("gestiarh-validate-{}", Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("libro.xlsx");
+        fs::write(&file, b"x").unwrap();
+        let got = validate_file_path(&file.to_string_lossy(), true, &["xlsx"]).unwrap();
+        assert_eq!(got, fs::canonicalize(&file).unwrap());
+        let new_file = dir.join("salida.xlsx");
+        let got = validate_file_path(&new_file.to_string_lossy(), false, &["xlsx"]).unwrap();
+        assert_eq!(got, fs::canonicalize(&dir).unwrap().join("salida.xlsx"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn validate_file_path_in_rejects_outside_allowed_base() {
+        let dir = std::env::temp_dir().join(format!("gestiarh-base-{}", Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("libro.xlsx");
+        fs::write(&file, b"x").unwrap();
+        let inside = validate_file_path_in(&file.to_string_lossy(), true, &["xlsx"], Some(&dir));
+        assert!(inside.is_ok());
+        let other = std::env::temp_dir();
+        let outside = validate_file_path_in(&file.to_string_lossy(), true, &["xlsx"], Some(&other));
+        // temp_dir es padre de dir: sigue dentro. Base ajena = la propia carpeta hermana.
+        let sibling = dir.with_extension("otra");
+        let rejected =
+            validate_file_path_in(&file.to_string_lossy(), true, &["xlsx"], Some(&sibling));
+        assert!(outside.is_ok());
+        assert!(rejected.is_err());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn excel_jobs_are_independent_per_job_id() {
+        let jobs: Arc<Mutex<HashMap<String, Arc<AtomicBool>>>> =
+            Arc::new(Mutex::new(HashMap::new()));
+        let (id_a, flag_a) = register_excel_job(&jobs, Some("a".into()));
+        let (id_b, flag_b) = register_excel_job(&jobs, Some("b".into()));
+        jobs.lock().unwrap()["a"].store(true, Ordering::Relaxed);
+        assert!(flag_a.load(Ordering::Relaxed));
+        assert!(!flag_b.load(Ordering::Relaxed));
+        finish_excel_job(&jobs, &id_a);
+        assert!(!jobs.lock().unwrap().contains_key("a"));
+        finish_excel_job(&jobs, &id_b);
+        assert!(jobs.lock().unwrap().is_empty());
+    }
 }

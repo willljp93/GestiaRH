@@ -1,7 +1,7 @@
 /**
  * Generador mínimo REAL de archivos OOXML (.xlsx) usando almacenamiento ZIP estándar (sin compresión).
  * Se usa únicamente en el modo vista previa del navegador para nunca disfrazar CSV/TSV como .xlsx.
- * En la app de escritorio Windows Tauri, `rust_xlsxwriter` en `crates/rh-core` genera el libro nativo con estilos.
+ * En la app de escritorio Windows Tauri, `rust_xlsxwriter` en `crates/gestiarh-core` genera el libro nativo con estilos.
  */
 import type { MonthRecord, SchemaColumn, WorkerRecord } from '../api/types';
 

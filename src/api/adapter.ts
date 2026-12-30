@@ -142,6 +142,23 @@ async function tauriInvoke<T>(
   }
 }
 
+// Trabajo Excel en curso (análisis o importación): su id permite cancelar
+// solo ese trabajo en el backend, sin afectar a otros.
+let currentExcelJobId: string | null = null;
+
+function newExcelJobId(): string {
+  const id =
+    typeof crypto !== 'undefined' && 'randomUUID' in crypto
+      ? crypto.randomUUID()
+      : `excel-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  currentExcelJobId = id;
+  return id;
+}
+
+function clearExcelJobId(id: string): void {
+  if (currentExcelJobId === id) currentExcelJobId = null;
+}
+
 function createFreshPreviewDb(): PreviewDatabase {
   const schema = structuredClone(DEFAULT_SCHEMA_COLUMNS);
   const workersByMonth = buildInitialWorkersMap(schema);
@@ -1870,12 +1887,18 @@ export const dataAdapter = {
     if (!chosen || typeof chosen !== 'string') {
       return null;
     }
-    const analyses = await tauriInvoke<ExcelSheetAnalysis[]>('cmd_analyze_excel', {
-      filePath: chosen,
-      overridesBySheet: null,
-      targetPeriodsBySheet: targetPeriodsBySheet ?? null,
-    });
-    return { filePath: chosen, analyses };
+    const jobId = newExcelJobId();
+    try {
+      const analyses = await tauriInvoke<ExcelSheetAnalysis[]>('cmd_analyze_excel', {
+        filePath: chosen,
+        overridesBySheet: null,
+        targetPeriodsBySheet: targetPeriodsBySheet ?? null,
+        jobId,
+      });
+      return { filePath: chosen, analyses };
+    } finally {
+      clearExcelJobId(jobId);
+    }
   },
 
   async analyzeExcel(
@@ -1884,11 +1907,17 @@ export const dataAdapter = {
     targetPeriodsBySheet?: Record<string, string>
   ): Promise<ExcelSheetAnalysis[]> {
     if (IS_TAURI_RUNTIME) {
-      return tauriInvoke<ExcelSheetAnalysis[]>('cmd_analyze_excel', {
-        filePath,
-        overridesBySheet: overridesBySheet ?? null,
-        targetPeriodsBySheet: targetPeriodsBySheet ?? null,
-      });
+      const jobId = newExcelJobId();
+      try {
+        return await tauriInvoke<ExcelSheetAnalysis[]>('cmd_analyze_excel', {
+          filePath,
+          overridesBySheet: overridesBySheet ?? null,
+          targetPeriodsBySheet: targetPeriodsBySheet ?? null,
+          jobId,
+        });
+      } finally {
+        clearExcelJobId(jobId);
+      }
     }
     return (await this.buildPreviewMockAnalysis(overridesBySheet, targetPeriodsBySheet)).analyses;
   },
@@ -2003,11 +2032,17 @@ export const dataAdapter = {
     options: ImportExecutionOptions
   ): Promise<ImportSummary[]> {
     if (IS_TAURI_RUNTIME) {
-      return tauriInvoke<ImportSummary[]>('cmd_import_excel_with_options', {
-        filePath,
-        mappings,
-        options,
-      });
+      const jobId = newExcelJobId();
+      try {
+        return await tauriInvoke<ImportSummary[]>('cmd_import_excel_with_options', {
+          filePath,
+          mappings,
+          options,
+          jobId,
+        });
+      } finally {
+        clearExcelJobId(jobId);
+      }
     }
     // Simulación honesta en vista previa web
     const db = loadPreviewDb();
@@ -2272,7 +2307,7 @@ export const dataAdapter = {
 
   async cancelExcelTask(): Promise<void> {
     if (IS_TAURI_RUNTIME) {
-      await tauriInvoke<void>('cmd_cancel_excel_task');
+      await tauriInvoke<void>('cmd_cancel_excel_task', { jobId: currentExcelJobId });
     }
   },
 
