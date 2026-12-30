@@ -706,7 +706,7 @@ async fn cmd_create_backup(
     let db_path = state.db_path.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let conn = lock_conn_arc(&conn_arc)?;
-        let actor = require_session(&conn, &token)?;
+        let actor = require_session(&conn, Some(token))?;
         require_admin(&actor).map_err(map_err)?;
         create_backup_kind(
             &conn,
@@ -731,7 +731,7 @@ async fn cmd_create_backup_to(
     let db_path = state.db_path.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let conn = lock_conn_arc(&conn_arc)?;
-        let actor = require_session(&conn, &token)?;
+        let actor = require_session(&conn, Some(token))?;
         require_admin(&actor).map_err(map_err)?;
         let path = validate_file_path(&output_path, false, &["sqlite", "db"])?;
         create_backup_kind(&conn, &db_path, "elegida", Some(&path), 0).map_err(map_err)
