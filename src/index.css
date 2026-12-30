@@ -235,3 +235,27 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { box-shadow: 
   backdrop-filter: blur(var(--material-blur)) saturate(140%);
   background: color-mix(in srgb, var(--colorNeutralBackground1, #fff) calc(100% - var(--material-alpha) * 42%), transparent);
 }
+
+/* Materiales en portales Fluent (menús, diálogos, desplegables, avisos) y tarjetas.
+   La clase va en <html> porque Fluent renderiza esos elementos fuera del contenedor. */
+html.material-on .fui-PopoverSurface, html.material-on .fui-MenuPopover, html.material-on .fui-DialogSurface,
+html.material-on .fui-Dropdown__listbox, html.material-on [role="listbox"], html.material-on [role="menu"],
+html.material-on .fui-Card {
+  backdrop-filter: blur(var(--material-blur)) saturate(140%);
+  background-color: color-mix(in srgb, var(--colorNeutralBackground1, #fff) calc(100% - var(--material-alpha) * 42%), transparent) !important;
+}
+html.material-on .gestiarh-context-menu {
+  backdrop-filter: blur(var(--material-blur)) saturate(140%);
+  background: color-mix(in srgb, var(--colorNeutralBackground1, #fff) calc(100% - var(--material-alpha) * 42%), transparent);
+}
+/* El fondo deja ver el material de la ventana (Mica/Acrílico de Tauri) según intensidad */
+html.material-on .app-mica-dark {
+  background: radial-gradient(1250px 640px at 8% -10%, rgba(var(--accent-rgb), 0.2), transparent 58%),
+              radial-gradient(960px 580px at 95% 0%, rgba(var(--accent-rgb), 0.12), transparent 55%),
+              color-mix(in srgb, #151a1f calc(100% - var(--material-alpha) * 38%), transparent);
+}
+html.material-on .app-mica-light {
+  background: radial-gradient(1250px 640px at 8% -10%, rgba(var(--accent-rgb), 0.14), transparent 58%),
+              radial-gradient(960px 580px at 95% 0%, rgba(var(--accent-rgb), 0.08), transparent 55%),
+              color-mix(in srgb, #f3f6f8 calc(100% - var(--material-alpha) * 38%), transparent);
+}

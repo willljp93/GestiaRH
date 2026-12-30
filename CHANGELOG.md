@@ -7,6 +7,7 @@
 - Informes con una acción principal; Ajustes sin jerga; acento del sistema automático por defecto en DESIGN.md.
 - Comparativo con singular/plural, tablas sin espacio muerto, Cumpleaños con una tarjeta vacía y etiqueta de fecha, icono de llave al iniciar sesión.
 - Capturas de Respaldos y aviso pop-up en el juego de capturas.
+- Materiales aplicados de verdad en ventana, fondo, barras, tarjetas, menús, desplegables y diálogos (antes los portales Fluent quedaban fuera); sólido y reducir transparencias con fondo opaco; tablas legibles. DESIGN.md completo con tokens y medidas reales.
 
 ### Paquete prueba CI #106 (2026-12-30)
 - **Respaldos**: la última copia manual ya se actualiza al guardar donde elija; nombres y textos breves y profesionales; detalles de la copia a restaurar visibles.

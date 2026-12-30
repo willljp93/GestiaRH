@@ -597,7 +597,11 @@ function WorkspaceShell() {
   const material = reduceTransparency ? 'solido' : (windowMaterial ?? 'mica');
   const shellClass = `${baseShellClass} material-${material}${material !== 'solido' ? ' material-on mica-glass-on' : ''}`;
   useEffect(() => {
-    document.documentElement.style.setProperty('--material-alpha', String((materialIntensity ?? 60) / 100));
+    const root = document.documentElement;
+    root.style.setProperty('--material-alpha', String((materialIntensity ?? 60) / 100));
+    root.classList.remove('material-solido', 'material-mica', 'material-acrilico', 'material-desenfoque', 'material-on');
+    root.classList.add(`material-${material}`);
+    if (material !== 'solido') root.classList.add('material-on');
     if (IS_TAURI_RUNTIME) {
       void dataAdapter.setWindowMaterial(material).catch(() => undefined);
     }
@@ -619,17 +623,18 @@ function WorkspaceShell() {
   }, [sessionUser, backupPrefs]);
   const accentHex = resolveAccentSwatch(accentPreset);
 
-  const sidebarBg = reduceTransparency
+  const materialAlpha = 1 - ((materialIntensity ?? 60) / 100) * 0.45;
+  const sidebarBg = material === 'solido'
     ? tokens.colorNeutralBackground2
     : effectiveMode === 'dark'
-      ? 'rgba(24, 30, 36, 0.72)'
-      : 'rgba(255, 255, 255, 0.68)';
+      ? `rgba(24, 30, 36, ${materialAlpha})`
+      : `rgba(255, 255, 255, ${materialAlpha})`;
 
-  const topBarBg = reduceTransparency
+  const topBarBg = material === 'solido'
     ? tokens.colorNeutralBackground1
     : effectiveMode === 'dark'
-      ? 'rgba(24, 30, 36, 0.65)'
-      : 'rgba(255, 255, 255, 0.62)';
+      ? `rgba(24, 30, 36, ${Math.max(0.35, materialAlpha - 0.07)})`
+      : `rgba(255, 255, 255, ${Math.max(0.35, materialAlpha - 0.06)})`;
 
   const visibleNav = NAV_ITEMS.filter((n) => !n.adminOnly || sessionUser?.role === 'admin');
 
