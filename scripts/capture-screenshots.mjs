@@ -353,6 +353,17 @@ async function captureTheme(browser, theme, results) {
     await page.waitForTimeout(400);
     await saveShot(page, theme.folder, '12-cumpleanos.png', results);
 
+    // 13. Respaldos + aviso pop-up (copia rápida en vista previa)
+    await page.getByRole('button', { name: 'Administración', exact: true }).click();
+    await page.getByText('Aplicación', { exact: true }).first().click();
+    await page.getByText('Respaldos', { exact: true }).first().click();
+    await page.getByRole('button', { name: 'Copia rápida', exact: true }).waitFor();
+    await page.waitForTimeout(400);
+    await saveShot(page, theme.folder, '13-respaldos.png', results);
+    await page.getByRole('button', { name: 'Copia rápida', exact: true }).click();
+    await page.waitForTimeout(600);
+    await saveShot(page, theme.folder, '13b-aviso-popup.png', results);
+
     if (pageErrors.length > 0) {
       throw new Error(`Errores de página en tema ${theme.label}: ${pageErrors.join(' | ')}`);
     }

@@ -113,7 +113,7 @@ const TIMEOUT_OPTIONS = [
 
 const DASHBOARD_PALETTE_OPTIONS: Array<{ value: DashboardColorPreset; label: string }> = [
   { value: 'accent', label: 'Seguir color de acento' },
-  { value: 'clinical', label: 'Clínico (Verde / Teal)' },
+  { value: 'clinical', label: 'Clínico' },
   { value: 'ocean', label: 'Océano Windows' },
   { value: 'contrast', label: 'Alto contraste' },
 ];
@@ -215,8 +215,8 @@ export function SettingsPage({ onOpenPasswordDialog }: SettingsPageProps) {
                   <Dropdown
                     value={
                       sysDraft.loginPickerEnabled
-                        ? 'Login estilo Windows (tarjetas de perfiles)'
-                        : 'Login clásico (usuario y contraseña)'
+                        ? 'Inicio estilo Windows (tarjetas de perfiles)'
+                        : 'Inicio clásico (usuario y contraseña)'
                     }
                     selectedOptions={[sysDraft.loginPickerEnabled ? 'windows' : 'classic']}
                     onOptionSelect={(_, d) =>
@@ -227,8 +227,8 @@ export function SettingsPage({ onOpenPasswordDialog }: SettingsPageProps) {
                       }))
                     }
                   >
-                    <Option value="classic">Login clásico (usuario y contraseña)</Option>
-                    <Option value="windows">Login estilo Windows (tarjetas de perfiles)</Option>
+                    <Option value="classic">Inicio clásico (usuario y contraseña)</Option>
+                    <Option value="windows">Inicio estilo Windows (tarjetas de perfiles)</Option>
                   </Dropdown>
                 </Field>
                 <Switch
@@ -368,7 +368,7 @@ export function SettingsPage({ onOpenPasswordDialog }: SettingsPageProps) {
           <div style={{ display: 'flex', gap: '16px', flexWrap: 'wrap' }}>
             <Switch
               checked={zebraRows}
-              label="Filas alternadas (cebra)"
+              label="Filas alternadas"
               onChange={(_, d) => setZebraRows(d.checked)}
             />
             <Switch
@@ -439,7 +439,7 @@ export function SettingsPage({ onOpenPasswordDialog }: SettingsPageProps) {
                 ))}
               </Dropdown>
             </Field>
-            <Field label={`Texto del encabezado (${tableStyle.headerFontSize} px)`}>
+            <Field label={`Texto del encabezado (tamaño ${tableStyle.headerFontSize})`}>
               <Slider
                 size="small"
                 min={11}
@@ -485,7 +485,7 @@ export function SettingsPage({ onOpenPasswordDialog }: SettingsPageProps) {
                 ))}
               </Dropdown>
             </Field>
-            <Field label={`Texto del pie (${tableStyle.footerFontSize} px)`}>
+            <Field label={`Texto del pie (tamaño ${tableStyle.footerFontSize})`}>
               <Slider
                 size="small"
                 min={11}

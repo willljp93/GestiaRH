@@ -191,9 +191,9 @@ export function AuditoriaPage() {
         id: 'suggestedValue',
         accessorKey: 'suggestedValue',
         header: 'Sugerido',
-        meta: { label: 'Sugerido', defaultWidth: 130, align: 'right' } satisfies DataTableColumnMeta,
+        meta: { label: 'Sugerido', defaultWidth: 190, minWidth: 150, align: 'right' } satisfies DataTableColumnMeta,
         cell: ({ row }) => (
-          <span className="mono-num" style={{ whiteSpace: 'nowrap' }}>
+          <span className="mono-num" style={{ whiteSpace: 'normal', overflowWrap: 'anywhere', lineHeight: 1.35 }}>
             {row.original.currentValue} {row.original.suggestedValue ? `→ ${row.original.suggestedValue}` : ''}
           </span>
         ),
@@ -202,7 +202,7 @@ export function AuditoriaPage() {
         id: 'status',
         accessorKey: 'status',
         header: 'Estado',
-        meta: { label: 'Estado', defaultWidth: 110, align: 'center' } satisfies DataTableColumnMeta,
+        meta: { label: 'Estado', defaultWidth: 124, minWidth: 104, align: 'center' } satisfies DataTableColumnMeta,
         cell: ({ getValue }) => {
           const st = String(getValue());
           return st === 'applied' ? 'Aplicado' : st === 'ignored' ? 'Ignorado' : 'Pendiente';

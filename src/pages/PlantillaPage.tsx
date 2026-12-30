@@ -759,7 +759,7 @@ export function PlantillaPage() {
           id: 'cargo',
           accessorKey: 'cargo',
           header: col.label,
-          meta: { label: col.label, defaultWidth: 180, minWidth: 100, isCargo: true } satisfies DataTableColumnMeta,
+          meta: { label: col.label, defaultWidth: 220, minWidth: 140, isCargo: true } satisfies DataTableColumnMeta,
           cell: ({ row }) => {
             const raw = row.original.cargo || '';
             const item = catalogLookup.get(`cargos:${raw.trim().toUpperCase()}`);
@@ -851,11 +851,11 @@ export function PlantillaPage() {
         baseCols.push({
           id: 'grupo',
           accessorFn: (w) => romanToInt(w.grupo || '') ?? 0,
-          header: col.label,
+          header: 'Grupo',
           meta: {
-            label: col.label,
-            defaultWidth: 78,
-            minWidth: 52,
+            label: 'Grupo',
+            defaultWidth: 84,
+            minWidth: 72,
             align: 'center',
             tooltip: HEADER_TOOLTIPS.grupo,
           } satisfies DataTableColumnMeta,

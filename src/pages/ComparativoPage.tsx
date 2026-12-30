@@ -246,7 +246,7 @@ export function ComparativoPage() {
         <Card className={styles.kpiCard}>
           <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>Variación de plantilla</Text>
           <Text size={500} weight="semibold" className="tabular-nums" style={{ display: 'block', whiteSpace: 'nowrap' }}>
-            {deltaCount > 0 ? `+${deltaCount}` : deltaCount} plazas
+            {deltaCount > 0 ? `+${deltaCount}` : deltaCount} {Math.abs(deltaCount) === 1 ? 'plaza' : 'plazas'}
           </Text>
           <Text size={100} style={{ color: tokens.colorNeutralForeground3 }}>
             {formatIntegerLocale(report?.baseCount ?? 0)} → {formatIntegerLocale(report?.targetCount ?? 0)}
@@ -265,10 +265,10 @@ export function ComparativoPage() {
         <Card className={styles.kpiCard}>
           <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>Movimientos detectados</Text>
           <Text size={500} weight="semibold" className="tabular-nums" style={{ display: 'block', whiteSpace: 'nowrap' }}>
-            {altas} altas · {bajas} bajas
+            {altas} {altas === 1 ? 'alta' : 'altas'} · {bajas} {bajas === 1 ? 'baja' : 'bajas'}
           </Text>
           <Text size={100} style={{ color: tokens.colorNeutralForeground3 }}>
-            {cambios} cambios de salario o cargo
+            {cambios} {cambios === 1 ? 'cambio' : 'cambios'} de salario o cargo
           </Text>
         </Card>
       </div>

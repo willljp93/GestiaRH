@@ -2,6 +2,12 @@
 
 ## Sin publicar
 
+### Auditoría de diseño contra DESIGN.md (2026-12-30)
+- Textos sin cortes: importes de Auditoría, compilación legible en la barra lateral, Grupo y cargos en Plantilla, leyenda de la dona sin paginar.
+- Informes con una acción principal; Ajustes sin jerga; acento del sistema automático por defecto en DESIGN.md.
+- Comparativo con singular/plural, tablas sin espacio muerto, Cumpleaños con una tarjeta vacía y etiqueta de fecha, icono de llave al iniciar sesión.
+- Capturas de Respaldos y aviso pop-up en el juego de capturas.
+
 ### Paquete prueba CI #106 (2026-12-30)
 - **Respaldos**: la última copia manual ya se actualiza al guardar donde elija; nombres y textos breves y profesionales; detalles de la copia a restaurar visibles.
 - **Resumen**: «Guardar imagen» de la caja de herramientas guarda de verdad en la aplicación instalada.

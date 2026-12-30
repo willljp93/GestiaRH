@@ -10,7 +10,7 @@ export type ThemeMode = 'system' | 'light' | 'dark';
 
 export const ACCENT_LABELS: Record<AccentPreset, { label: string; swatch: string }> = {
   system: { label: 'Sistema', swatch: '#0e7490' },
-  teal: { label: 'Salud (Teal)', swatch: '#0f766e' },
+  teal: { label: 'Salud', swatch: '#0f766e' },
   cobalt: { label: 'Azul cobalto', swatch: '#0067c0' },
   emerald: { label: 'Clínico (Verde)', swatch: '#15803d' },
   plum: { label: 'Ciruela', swatch: '#7e22ce' },

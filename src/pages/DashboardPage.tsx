@@ -466,7 +466,7 @@ export function DashboardPage({ effectiveMode }: { effectiveMode: 'light' | 'dar
             `${params.name}: ${formatValue(params.value)} (${params.percent}%)`,
         },
         legend: {
-          type: 'scroll',
+          type: 'plain',
           bottom: 2,
           left: 'center',
           width: '94%',
@@ -478,6 +478,7 @@ export function DashboardPage({ effectiveMode }: { effectiveMode: 'light' | 'dar
           pageIconColor: mutedColor,
           pageTextStyle: { color: mutedColor },
           textStyle: { color: textColor, fontSize: 11 },
+          formatter: (name: string) => (name.length > 20 ? `${name.slice(0, 19)}…` : name),
         },
         series: [
           {

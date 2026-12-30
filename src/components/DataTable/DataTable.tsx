@@ -178,8 +178,8 @@ const useStyles = makeStyles({
     borderRadius: '8px',
     backgroundColor: tokens.colorNeutralBackground1,
     overflow: 'hidden',
-    flex: 1,
-    minHeight: '260px',
+    flex: '0 1 auto',
+    minHeight: '180px',
   },
   scrollArea: {
     overflow: 'auto',
@@ -1169,7 +1169,7 @@ export function DataTable<T extends { id: string }>({
       {/* Contenedor virtualizado con ancho completo para scroll horizontal limpio */}
       <div
         className={styles.tableShell}
-        style={maxHeight ? { height: maxHeight, maxHeight, flex: '0 0 auto', minHeight: '180px' } : undefined}
+        style={maxHeight ? { height: maxHeight, maxHeight, flex: '0 0 auto', minHeight: '180px' } : { height: `min(100%, ${120 + flatItems.length * rowHeight}px)` }}
       >
         <div
           ref={scrollRef}

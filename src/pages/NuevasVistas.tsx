@@ -418,7 +418,7 @@ export function CumpleanosPage() {
           { label: 'Hoy', list: todayList, highlight: true },
           { label: 'Próximos 3 días', list: soon3List, highlight: false },
           { label: `Total en ${MONTH_NAMES_ES[monthIdx]}`, list: monthList, highlight: false },
-        ].map(({ label, list, highlight }) => (
+        ].filter((c, i, arr) => c.list.length > 0 || (i === 0 && arr.every((x) => x.list.length === 0))).map(({ label, list, highlight }) => (
           <Card
             key={label}
             style={{
@@ -696,6 +696,8 @@ export function CumpleanosPage() {
                     >
                       <Text size={200} weight="semibold">{w.nombre}</Text>
                     </button>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <Text size={200}>Fecha de nacimiento</Text>
                     <Input
                       size="small"
                       type="text"
@@ -711,6 +713,7 @@ export function CumpleanosPage() {
                         }
                       }}
                     />
+                    </label>
                   </div>
                 ))}
               </div>
@@ -1605,7 +1608,6 @@ export function InformesPage() {
               </Button>
               <Button
                 size="small"
-                appearance="primary"
                 icon={<ArrowDownloadRegular />}
                 disabled={!ctx.canExport}
                 onClick={() => void downloadPdf(ctx, r.title, build(r.id))}
@@ -1862,7 +1864,6 @@ export function InformesPage() {
               </Button>
               <Button
                 size="small"
-                appearance="primary"
                 icon={<ArrowDownloadRegular />}
                 disabled={!ctx.canExport || customConfig.columns.length === 0}
                 onClick={() => void downloadPdf(ctx, customTitle || 'Informe personalizado', build('personalizado'))}

@@ -23,7 +23,6 @@ import {
   KeyRegular,
   PersonAddRegular,
   PersonRegular,
-  ShieldLockRegular,
   SignOutRegular,
 } from '@fluentui/react-icons';
 import { useQueryClient } from '@tanstack/react-query';
@@ -545,7 +544,7 @@ export function AuthGate({ onAuthenticated, forceChangeSession, onLogout }: Auth
                 autoComplete="new-password"
               />
             </Field>
-            <Button type="submit" appearance="primary" disabled={loading} icon={<ShieldLockRegular />}>
+            <Button type="submit" appearance="primary" disabled={loading} icon={<KeyRegular />}>
               {loading ? 'Creando cuenta…' : 'Crear administrador inicial'}
             </Button>
           </form>
@@ -716,7 +715,7 @@ export function AuthGate({ onAuthenticated, forceChangeSession, onLogout }: Auth
                   type="submit"
                   appearance="primary"
                   disabled={loading}
-                  icon={<ShieldLockRegular />}
+                  icon={<KeyRegular />}
                 >
                   {loading ? 'Verificando…' : 'Entrar'}
                 </Button>
@@ -797,7 +796,7 @@ export function AuthGate({ onAuthenticated, forceChangeSession, onLogout }: Auth
                 autoComplete="current-password"
               />
             </Field>
-            <Button type="submit" appearance="primary" disabled={loading} icon={<ShieldLockRegular />}>
+            <Button type="submit" appearance="primary" disabled={loading} icon={<KeyRegular />}>
               {loading ? 'Verificando…' : 'Iniciar sesión'}
             </Button>
             {pickerEnabled && manualMode && (
@@ -981,7 +980,7 @@ export function AuthGate({ onAuthenticated, forceChangeSession, onLogout }: Auth
                 autoComplete="new-password"
               />
             </Field>
-            <Button type="submit" appearance="primary" disabled={loading} icon={<ShieldLockRegular />}>
+            <Button type="submit" appearance="primary" disabled={loading} icon={<KeyRegular />}>
               {loading ? 'Guardando…' : 'Actualizar contraseña y continuar'}
             </Button>
             <Button
