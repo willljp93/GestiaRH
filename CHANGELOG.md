@@ -2,6 +2,10 @@
 
 ## Sin publicar
 
+### Dependencias seguras (2026-12-30)
+- Actualizadas las dependencias Rust señaladas por la auditoría: calamine 0.41, rusqlite 0.44 con libsqlite3-sys 0.41, rust_xlsxwriter 0.107; en el árbol quedan quick-xml 0.42 y zip 9.10.1, y zbus 5.19.2/zvariant 5.15.2.
+- Sin cambios de comportamiento; importación/exportación Excel y base de datos verificadas con las pruebas del núcleo.
+
 ### Fase 3 de auditoría (2026-12-30)
 - Contraseñas: parámetros Argon2id fijados en el código (19 MiB, 2 pasadas, 1 hilo, recomendación OWASP; los mismos valores que ya se usaban). Las contraseñas y códigos de recuperación ya guardados siguen funcionando igual, verificado con pruebas.
 - Registro diagnóstico local con rotación por tamaño en la carpeta de datos de la aplicación (`logs/gestiarh.log`, 512 KiB y dos copias anteriores): anota solo el evento y el código de error cuando un registro de auditoría no se puede guardar o falla guardar el estado/material de la ventana, sin datos sensibles y sin avisos al usuario. Antes esos fallos se descartaban en silencio.
