@@ -66,7 +66,12 @@ export function EChartPanel({ option, height = 270 }: EChartPanelProps) {
         icon: 'path://M14 3h-4V1H6v2H2v18h20V7l-8-4zM8 3h4v4H8V3zm12 16H4V5h2v6h12V5h2l2 2v12z',
         onclick: async () => {
           try {
-            const url = chart.getDataURL({ type: 'png', pixelRatio: 2, backgroundColor: '#1b1f24' });
+            let bg = '#ffffff';
+            for (let el: HTMLElement | null = containerRef.current; el; el = el.parentElement) {
+              const c = getComputedStyle(el).backgroundColor;
+              if (c && c !== 'transparent' && !c.endsWith(', 0)')) { bg = c; break; }
+            }
+            const url = chart.getDataURL({ type: 'png', pixelRatio: 3, backgroundColor: bg });
             const bytes = Uint8Array.from(atob(url.split(',')[1]), (c) => c.charCodeAt(0));
             const saved = await dataAdapter.saveWorkerCardPng(`${name}.png`, bytes);
             if (saved) useAppStore.getState().pushBanner({ intent: 'success', title: 'Imagen guardada', body: `${name}.png` });

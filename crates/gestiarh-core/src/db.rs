@@ -3082,7 +3082,10 @@ pub fn create_backup_kind(
 }
 
 fn ensure_backup_kind_column(conn: &Connection) {
-    let _ = conn.execute("ALTER TABLE backups_log ADD COLUMN kind TEXT NOT NULL DEFAULT ''", []);
+    let _ = conn.execute(
+        "ALTER TABLE backups_log ADD COLUMN kind TEXT NOT NULL DEFAULT ''",
+        [],
+    );
 }
 
 fn backup_kind_of(path: &str) -> String {
@@ -3137,7 +3140,11 @@ pub fn list_backups(conn: &Connection) -> RhResult<Vec<BackupInfo>> {
                 created_at: r.get(6)?,
                 kind: {
                     let stored: String = r.get(7).unwrap_or_default();
-                    if stored.is_empty() { backup_kind_of(&r.get::<_, String>(1)?) } else { stored }
+                    if stored.is_empty() {
+                        backup_kind_of(&r.get::<_, String>(1)?)
+                    } else {
+                        stored
+                    }
                 },
             })
         })?
