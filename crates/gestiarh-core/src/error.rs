@@ -54,9 +54,11 @@ pub struct ErrorPayload {
     pub message: String,
 }
 
-impl From<RhError> for ErrorPayload {
-    fn from(err: RhError) -> Self {
-        let code = match &err {
+impl RhError {
+    /// Código corto y estable del error, sin datos sensibles: sirve para el
+    /// registro diagnóstico local y para la respuesta hacia la interfaz.
+    pub fn code(&self) -> &'static str {
+        match self {
             RhError::Database(_) => "DB_ERROR",
             RhError::Io(_) => "IO_ERROR",
             RhError::Json(_) => "JSON_ERROR",
@@ -71,9 +73,14 @@ impl From<RhError> for ErrorPayload {
             RhError::BackupFailed(_) => "BACKUP_FAILED",
             RhError::MustChangePassword(_) => "MUST_CHANGE_PASSWORD",
             RhError::RateLimited(_) => "RATE_LIMITED",
-        };
+        }
+    }
+}
+
+impl From<RhError> for ErrorPayload {
+    fn from(err: RhError) -> Self {
         Self {
-            code,
+            code: err.code(),
             message: err.to_string(),
         }
     }

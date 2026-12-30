@@ -8,7 +8,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use uuid::Uuid;
 
 use crate::audit::{audit_month_workers, evaluate_worker_antiguedad_audit, save_audit_items};
-use crate::auth::{record_auth_audit, require_admin, require_can_export};
+use crate::auth::{
+    record_auth_audit, record_auth_audit_best_effort, require_admin, require_can_export,
+};
 use crate::ci::{normalize_grupo, validate_period, Ci11};
 use crate::db::{create_verified_backup, sha256_hex};
 use crate::error::{RhError, RhResult};
@@ -3849,7 +3851,7 @@ pub fn export_workbook_from_db(
     }
 
     export_months_with_schema_to_xlsx(output_path, &sheets, &schema)?;
-    let _ = record_auth_audit(
+    record_auth_audit_best_effort(
         conn,
         "excel_export",
         &actor.username,

@@ -2,6 +2,12 @@
 
 ## Sin publicar
 
+### Fase 3 de auditoría (2026-12-30)
+- Contraseñas: parámetros Argon2id fijados en el código (19 MiB, 2 pasadas, 1 hilo, recomendación OWASP; los mismos valores que ya se usaban). Las contraseñas y códigos de recuperación ya guardados siguen funcionando igual, verificado con pruebas.
+- Registro diagnóstico local con rotación por tamaño en la carpeta de datos de la aplicación (`logs/gestiarh.log`, 512 KiB y dos copias anteriores): anota solo el evento y el código de error cuando un registro de auditoría no se puede guardar o falla guardar el estado/material de la ventana, sin datos sensibles y sin avisos al usuario. Antes esos fallos se descartaban en silencio.
+- Auditoría de dependencias en CI (`cargo audit` + `npm audit` severidad alta o crítica, reportando sin romper por avisos menores): preparada en el workflow; pendiente de que GitHub acepte el cambio de workflow desde la integración (devuelve 403 en `.github/workflows`).
+- Releases automáticos por tag: no implementados. La versión sigue en 0.5.0 entre compilaciones y no hay convención de tags, así que un tag no identificaría qué compilación se publica; además exigiría el mismo workflow bloqueado y permisos de escritura. Se retoma cuando haya versión por release o convención de tag por compilación.
+
 ### Fase 2 estructural de auditoría (2026-12-30)
 - Sin cambios de comportamiento: base de datos dividida en módulos (esquema, migraciones, datos semilla y respaldos) con `synchronous = NORMAL` junto a WAL.
 - Cancelación de análisis/importación Excel por trabajo (`job_id`), token de sesión unificado en todos los comandos y rutas de archivo canonicalizadas (con base permitida cuando el llamador la conoce; los diálogos del usuario siguen libres).

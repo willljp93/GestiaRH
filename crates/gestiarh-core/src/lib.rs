@@ -5,6 +5,7 @@ pub mod audit;
 pub mod auth;
 pub mod ci;
 pub mod db;
+pub mod diag_log;
 pub mod error;
 pub mod excel;
 pub mod models;

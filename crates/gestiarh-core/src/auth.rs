@@ -1,5 +1,5 @@
 use argon2::password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString};
-use argon2::Argon2;
+use argon2::{Algorithm, Argon2, Params, Version};
 use chrono::{Duration, Utc};
 use rand_core::{OsRng, RngCore};
 use rusqlite::{params, Connection};
@@ -249,9 +249,20 @@ fn clear_rate_limit(conn: &Connection, rate_key: &str) -> RhResult<()> {
     Ok(())
 }
 
+/// Parámetros Argon2id explícitos (recomendación OWASP: 19 MiB de memoria,
+/// 2 pasadas, 1 hilo, salida de 32 bytes). Son los mismos valores que traía
+/// `Argon2::default()`, ahora fijados en el código para que una actualización
+/// de la librería no los cambie en silencio. Los hashes ya guardados llevan
+/// sus parámetros dentro del propio texto PHC y se siguen verificando igual,
+/// así que ningún usuario queda fuera al fijarlos.
+fn argon2id() -> Argon2<'static> {
+    let params = Params::new(19_456, 2, 1, Some(32)).unwrap_or_else(|_| Params::default());
+    Argon2::new(Algorithm::Argon2id, Version::V0x13, params)
+}
+
 fn hash_secret(secret: &str) -> RhResult<String> {
     let salt = SaltString::generate(&mut OsRng);
-    Argon2::default()
+    argon2id()
         .hash_password(secret.as_bytes(), &salt)
         .map(|h| h.to_string())
         .map_err(|e| RhError::Auth(format!("No se pudo generar hash Argon2id: {e}")))
@@ -260,11 +271,7 @@ fn hash_secret(secret: &str) -> RhResult<String> {
 fn verify_secret(secret: &str, hash: &str) -> bool {
     PasswordHash::new(hash)
         .ok()
-        .and_then(|parsed| {
-            Argon2::default()
-                .verify_password(secret.as_bytes(), &parsed)
-                .ok()
-        })
+        .and_then(|parsed| argon2id().verify_password(secret.as_bytes(), &parsed).ok())
         .is_some()
 }
 
@@ -318,6 +325,23 @@ pub fn record_auth_audit(
         params![id, event_type, username, user_id, ok, detail, now],
     )?;
     Ok(())
+}
+
+/// Igual que `record_auth_audit`, pero para sitios donde la auditoría no
+/// debe tumbar la operación principal: si guardar el registro falla, queda
+/// anotado en el registro diagnóstico local (solo evento y código de error,
+/// sin datos sensibles) en vez de descartarse en silencio.
+pub fn record_auth_audit_best_effort(
+    conn: &Connection,
+    event_type: &str,
+    username: &str,
+    user_id: Option<&str>,
+    success: bool,
+    detail: &str,
+) {
+    if let Err(err) = record_auth_audit(conn, event_type, username, user_id, success, detail) {
+        crate::diag_log::log_audit_failure(event_type, &err);
+    }
 }
 
 pub fn list_auth_audit_logs(
@@ -694,7 +718,7 @@ pub fn change_password(
     let (_, current_hash) = fetch_user_with_hash(conn, &actor.username)?
         .ok_or_else(|| RhError::Auth("Credenciales inválidas.".into()))?;
     if !verify_secret(current_password, &current_hash) {
-        let _ = record_auth_audit(
+        record_auth_audit_best_effort(
             conn,
             "password_change",
             &actor.username,
@@ -1301,7 +1325,7 @@ pub fn verify_admin_password(
             &actor.username,
             Some(&actor.id),
         )?;
-        let _ = record_auth_audit(
+        record_auth_audit_best_effort(
             conn,
             "danger_reauth_failed",
             &actor.username,
@@ -1439,4 +1463,33 @@ pub fn clear_user_notifications(
         params![actor.id],
     )?;
     Ok(Vec::new())
+}
+
+#[cfg(test)]
+mod argon2_params_tests {
+    use super::*;
+
+    #[test]
+    fn hash_nuevo_lleva_parametros_explicitos() {
+        let hash = hash_secret("ClaveDePrueba2026").unwrap();
+        assert!(
+            hash.starts_with("$argon2id$v=19$m=19456,t=2,p=1$"),
+            "{hash}"
+        );
+        assert!(verify_secret("ClaveDePrueba2026", &hash));
+        assert!(!verify_secret("ClaveDistinta2026", &hash));
+    }
+
+    #[test]
+    fn hash_antiguo_con_valores_por_defecto_sigue_verificando() {
+        // Hash tal como lo generaba `Argon2::default()` antes de fijar los
+        // parámetros: debe seguir aceptándose para no dejar fuera a nadie.
+        let salt = SaltString::generate(&mut OsRng);
+        let legacy = Argon2::default()
+            .hash_password(b"ClaveDePrueba2026", &salt)
+            .unwrap()
+            .to_string();
+        assert!(verify_secret("ClaveDePrueba2026", &legacy));
+        assert!(!verify_secret("ClaveDistinta2026", &legacy));
+    }
 }

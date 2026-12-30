@@ -10,7 +10,7 @@ use gestiarh_core::auth::{
     change_password, clear_user_notifications, get_system_ui_settings, list_auth_audit_logs,
     list_login_profiles, list_user_notifications, list_users, login_session, logout_session,
     mark_all_user_notifications_read, mark_user_notification_read, needs_first_run_setup,
-    push_user_notification, record_auth_audit, require_admin, require_password_changed,
+    push_user_notification, record_auth_audit_best_effort, require_admin, require_password_changed,
     reset_password_with_recovery_code, save_system_ui_settings, update_own_avatar,
     validate_session, verify_admin_password,
 };
@@ -818,10 +818,14 @@ fn cmd_set_window_material(window: tauri::WebviewWindow, material: String) {
         "desenfoque" => Some(Effect::Blur),
         _ => None,
     };
-    let _ = match effect {
+    let applied = match effect {
         Some(e) => window.set_effects(Some(EffectsBuilder::new().effect(e).build())),
         None => window.set_effects(None),
     };
+    if applied.is_err() {
+        // Sin aviso al usuario (queda sólido); solo registro diagnóstico.
+        gestiarh_core::diag_log::log_diag("window_material", "apply_failed");
+    }
 }
 
 #[tauri::command]
@@ -1365,7 +1369,7 @@ async fn cmd_restore_backup(
             "Restaurado respaldo '{}' (previo: '{}', {} sesiones revocadas).",
             res.restored_from_path, res.safety_backup.path, res.revoked_sessions
         );
-        let _ = record_auth_audit(
+        record_auth_audit_best_effort(
             &conn,
             "backup_restore",
             &actor.username,
@@ -1494,7 +1498,9 @@ pub fn run() {
                         b.clone()
                     });
                     if let (Some(cfg), Ok(conn)) = (snapshot, state.conn.lock()) {
-                        let _ = save_window_state(&conn, &cfg);
+                        if let Err(err) = save_window_state(&conn, &cfg) {
+                            gestiarh_core::diag_log::log_diag("window_state_save", err.code());
+                        }
                     }
                 }
                 _ => {}
