@@ -841,6 +841,7 @@ fn cmd_set_window_material(
     #[cfg(windows)]
     {
         #[repr(C)]
+        #[allow(dead_code)] // los campos los lee DWM por FFI, no Rust
         struct DwmMargins {
             cx_left_width: i32,
             cx_right_width: i32,
