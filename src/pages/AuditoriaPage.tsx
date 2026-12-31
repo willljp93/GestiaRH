@@ -48,7 +48,7 @@ const KIND_LABELS: Record<string, string> = {
   missing_ci: 'Sin CI',
   group_normalized: 'Escala salarial corregida',
   invalid_money: 'Importe inválido',
-  duplicate_ci: 'CI y plaza duplicados',
+  duplicate_ci: 'Carné duplicado en la misma área',
   duplicate_card_id: 'ID de tarjeta duplicado',
   antiguedad_mismatch: 'Diferencia en bonificación por años de servicio',
   unknown_catalog: 'Valor fuera de catálogo',

@@ -2,6 +2,14 @@
 
 ## Sin publicar
 
+### Paquete prueba CI #132 (2026-12-30)
+- **Esquema fijo**: las 32 columnas de William en su orden exacto más **Sexo** visible (orden 27, entre CI y Cargo actual, derivado del carné y exportado; en «Alternar código / nombre» se ve F/M o Femenino/Masculino). Botón **Agregar columna** arriba: importe, número, texto o sí/no, con suma opcional al Total a cobrar; la columna nueva sale en tabla, formulario y exportación.
+- **Columnas retiradas**: fuera Plaza, Cert. médico y Lic. maternidad de la app y de la base (migración v13 con copia verificada previa y datos preservados). Cert. médico y Lic. maternidad quedan como valores de Situación laboral; fuera la opción «Plantilla» y Situación laboral puede quedar vacía («Sin situación»). El filtro de Plantilla se queda como **Cubiertas/Vacantes**, apoyado en el interruptor Plaza cubierta.
+- **Columnas y alineación**: iconos de alineación correctos y formato por columna **N** negrita, **K** cursiva, **S** subrayado, guardado y aplicado en tabla y en la exportación Excel real.
+- **Materiales**: cristal aplicado directo con DWM comprobando el resultado (como LanEco), intensidad con efecto visible amplio y aviso llano si Windows tiene las transparencias desactivadas. Fuera el interruptor «Fondo sólido»: queda la opción Sólido del material.
+- **Formulario trabajador compacto**: foto e interruptores en una línea, dos columnas con anchos según contenido, etiquetas en la misma línea en importes/condiciones/docencia y menos desplazamiento.
+- **Resumen** solo con filtros Áreas, Escalas, Situación laboral y Categoría, todos a la misma altura; botón **Auditoría** de Plantilla a la misma altura que los desplegables. **Cumpleaños** con tarjetitas que se reacomodan según el espacio. **PDF** del informe personalizado horizontal sale horizontal de verdad.
+
 ### Dependencias seguras (2026-12-30)
 - Actualizadas las dependencias Rust señaladas por la auditoría: calamine 0.41, rusqlite 0.44 con libsqlite3-sys 0.41, rust_xlsxwriter 0.107; en el árbol quedan quick-xml 0.42 y zip 9.10.1, y zbus 5.19.2/zvariant 5.15.2.
 - Sin cambios de comportamiento; importación/exportación Excel y base de datos verificadas con las pruebas del núcleo.

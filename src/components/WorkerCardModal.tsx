@@ -179,7 +179,7 @@ const PLAIN_LABELS: Record<string, string> = {
   categoria: 'Categoría',
   grupo: 'Escala salarial',
   vinculo: 'Situación laboral',
-  plaza: 'Plaza',
+  sexo: 'Sexo',
   id_tarjeta: 'Número de tarjeta',
   total_calculado: 'Total a pagar',
   sal_escala: 'Salario de la escala',
@@ -187,9 +187,36 @@ const PLAIN_LABELS: Record<string, string> = {
   antiguedad: 'Bonificación por años de servicio',
   vac_acumuladas: 'Vacaciones acumuladas (días)',
   es_cuadro: 'Cuadro',
-  certificado_medico: 'Certificado médico',
-  licencia_maternidad: 'Licencia de maternidad',
 };
+
+/** Columnas eliminadas del esquema: no se muestran aunque un esquema viejo las traiga. */
+const REMOVED_CARD_KEYS = new Set(['plaza', 'certificado_medico', 'licencia_maternidad']);
+
+/** «Plantilla» ya no es una situación laboral: se muestra como sin situación. */
+function vinculoDisplay(vinculo: string): string {
+  const clean = (vinculo ?? '').trim();
+  return !clean || clean.toLowerCase() === 'plantilla' ? '—' : clean;
+}
+
+function isCertificadoMedico(vinculo: string): boolean {
+  const clean = (vinculo ?? '').trim().toLowerCase();
+  return clean === 'cert. médico' || clean === 'certificado médico';
+}
+
+function isLicenciaMaternidad(vinculo: string): boolean {
+  const clean = (vinculo ?? '').trim().toLowerCase();
+  return clean === 'lic. maternidad' || clean === 'licencia de maternidad';
+}
+
+/** Sexo derivado del carné; si no hay carné válido, el valor F/M guardado. */
+function sexoDisplay(worker: WorkerRecord): string {
+  const fromCi = worker.plazaOcupada ? sexFromCi(worker.ci) : null;
+  if (fromCi) return fromCi;
+  const stored = worker.fields.sexo;
+  if (stored === 'F') return 'Femenino';
+  if (stored === 'M') return 'Masculino';
+  return '—';
+}
 
 function yesNo(value: unknown): string {
   if (value === true || value === 1) return 'Sí';
@@ -229,15 +256,11 @@ function schemaFieldValue(
     case 'estamento':
       return worker.estamento || '—';
     case 'vinculo':
-      return worker.vinculo || '—';
-    case 'plaza':
-      return worker.plaza || '—';
+      return vinculoDisplay(worker.vinculo);
+    case 'sexo':
+      return sexoDisplay(worker);
     case 'es_cuadro':
       return yesNo(worker.esCuadro);
-    case 'certificado_medico':
-      return yesNo(worker.certificadoMedico);
-    case 'licencia_maternidad':
-      return yesNo(worker.licenciaMaternidad);
     case 'total_calculado':
       return formatCubanCents(worker.calculatedTotalCents, true);
     case 'antig_anios': {
@@ -317,7 +340,7 @@ function buildAvailableCardFields(
   pushSchema('id_tarjeta');
   const age = ageFromCi(worker.ci);
   pushExtra('edad', 'Edad', age != null ? `${age} años` : '—');
-  pushExtra('sexo', 'Sexo', sexFromCi(worker.ci) ?? '—');
+  pushExtra('sexo', 'Sexo', sexoDisplay(worker));
   const birth = birthDateFromCi(worker.ci);
   pushExtra(
     'fecha_nacimiento',
@@ -329,8 +352,7 @@ function buildAvailableCardFields(
   pushBase('estamento', 'Área', worker.estamento || '—');
   pushBase('categoria', 'Categoría', categoriaDisplay);
   pushBase('grupo', 'Escala salarial', grupoDisplay);
-  pushBase('plaza', 'Plaza', worker.plaza || '—');
-  pushBase('vinculo', 'Situación laboral', worker.vinculo || '—');
+  pushBase('vinculo', 'Situación laboral', vinculoDisplay(worker.vinculo));
   pushExtra('direccion', 'Dirección', worker.direccion?.trim() || '—');
   pushExtra('movil1', 'Celular 1', worker.movil1?.trim() || '—', true);
   pushExtra('movil2', 'Celular 2', worker.movil2?.trim() || '—', true);
@@ -338,13 +360,12 @@ function buildAvailableCardFields(
   pushExtra('estado_plaza', 'Estado de la plaza', worker.plazaOcupada ? 'Ocupada' : 'Vacante');
   pushExtra('en_mision', 'En misión', yesNo(worker.enMision));
   if (!byKey.has('es_cuadro')) pushExtra('es_cuadro', 'Cuadro', yesNo(worker.esCuadro));
-  if (!byKey.has('certificado_medico'))
-    pushExtra('certificado_medico', 'Certificado médico', yesNo(worker.certificadoMedico));
-  if (!byKey.has('licencia_maternidad'))
-    pushExtra('licencia_maternidad', 'Licencia de maternidad', yesNo(worker.licenciaMaternidad));
 
   for (const col of sorted) {
-    if (col.key === 'nombre' || col.key === 'cargo') continue;
+    // Nombre y cargo van arriba; Sexo ya va como dato derivado y las
+    // columnas eliminadas no vuelven a la tarjeta.
+    if (col.key === 'nombre' || col.key === 'cargo' || col.key === 'sexo') continue;
+    if (REMOVED_CARD_KEYS.has(col.key)) continue;
     pushSchema(col.key);
   }
   if (!byKey.has('total_calculado')) {
@@ -740,10 +761,10 @@ export function WorkerCardModal({
                       {(worker.enMision || worker.vinculo === 'Misión') && (
                         <Badge size="small" color="informative">En misión</Badge>
                       )}
-                      {worker.certificadoMedico && (
+                      {isCertificadoMedico(worker.vinculo) && (
                         <Badge size="small" color="warning">Cert. médico</Badge>
                       )}
-                      {worker.licenciaMaternidad && (
+                      {isLicenciaMaternidad(worker.vinculo) && (
                         <Badge size="small" color="severe">Lic. maternidad</Badge>
                       )}
                     </div>

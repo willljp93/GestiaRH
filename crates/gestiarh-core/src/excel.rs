@@ -1,7 +1,7 @@
 use calamine::{open_workbook_auto, Data, Reader};
 use chrono::{NaiveDate, Utc};
 use rusqlite::{params, Connection};
-use rust_xlsxwriter::{Color, Format, FormatAlign, FormatBorder, Workbook};
+use rust_xlsxwriter::{Color, Format, FormatAlign, FormatBorder, FormatUnderline, Workbook};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -11,12 +11,12 @@ use crate::audit::{audit_month_workers, evaluate_worker_antiguedad_audit, save_a
 use crate::auth::{
     record_auth_audit, record_auth_audit_best_effort, require_admin, require_can_export,
 };
-use crate::ci::{normalize_grupo, validate_period, Ci11};
+use crate::ci::{normalize_grupo, sexo_from_ci, validate_period, Ci11};
 use crate::db::{create_verified_backup, sha256_hex};
 use crate::error::{RhError, RhResult};
 use crate::models::{
     normalize_catalog_identity, AuditItem, AuditSeverity, AuditStatus, CatalogItem,
-    ExcelDetectedColumn, ExcelDiffSummary, ExcelPreviewWorker, ExcelScaleDiff,
+    ColumnTextFormat, ExcelDetectedColumn, ExcelDiffSummary, ExcelPreviewWorker, ExcelScaleDiff,
     ExcelScaleValueCount, ExcelSheetAnalysis, ExportScope, FieldType, ImportExecutionOptions,
     ImportSheetMapping, ImportSummary, MonthRecord, SchemaColumn, SheetPreview, UserAccount,
     WorkHistoryPeriod, WorkerRecord, ESTAMENTOS,
@@ -169,6 +169,15 @@ pub fn validate_column_overrides(overrides: &BTreeMap<String, String>) -> RhResu
             let msg = "«G. ELEC» (columna W) está retirado y no se importa.".to_string();
             return Err(RhError::Validation(msg));
         }
+        if matches!(
+            key.trim().to_ascii_lowercase().as_str(),
+            "plaza" | "certificado_medico" | "licencia_maternidad"
+        ) {
+            let msg = "Plaza, Cert. médico y Lic. maternidad ya no son columnas y no se importan; \
+                       Cert. médico y Lic. maternidad van en Situación laboral."
+                .to_string();
+            return Err(RhError::Validation(msg));
+        }
         let trimmed = letter.trim();
         if trimmed.is_empty() {
             continue;
@@ -311,6 +320,23 @@ fn is_numeric_or_count_cell(raw: &str) -> bool {
     !cleaned.is_empty() && cleaned.chars().all(|c| c.is_ascii_digit())
 }
 
+/// Situación laboral importada: «Plantilla» queda vacía y Cert./Lic. se
+/// canonizan a los valores del catálogo.
+fn normalize_vinculo_import(raw: &str) -> String {
+    let t = raw.trim();
+    let norm = normalize_separator_text(t);
+    match norm.as_str() {
+        "" | "plantilla" | "personal de plantilla" | "plantilla fisica" | "plantilla cubierta" => {
+            String::new()
+        }
+        "cert. medico" | "certificado medico" | "cert medico" => "Cert. médico".to_string(),
+        "lic. maternidad" | "licencia maternidad" | "licencia de maternidad" => {
+            "Lic. maternidad".to_string()
+        }
+        _ => t.to_string(),
+    }
+}
+
 pub fn classify_separator_with_areas(
     col_a: &str,
     col_b: &str,
@@ -358,7 +384,8 @@ pub fn classify_separator_with_areas(
         || cleaned == "plantilla fisica"
         || cleaned == "plantilla cubierta"
     {
-        return Some(SeparatorKind::Vinculo("Plantilla".to_string()));
+        // «Plantilla» ya no es situación: la sección queda sin situación.
+        return Some(SeparatorKind::Vinculo(String::new()));
     }
     if cleaned == "cuadros" || cleaned == "cuadro" || cleaned.starts_with("cuadros ") {
         return Some(SeparatorKind::CuadroSection);
@@ -577,15 +604,8 @@ fn match_header_alias(norm: &str) -> Option<&'static str> {
         "cargo actual" | "cargo" => Some("cargo"),
         "area" | "estamento" => Some("estamento"),
         "vinculo" | "situacion laboral" => Some("vinculo"),
-        "plaza" => Some("plaza"),
+        "sexo" => Some("sexo"),
         "cuadro" | "es cuadro" | "es_cuadro" => Some("es_cuadro"),
-        "cert. medico" | "certificado medico" | "cert_medico" | "certificado_medico" => {
-            Some("certificado_medico")
-        }
-        "lic. maternidad"
-        | "licencia maternidad"
-        | "licencia de maternidad"
-        | "licencia_maternidad" => Some("licencia_maternidad"),
         "plaza cubierta" | "plaza_ocupada" | "plaza ocupada" | "cubierta" => {
             Some("__plaza_ocupada")
         }
@@ -1097,9 +1117,7 @@ fn is_base_field_key(key: &str) -> bool {
             | "estamento"
             | "es_cuadro"
             | "vinculo"
-            | "plaza"
-            | "certificado_medico"
-            | "licencia_maternidad"
+            | "sexo"
             | "total_calculado"
     )
 }
@@ -1111,7 +1129,6 @@ fn friendly_catalog_labels(cat_key: &str) -> (&'static str, &'static str) {
         "grupos" => ("Escala salarial", "Escala salarial"),
         "vinculos" => ("Situación laboral", "Situación laboral"),
         "cargos" => ("Cargo", "Cargos"),
-        "plazas" => ("Plaza", "Plazas"),
         _ => ("Valor", "Valores"),
     }
 }
@@ -1234,7 +1251,7 @@ pub fn preview_xlsx(path: &Path) -> RhResult<Vec<SheetPreview>> {
             .workers
             .iter()
             .take(5)
-            .map(|w| format!("{} · {} · {} ({})", w.estamento, w.nombre, w.ci, w.plaza))
+            .map(|w| format!("{} · {} · {}", w.estamento, w.nombre, w.ci))
             .collect();
         previews.push(SheetPreview {
             detected_period: detect_month_from_sheet_name(&name),
@@ -1437,15 +1454,14 @@ pub fn analyze_xlsx_with_db_cancelable(
 
             if let Some(m) = db_month {
                 let db_workers = load_month_workers(conn, &m.month_id)?;
-                type VacantSlotQueue<'a> =
-                    HashMap<(String, String, String), VecDeque<&'a WorkerRecord>>;
+                type VacantSlotQueue<'a> = HashMap<(String, String), VecDeque<&'a WorkerRecord>>;
                 let mut db_by_slot: HashMap<(String, String), &WorkerRecord> = HashMap::new();
                 let mut db_vacant_queues: VacantSlotQueue<'_> = HashMap::new();
                 for dw in &db_workers {
                     if !dw.ci.trim().is_empty() {
-                        db_by_slot.insert((dw.ci.clone(), dw.plaza.clone()), dw);
+                        db_by_slot.insert((dw.ci.clone(), dw.estamento.clone()), dw);
                     } else if !dw.plaza_ocupada {
-                        let key = (dw.estamento.clone(), dw.cargo.clone(), dw.plaza.clone());
+                        let key = (dw.estamento.clone(), dw.cargo.clone());
                         db_vacant_queues.entry(key).or_default().push_back(dw);
                     }
                 }
@@ -1453,7 +1469,7 @@ pub fn analyze_xlsx_with_db_cancelable(
                 for pw in &parsed.workers {
                     if pw.ci.trim().is_empty() {
                         if !pw.plaza_ocupada {
-                            let key = (pw.estamento.clone(), pw.cargo.clone(), pw.plaza.clone());
+                            let key = (pw.estamento.clone(), pw.cargo.clone());
                             if let Some(q) = db_vacant_queues.get_mut(&key) {
                                 if let Some(dw) = q.pop_front() {
                                     matched_ids.insert(dw.id.as_str());
@@ -1465,7 +1481,7 @@ pub fn analyze_xlsx_with_db_cancelable(
                         new_workers_count += 1;
                         continue;
                     }
-                    if let Some(dw) = db_by_slot.get(&(pw.ci.clone(), pw.plaza.clone())) {
+                    if let Some(dw) = db_by_slot.get(&(pw.ci.clone(), pw.estamento.clone())) {
                         matched_ids.insert(dw.id.as_str());
                         if dw.calculated_total_cents != pw.calculated_total_cents
                             || dw.cargo != pw.cargo
@@ -1560,14 +1576,11 @@ pub fn analyze_xlsx_with_db_cancelable(
                 estamento: w.estamento.clone(),
                 nombre: w.nombre.clone(),
                 ci: w.ci.clone(),
-                plaza: w.plaza.clone(),
                 cargo: w.cargo.clone(),
                 vinculo: w.vinculo.clone(),
                 es_cuadro: w.es_cuadro,
                 plaza_ocupada: w.plaza_ocupada,
                 en_mision: w.en_mision,
-                certificado_medico: w.certificado_medico,
-                licencia_maternidad: w.licencia_maternidad,
                 calculated_total_cents: w.calculated_total_cents,
             })
             .collect();
@@ -1734,10 +1747,15 @@ pub fn parse_sheet_rows_with_areas(
     schema: &[SchemaColumn],
     known_areas: &[String],
 ) -> ParsedSheetResult {
-    // Un mapeo heredado de «G. ELEC» se ignora siempre (columna W retirada).
+    // Mapeos heredados de columnas retiradas se ignoran siempre.
     let clean_overrides: BTreeMap<String, String> = overrides
         .iter()
-        .filter(|(k, _)| !k.trim().eq_ignore_ascii_case("g_elec"))
+        .filter(|(k, _)| {
+            !matches!(
+                k.trim().to_ascii_lowercase().as_str(),
+                "g_elec" | "plaza" | "certificado_medico" | "licencia_maternidad"
+            )
+        })
         .map(|(k, v)| (k.clone(), v.clone()))
         .collect();
     let overrides = &clean_overrides;
@@ -1901,11 +1919,11 @@ fn parse_sheet_rows_by_headers(
     let mut row_errors = Vec::new();
     let mut separators_skipped = 0_usize;
     let mut current_estamento = "Sin clasificar".to_string();
-    let mut current_vinculo = "Plantilla".to_string();
+    let mut current_vinculo = String::new();
     let mut in_cuadro_section = false;
     let mut total_excel = MoneyCents::ZERO;
     let mut total_calc = MoneyCents::ZERO;
-    let mut seen_slots: HashSet<(String, String, String)> = HashSet::new();
+    let mut seen_slots: HashSet<(String, String)> = HashSet::new();
     let now = Utc::now().to_rfc3339();
 
     for (idx, row) in rows.iter().enumerate().skip(start_row) {
@@ -1938,7 +1956,7 @@ fn parse_sheet_rows_by_headers(
             match sep {
                 SeparatorKind::Estamento(est) => {
                     current_estamento = est.clone();
-                    current_vinculo = "Plantilla".to_string();
+                    current_vinculo = String::new();
                     in_cuadro_section = false;
                     if !detected_separators.contains(&est) {
                         detected_separators.push(est);
@@ -1946,7 +1964,7 @@ fn parse_sheet_rows_by_headers(
                 }
                 SeparatorKind::CuadroSection => {
                     current_estamento = "Sin clasificar".to_string();
-                    current_vinculo = "Plantilla".to_string();
+                    current_vinculo = String::new();
                     in_cuadro_section = true;
                     let tag = "Cuadros (marcador)".to_string();
                     if !detected_separators.contains(&tag) {
@@ -1955,7 +1973,7 @@ fn parse_sheet_rows_by_headers(
                 }
                 SeparatorKind::Vinculo(vin) => {
                     current_vinculo = vin.clone();
-                    if !detected_separators.contains(&vin) {
+                    if !vin.is_empty() && !detected_separators.contains(&vin) {
                         detected_separators.push(vin);
                     }
                 }
@@ -2186,41 +2204,27 @@ fn parse_sheet_rows_by_headers(
             raw_estamento
         };
 
-        let vinculo = cell_at(header_map, row, "vinculo")
+        let vinculo = match cell_at(header_map, row, "vinculo")
             .map(cell_to_text)
             .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| current_vinculo.clone());
-        let plaza_raw = cell_at(header_map, row, "plaza")
-            .map(cell_to_text)
-            .filter(|s| !s.is_empty());
-        let mut plaza = plaza_raw.unwrap_or_else(|| {
-            if vinculo == "Pluriempleo" {
-                "Pluriempleo".to_string()
-            } else {
-                "Plantilla".to_string()
-            }
-        });
-        if !ci_string.trim().is_empty()
-            && !seen_slots.insert((ci_string.clone(), plaza.clone(), estamento.clone()))
         {
-            let prefix = if vinculo == "Pluriempleo" {
-                "Pluriempleo"
-            } else {
-                row_errors.push(format!(
-                    "Fila {}: CI '{ci_string}' duplicado en plaza '{plaza}' ({worker_name}).",
-                    idx + 1
-                ));
-                "Duplicado"
-            };
-            let mut seq = 2_usize;
-            loop {
-                let cand = format!("{prefix} #{seq}");
-                if seen_slots.insert((ci_string.clone(), cand.clone(), estamento.clone())) {
-                    plaza = cand;
-                    break;
-                }
-                seq += 1;
+            Some(raw) => normalize_vinculo_import(&raw),
+            None => current_vinculo.clone(),
+        };
+        // Misma persona en otra área sí (pluriempleo); en la misma área no.
+        if !ci_string.trim().is_empty()
+            && !seen_slots.insert((ci_string.clone(), estamento.clone()))
+        {
+            row_errors.push(format!(
+                "Fila {}: CI '{ci_string}' duplicado en la misma área '{estamento}' \
+                 ({worker_name}); la fila se omite.",
+                idx + 1
+            ));
+            total_calc = total_calc - row_calc;
+            if let Some(et) = excel_total_cents {
+                total_excel = total_excel - et;
             }
+            continue;
         }
 
         let en_mision = cell_at(header_map, row, "__en_mision")
@@ -2229,13 +2233,10 @@ fn parse_sheet_rows_by_headers(
         let es_cuadro = cell_at(header_map, row, "es_cuadro")
             .and_then(|c| parse_bool_cell(c).ok().flatten())
             .unwrap_or(in_cuadro_section || legacy_cuadro_est || col_b.eq_ignore_ascii_case("C"));
-        let certificado_medico = cell_at(header_map, row, "certificado_medico")
-            .and_then(|c| parse_bool_cell(c).ok().flatten())
-            .unwrap_or(false);
-        let licencia_maternidad = cell_at(header_map, row, "licencia_maternidad")
-            .and_then(|c| parse_bool_cell(c).ok().flatten())
-            .unwrap_or(false);
-
+        fields.insert(
+            "sexo".to_string(),
+            serde_json::json!(sexo_from_ci(&ci_string)),
+        );
         workers.push(WorkerRecord {
             id: worker_id,
             month_id: month_id.to_string(),
@@ -2246,14 +2247,11 @@ fn parse_sheet_rows_by_headers(
             categoria: col_b,
             grupo: grupo_norm,
             ci: ci_string,
-            plaza,
             cargo: col_e,
             vinculo,
             plaza_ocupada,
             en_mision,
             es_cuadro,
-            certificado_medico,
-            licencia_maternidad,
             excel_total_cents,
             fields,
             calculated_total_cents: row_calc,
@@ -2292,11 +2290,11 @@ fn parse_sheet_rows_positional(
     let mut row_errors = Vec::new();
     let mut separators_skipped = 0_usize;
     let mut current_estamento = "Sin clasificar".to_string();
-    let mut current_vinculo = "Plantilla".to_string();
+    let mut current_vinculo = String::new();
     let mut in_cuadro_section = false;
     let mut total_excel = MoneyCents::ZERO;
     let mut total_calc = MoneyCents::ZERO;
-    let mut seen_slots: HashSet<(String, String, String)> = HashSet::new();
+    let mut seen_slots: HashSet<(String, String)> = HashSet::new();
     let now = Utc::now().to_rfc3339();
     let start_row = detect_positional_start_row(rows);
 
@@ -2318,13 +2316,6 @@ fn parse_sheet_rows_positional(
         .get("estamento")
         .and_then(|s| excel_col_to_index(s));
     let opt_idx_vinculo = overrides.get("vinculo").and_then(|s| excel_col_to_index(s));
-    let opt_idx_plaza = overrides.get("plaza").and_then(|s| excel_col_to_index(s));
-    let opt_idx_cert_med = overrides
-        .get("certificado_medico")
-        .and_then(|s| excel_col_to_index(s));
-    let opt_idx_lic_mat = overrides
-        .get("licencia_maternidad")
-        .and_then(|s| excel_col_to_index(s));
     let opt_idx_plaza_occ = overrides
         .get("__plaza_ocupada")
         .and_then(|s| excel_col_to_index(s));
@@ -2355,7 +2346,7 @@ fn parse_sheet_rows_positional(
             match sep {
                 SeparatorKind::Estamento(est) => {
                     current_estamento = est.clone();
-                    current_vinculo = "Plantilla".to_string();
+                    current_vinculo = String::new();
                     in_cuadro_section = false;
                     if !detected_separators.contains(&est) {
                         detected_separators.push(est);
@@ -2363,7 +2354,7 @@ fn parse_sheet_rows_positional(
                 }
                 SeparatorKind::CuadroSection => {
                     current_estamento = "Sin clasificar".to_string();
-                    current_vinculo = "Plantilla".to_string();
+                    current_vinculo = String::new();
                     in_cuadro_section = true;
                     let tag = "Cuadros (marcador)".to_string();
                     if !detected_separators.contains(&tag) {
@@ -2372,7 +2363,7 @@ fn parse_sheet_rows_positional(
                 }
                 SeparatorKind::Vinculo(vin) => {
                     current_vinculo = vin.clone();
-                    if !detected_separators.contains(&vin) {
+                    if !vin.is_empty() && !detected_separators.contains(&vin) {
                         detected_separators.push(vin);
                     }
                 }
@@ -2648,10 +2639,13 @@ fn parse_sheet_rows_positional(
             raw_estamento
         };
 
-        let vinculo = opt_idx_vinculo
+        let vinculo = match opt_idx_vinculo
             .map(|c| cell_to_text(get(c)))
             .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| current_vinculo.clone());
+        {
+            Some(raw) => normalize_vinculo_import(&raw),
+            None => current_vinculo.clone(),
+        };
 
         let is_mision = opt_idx_en_mision
             .and_then(|c| parse_bool_cell(get(c)).ok().flatten())
@@ -2659,53 +2653,25 @@ fn parse_sheet_rows_positional(
         let es_cuadro = opt_idx_cuadro
             .and_then(|c| parse_bool_cell(get(c)).ok().flatten())
             .unwrap_or(in_cuadro_section || legacy_cuadro_est || col_b.eq_ignore_ascii_case("C"));
-        let certificado_medico = opt_idx_cert_med
-            .and_then(|c| parse_bool_cell(get(c)).ok().flatten())
-            .unwrap_or(false);
-        let licencia_maternidad = opt_idx_lic_mat
-            .and_then(|c| parse_bool_cell(get(c)).ok().flatten())
-            .unwrap_or(false);
-
-        let mut plaza = opt_idx_plaza
-            .map(|c| cell_to_text(get(c)))
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| {
-                if vinculo == "Pluriempleo" {
-                    "Pluriempleo".to_string()
-                } else {
-                    "Plantilla".to_string()
-                }
-            });
-
+        // Misma persona en otra área sí (pluriempleo); en la misma área no.
         if !ci_string.trim().is_empty()
-            && !seen_slots.insert((ci_string.clone(), plaza.clone(), estamento.clone()))
+            && !seen_slots.insert((ci_string.clone(), estamento.clone()))
         {
-            if vinculo == "Pluriempleo" {
-                let mut seq = 2_usize;
-                loop {
-                    let cand = format!("Pluriempleo #{seq}");
-                    if seen_slots.insert((ci_string.clone(), cand.clone(), estamento.clone())) {
-                        plaza = cand;
-                        break;
-                    }
-                    seq += 1;
-                }
-            } else {
-                row_errors.push(format!(
-                    "Fila {}: CI '{ci_string}' duplicado en plaza '{plaza}' ({worker_name}).",
-                    idx + 1
-                ));
-                let mut seq = 2_usize;
-                loop {
-                    let cand = format!("Duplicado #{seq}");
-                    if seen_slots.insert((ci_string.clone(), cand.clone(), estamento.clone())) {
-                        plaza = cand;
-                        break;
-                    }
-                    seq += 1;
-                }
+            row_errors.push(format!(
+                "Fila {}: CI '{ci_string}' duplicado en la misma área '{estamento}' \
+                 ({worker_name}); la fila se omite.",
+                idx + 1
+            ));
+            total_calc = total_calc - row_calc;
+            if let Some(et) = excel_total_cents {
+                total_excel = total_excel - et;
             }
+            continue;
         }
+        fields.insert(
+            "sexo".to_string(),
+            serde_json::json!(sexo_from_ci(&ci_string)),
+        );
 
         workers.push(WorkerRecord {
             id: worker_id,
@@ -2717,14 +2683,11 @@ fn parse_sheet_rows_positional(
             categoria: col_b,
             grupo: grupo_norm,
             ci: ci_string,
-            plaza,
             cargo: col_e,
             vinculo,
             plaza_ocupada,
             en_mision: is_mision,
             es_cuadro,
-            certificado_medico,
-            licencia_maternidad,
             excel_total_cents,
             fields,
             calculated_total_cents: row_calc,
@@ -3012,6 +2975,15 @@ fn upsert_schema_from_detected_columns(
         let header = col.header_text.trim();
         if header.is_empty()
             || is_retired_g_elec_header(&normalize_separator_text(header))
+            || matches!(
+                normalize_separator_text(header).as_str(),
+                "plaza"
+                    | "cert. medico"
+                    | "certificado medico"
+                    | "lic. maternidad"
+                    | "licencia maternidad"
+                    | "licencia de maternidad"
+            )
             || known_schema_identities.contains(&normalize_catalog_identity(header))
         {
             continue;
@@ -3059,10 +3031,10 @@ fn assign_missing_card_ids_for_import(
     let year_str = period.get(0..4).unwrap_or("2025");
     let year_like = format!("{year_str}-%");
 
-    let mut existing_by_slot: HashMap<(String, String, String), i64> = HashMap::new();
+    let mut existing_by_slot: HashMap<(String, String), i64> = HashMap::new();
     let mut used_ids: HashSet<i64> = HashSet::new();
     let mut stmt = conn.prepare(
-        "SELECT w.ci, w.plaza, w.estamento, w.id_tarjeta
+        "SELECT w.ci, w.estamento, w.id_tarjeta
          FROM workers w
          INNER JOIN months m ON m.month_id = w.month_id
          WHERE m.period LIKE ?1 AND w.id_tarjeta IS NOT NULL",
@@ -3071,18 +3043,13 @@ fn assign_missing_card_ids_for_import(
         Ok((
             r.get::<_, String>(0)?,
             r.get::<_, String>(1)?,
-            r.get::<_, String>(2)?,
-            r.get::<_, i64>(3)?,
+            r.get::<_, i64>(2)?,
         ))
     })? {
-        let (ci, plaza, estamento, cid) = row?;
+        let (ci, estamento, cid) = row?;
         used_ids.insert(cid);
         if !ci.trim().is_empty() {
-            let key = (
-                ci.trim().to_string(),
-                plaza.trim().to_string(),
-                estamento.trim().to_string(),
-            );
+            let key = (ci.trim().to_string(), estamento.trim().to_string());
             existing_by_slot.insert(key, cid);
         }
     }
@@ -3100,11 +3067,7 @@ fn assign_missing_card_ids_for_import(
             continue;
         }
         if !w.ci.trim().is_empty() {
-            let key = (
-                w.ci.trim().to_string(),
-                w.plaza.trim().to_string(),
-                w.estamento.trim().to_string(),
-            );
+            let key = (w.ci.trim().to_string(), w.estamento.trim().to_string());
             if let Some(&cid) = existing_by_slot.get(&key) {
                 w.id_tarjeta = Some(cid);
                 continue;
@@ -3116,11 +3079,7 @@ fn assign_missing_card_ids_for_import(
         w.id_tarjeta = Some(next_id);
         used_ids.insert(next_id);
         if !w.ci.trim().is_empty() {
-            let key = (
-                w.ci.trim().to_string(),
-                w.plaza.trim().to_string(),
-                w.estamento.trim().to_string(),
-            );
+            let key = (w.ci.trim().to_string(), w.estamento.trim().to_string());
             existing_by_slot.insert(key, next_id);
         }
         next_id += 1;
@@ -3295,15 +3254,15 @@ pub fn import_workbook_with_options_cancelable(
 
         if options.import_month {
             assign_missing_card_ids_for_import(&tx, &map.target_period, &mut parsed.workers)?;
-            let mut seen_slots: HashSet<(&str, &str, &str)> = HashSet::new();
+            let mut seen_slots: HashSet<(&str, &str)> = HashSet::new();
             for w in &parsed.workers {
                 let ci = w.ci.trim();
-                let key = (ci, w.plaza.trim(), w.estamento.trim());
+                let key = (ci, w.estamento.trim());
                 if !ci.is_empty() && !seen_slots.insert(key) {
                     parsed.row_errors.push(format!(
-                        "Hoja '{}': CI y plaza duplicados ({} · {}) en el archivo; \
+                        "Hoja '{}': CI duplicado en la misma área ({} · {}) en el archivo; \
                          revise antes de cerrar el mes.",
-                        map.sheet_name, ci, w.plaza
+                        map.sheet_name, ci, w.estamento
                     ));
                 }
             }
@@ -3423,19 +3382,16 @@ pub fn import_workbook_with_options_cancelable(
                     params![existing_mid],
                 )?;
 
-                let mut vacant_queues: HashMap<(String, String, String), VecDeque<String>> =
-                    HashMap::new();
-                let mut vacant_unclassified: HashMap<(String, String), VecDeque<String>> =
-                    HashMap::new();
+                let mut vacant_queues: HashMap<(String, String), VecDeque<String>> = HashMap::new();
+                let mut vacant_unclassified: HashMap<String, VecDeque<String>> = HashMap::new();
                 type OccNoCiQueues =
-                    HashMap<(String, String, String, String), VecDeque<(String, Option<i64>)>>;
-                type OccNoCiFallback =
                     HashMap<(String, String, String), VecDeque<(String, Option<i64>)>>;
+                type OccNoCiFallback = HashMap<(String, String), VecDeque<(String, Option<i64>)>>;
                 let mut occ_no_ci_queues: OccNoCiQueues = HashMap::new();
                 let mut occ_no_ci_unclassified: OccNoCiFallback = HashMap::new();
                 {
                     let mut v_stmt = tx.prepare(
-                        "SELECT id, nombre, estamento, cargo, plaza, plaza_ocupada, id_tarjeta
+                        "SELECT id, nombre, estamento, cargo, plaza_ocupada, id_tarjeta
                          FROM workers
                          WHERE month_id = ?1 AND trim(ci) = ''
                          ORDER BY row_order ASC",
@@ -3446,34 +3402,30 @@ pub fn import_workbook_with_options_cancelable(
                             r.get::<_, String>(1)?,
                             r.get::<_, String>(2)?,
                             r.get::<_, String>(3)?,
-                            r.get::<_, String>(4)?,
-                            r.get::<_, i64>(5)? != 0,
-                            r.get::<_, Option<i64>>(6)?,
+                            r.get::<_, i64>(4)? != 0,
+                            r.get::<_, Option<i64>>(5)?,
                         ))
                     })? {
-                        let (id, nombre, est, cargo, plaza, occ, cid) = row?;
+                        let (id, nombre, est, cargo, occ, cid) = row?;
                         let is_unclassified =
                             est.trim().is_empty() || est.eq_ignore_ascii_case("Sin clasificar");
                         if !occ {
                             if is_unclassified {
                                 vacant_unclassified
-                                    .entry((cargo.clone(), plaza.clone()))
+                                    .entry(cargo.clone())
                                     .or_default()
                                     .push_back(id.clone());
                             }
-                            vacant_queues
-                                .entry((est, cargo, plaza))
-                                .or_default()
-                                .push_back(id);
+                            vacant_queues.entry((est, cargo)).or_default().push_back(id);
                         } else {
                             if is_unclassified {
                                 occ_no_ci_unclassified
-                                    .entry((nombre.clone(), cargo.clone(), plaza.clone()))
+                                    .entry((nombre.clone(), cargo.clone()))
                                     .or_default()
                                     .push_back((id.clone(), cid));
                             }
                             occ_no_ci_queues
-                                .entry((nombre, est, cargo, plaza))
+                                .entry((nombre, est, cargo))
                                 .or_default()
                                 .push_back((id, cid));
                         }
@@ -3487,17 +3439,17 @@ pub fn import_workbook_with_options_cancelable(
                         let existing_match: Option<(String, String, Option<i64>)> = match tx
                             .query_row(
                                 "SELECT id, estamento, id_tarjeta FROM workers
-                                 WHERE month_id = ?1 AND ci = ?2 AND plaza = ?3 AND estamento = ?4",
-                                params![existing_mid, w.ci, w.plaza, w.estamento],
+                                 WHERE month_id = ?1 AND ci = ?2 AND estamento = ?3",
+                                params![existing_mid, w.ci, w.estamento],
                                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
                             ) {
                             Ok(val) => Some(val),
                             Err(rusqlite::Error::QueryReturnedNoRows) => match tx.query_row(
                                 "SELECT id, estamento, id_tarjeta FROM workers
-                                 WHERE month_id = ?1 AND ci = ?2 AND plaza = ?3
-                                   AND (estamento = 'Sin clasificar' OR ?4 = 'Sin clasificar')
+                                 WHERE month_id = ?1 AND ci = ?2
+                                   AND (estamento = 'Sin clasificar' OR ?3 = 'Sin clasificar')
                                  LIMIT 1",
-                                params![existing_mid, w.ci, w.plaza, w.estamento],
+                                params![existing_mid, w.ci, w.estamento],
                                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
                             ) {
                                 Ok(val) => Some(val),
@@ -3528,11 +3480,9 @@ pub fn import_workbook_with_options_cancelable(
                         }
                     } else if !w.plaza_ocupada {
                         let mut matched_vac = None;
-                        if let Some(q) = vacant_queues.get_mut(&(
-                            w.estamento.clone(),
-                            w.cargo.clone(),
-                            w.plaza.clone(),
-                        )) {
+                        if let Some(q) =
+                            vacant_queues.get_mut(&(w.estamento.clone(), w.cargo.clone()))
+                        {
                             while let Some(cand) = q.pop_front() {
                                 if used_ids.insert(cand.clone()) {
                                     matched_vac = Some(cand);
@@ -3544,9 +3494,7 @@ pub fn import_workbook_with_options_cancelable(
                             && !w.estamento.trim().is_empty()
                             && !w.estamento.eq_ignore_ascii_case("Sin clasificar")
                         {
-                            if let Some(q) =
-                                vacant_unclassified.get_mut(&(w.cargo.clone(), w.plaza.clone()))
-                            {
+                            if let Some(q) = vacant_unclassified.get_mut(&w.cargo) {
                                 while let Some(cand) = q.pop_front() {
                                     if used_ids.insert(cand.clone()) {
                                         matched_vac = Some(cand);
@@ -3569,7 +3517,6 @@ pub fn import_workbook_with_options_cancelable(
                             w.nombre.clone(),
                             w.estamento.clone(),
                             w.cargo.clone(),
-                            w.plaza.clone(),
                         )) {
                             while let Some((cand, cid)) = q.pop_front() {
                                 if used_ids.insert(cand.clone()) {
@@ -3582,11 +3529,9 @@ pub fn import_workbook_with_options_cancelable(
                             && !w.estamento.trim().is_empty()
                             && !w.estamento.eq_ignore_ascii_case("Sin clasificar")
                         {
-                            if let Some(q) = occ_no_ci_unclassified.get_mut(&(
-                                w.nombre.clone(),
-                                w.cargo.clone(),
-                                w.plaza.clone(),
-                            )) {
+                            if let Some(q) =
+                                occ_no_ci_unclassified.get_mut(&(w.nombre.clone(), w.cargo.clone()))
+                            {
                                 while let Some((cand, cid)) = q.pop_front() {
                                     if used_ids.insert(cand.clone()) {
                                         matched_occ = Some((cand, cid));
@@ -3699,15 +3644,15 @@ fn insert_worker_row(tx: &Connection, month_id: &str, w: &WorkerRecord, now: &st
     tx.execute(
         "INSERT INTO workers (
             id, month_id, row_order, id_tarjeta, estamento, nombre, categoria, grupo, ci,
-            plaza, cargo, vinculo, plaza_ocupada, en_mision, es_cuadro,
-            certificado_medico, licencia_maternidad, excel_total_cents, fields_json,
+            cargo, vinculo, plaza_ocupada, en_mision, es_cuadro,
+            excel_total_cents, fields_json,
             calculated_total_cents, updated_at,
             area_catalog_id, categoria_catalog_id, vinculo_catalog_id,
             cargo_catalog_id, grupo_scale_id
         ) VALUES (
             ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10,
-            ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21,
-            ?22, ?23, ?24, ?25, ?26
+            ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18,
+            ?19, ?20, ?21, ?22, ?23
         )
         ON CONFLICT(id) DO UPDATE SET
             row_order = excluded.row_order,
@@ -3717,14 +3662,11 @@ fn insert_worker_row(tx: &Connection, month_id: &str, w: &WorkerRecord, now: &st
             categoria = excluded.categoria,
             grupo = excluded.grupo,
             ci = excluded.ci,
-            plaza = excluded.plaza,
             cargo = excluded.cargo,
             vinculo = excluded.vinculo,
             plaza_ocupada = excluded.plaza_ocupada,
             en_mision = excluded.en_mision,
             es_cuadro = excluded.es_cuadro,
-            certificado_medico = excluded.certificado_medico,
-            licencia_maternidad = excluded.licencia_maternidad,
             excel_total_cents = excluded.excel_total_cents,
             fields_json = excluded.fields_json,
             calculated_total_cents = excluded.calculated_total_cents,
@@ -3744,14 +3686,11 @@ fn insert_worker_row(tx: &Connection, month_id: &str, w: &WorkerRecord, now: &st
             w.categoria,
             w.grupo,
             w.ci,
-            w.plaza,
             w.cargo,
             w.vinculo,
             w.plaza_ocupada as i64,
             w.en_mision as i64,
             w.es_cuadro as i64,
-            w.certificado_medico as i64,
-            w.licencia_maternidad as i64,
             w.excel_total_cents.map(|m| m.0),
             clean_fields_json,
             w.calculated_total_cents.0,
@@ -3772,6 +3711,7 @@ pub fn export_workbook_from_db(
     actor: &UserAccount,
     output_path: &Path,
     scope: ExportScope,
+    column_formats: &BTreeMap<String, ColumnTextFormat>,
 ) -> RhResult<usize> {
     require_can_export(actor)?;
     let schema: Vec<SchemaColumn> = get_schema(conn)?
@@ -3850,7 +3790,7 @@ pub fn export_workbook_from_db(
         }
     }
 
-    export_months_with_schema_to_xlsx(output_path, &sheets, &schema)?;
+    export_months_with_schema_to_xlsx(output_path, &sheets, &schema, column_formats)?;
     record_auth_audit_best_effort(
         conn,
         "excel_export",
@@ -3961,10 +3901,27 @@ fn write_area_subtotal_row(
 
 /// Exporta libro `.xlsx` profesional con AutoFiltros, paneles inmovilizados, filas zebra,
 /// filas grises para vacantes, subtotales por Área y round-trip 100% lossless.
+fn with_column_text_format(base: &Format, fmt: Option<&ColumnTextFormat>) -> Format {
+    let mut out = base.clone();
+    if let Some(f) = fmt {
+        if f.bold {
+            out = out.set_bold();
+        }
+        if f.italic {
+            out = out.set_italic();
+        }
+        if f.underline {
+            out = out.set_underline(FormatUnderline::Single);
+        }
+    }
+    out
+}
+
 pub fn export_months_with_schema_to_xlsx(
     path: &Path,
     sheets: &[(MonthRecord, Vec<WorkerRecord>)],
     schema: &[SchemaColumn],
+    column_formats: &BTreeMap<String, ColumnTextFormat>,
 ) -> RhResult<()> {
     let mut wb = Workbook::new();
 
@@ -4152,8 +4109,9 @@ pub fn export_months_with_schema_to_xlsx(
             .map_err(|e| RhError::ExcelWrite(e.to_string()))?;
 
         for (c, col) in schema.iter().enumerate() {
+            let col_header_fmt = with_column_text_format(&header_fmt, column_formats.get(&col.key));
             sheet
-                .write_string_with_format(1, c as u16, &col.label, &header_fmt)
+                .write_string_with_format(1, c as u16, &col.label, &col_header_fmt)
                 .map_err(|e| RhError::ExcelWrite(e.to_string()))?;
             let width_chars = ((col.width as f64) / 7.2).clamp(11.0, 44.0);
             sheet
@@ -4243,6 +4201,17 @@ pub fn export_months_with_schema_to_xlsx(
 
             for (c, col) in schema.iter().enumerate() {
                 let col_u16 = c as u16;
+                let cf = column_formats.get(&col.key);
+                let text_owned = with_column_text_format(text_fmt, cf);
+                let ci_owned = with_column_text_format(ci_fmt, cf);
+                let money_owned = with_column_text_format(money_fmt, cf);
+                let int_owned = with_column_text_format(int_fmt, cf);
+                let dec_owned = with_column_text_format(dec_fmt, cf);
+                let text_fmt = &text_owned;
+                let ci_fmt = &ci_owned;
+                let money_fmt = &money_owned;
+                let int_fmt = &int_owned;
+                let dec_fmt = &dec_owned;
                 match col.key.as_str() {
                     "id_tarjeta" => {
                         if let Some(cid) = w.id_tarjeta {
@@ -4275,9 +4244,15 @@ pub fn export_months_with_schema_to_xlsx(
                             .write_string_with_format(row_cursor, col_u16, &w.ci, ci_fmt)
                             .map_err(|e| RhError::ExcelWrite(e.to_string()))?;
                     }
-                    "plaza" => {
+                    "sexo" => {
+                        // Derivado del carné, aunque fields no lo traiga.
                         sheet
-                            .write_string_with_format(row_cursor, col_u16, &w.plaza, text_fmt)
+                            .write_string_with_format(
+                                row_cursor,
+                                col_u16,
+                                sexo_from_ci(&w.ci),
+                                text_fmt,
+                            )
                             .map_err(|e| RhError::ExcelWrite(e.to_string()))?;
                     }
                     "cargo" => {
@@ -4299,18 +4274,6 @@ pub fn export_months_with_schema_to_xlsx(
                     "vinculo" => {
                         sheet
                             .write_string_with_format(row_cursor, col_u16, &w.vinculo, text_fmt)
-                            .map_err(|e| RhError::ExcelWrite(e.to_string()))?;
-                    }
-                    "certificado_medico" => {
-                        let txt = if w.certificado_medico { "Sí" } else { "No" };
-                        sheet
-                            .write_string_with_format(row_cursor, col_u16, txt, text_fmt)
-                            .map_err(|e| RhError::ExcelWrite(e.to_string()))?;
-                    }
-                    "licencia_maternidad" => {
-                        let txt = if w.licencia_maternidad { "Sí" } else { "No" };
-                        sheet
-                            .write_string_with_format(row_cursor, col_u16, txt, text_fmt)
                             .map_err(|e| RhError::ExcelWrite(e.to_string()))?;
                     }
                     "total_calculado" => {
@@ -4514,5 +4477,5 @@ pub fn export_months_to_xlsx(
         .into_iter()
         .filter(|c| c.exportable)
         .collect();
-    export_months_with_schema_to_xlsx(path, sheets, &schema)
+    export_months_with_schema_to_xlsx(path, sheets, &schema, &BTreeMap::new())
 }

@@ -57,7 +57,7 @@ import {
 import type { FieldType, ReportTemplate, SchemaColumn, WorkerRecord } from '../api/types';
 import { WorkerCardModal } from '../components/WorkerCardModal';
 import { useAppStore } from '../store/useAppStore';
-import { ageFromCi, birthDateFromCi, sexFromCi } from '../utils/ci';
+import { ageFromCi, birthDateFromCi, sexCodeFromCi, sexFromCi, sexNameFromCode } from '../utils/ci';
 import { formatCubanCents } from '../utils/format';
 
 function useActiveWorkers() {
@@ -128,7 +128,8 @@ function formatGroupDisplay(grupo: string): string {
 async function downloadPdf(
   ctx: ReturnType<typeof useActiveWorkers>,
   title: string,
-  lines: string[]
+  lines: string[],
+  orientation: 'vertical' | 'horizontal' = 'vertical'
 ) {
   if (!ctx.canExport) {
     ctx.pushBanner({
@@ -144,7 +145,8 @@ async function downloadPdf(
     title,
     subtitle,
     lines,
-    `${title.replace(/\s+/g, '_')}.pdf`
+    `${title.replace(/\s+/g, '_')}.pdf`,
+    orientation
   );
   if (!res.cancelled) {
     ctx.pushBanner({
@@ -443,11 +445,30 @@ export function CumpleanosPage() {
                 Sin cumpleaños en este periodo.
               </Text>
             ) : (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 4, maxHeight: 280, overflowY: 'auto', paddingRight: 4 }}>
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 190px), 1fr))',
+                  gap: 8,
+                  maxHeight: 340,
+                  overflowY: 'auto',
+                  paddingRight: 4,
+                  alignContent: 'start',
+                }}
+              >
                 {list.map(({ w, birth }) => (
                   <div
                     key={w.ci || w.id}
-                    style={{ display: 'flex', gap: 8, alignItems: 'center', padding: '4px 0', flexShrink: 0 }}
+                    style={{
+                      display: 'flex',
+                      gap: 8,
+                      alignItems: 'center',
+                      padding: '8px 10px',
+                      borderRadius: 8,
+                      border: `1px solid ${tokens.colorNeutralStroke2}`,
+                      background: tokens.colorNeutralBackground2,
+                      minWidth: 0,
+                    }}
                   >
                     {w.photoData ? (
                       <img
@@ -1039,7 +1060,9 @@ function parseCustomConfig(configJson: string): CustomReportConfig {
   if (!parsed || typeof parsed !== 'object') return cfg;
 
   if (Array.isArray(parsed.columns)) {
-    cfg.columns = asStringArray(parsed.columns);
+    cfg.columns = asStringArray(parsed.columns).filter(
+      (k) => !['plaza', 'certificado_medico', 'licencia_maternidad'].includes(k)
+    );
     const f = (parsed.filters ?? {}) as Record<string, unknown>;
     cfg.filters = {
       areas: asStringArray(f.areas),
@@ -1082,8 +1105,9 @@ interface CustomColumnDef {
 
 /** Todas las columnas elegibles: las del esquema más las derivadas del carné y de contacto. */
 function buildCustomColumnDefs(schema: SchemaColumn[], workers: WorkerRecord[]): CustomColumnDef[] {
+  const removedKeys = new Set(['plaza', 'certificado_medico', 'licencia_maternidad']);
   const defs: CustomColumnDef[] = [...schema]
-    .filter((c) => c.exportable)
+    .filter((c) => c.exportable && !removedKeys.has(c.key))
     .sort((a, b) => a.sortOrder - b.sortOrder)
     .map((c) => ({
       key: c.key,
@@ -1114,6 +1138,7 @@ function buildCustomColumnDefs(schema: SchemaColumn[], workers: WorkerRecord[]):
   // Cualquier dato extra presente en las fichas y no descrito en el esquema.
   for (const w of workers) {
     for (const key of Object.keys(w.fields)) {
+      if (removedKeys.has(key)) continue;
       if (!known.has(key)) {
         known.add(key);
         defs.push({
@@ -1158,16 +1183,14 @@ function customCellValue(
       return cleanCell(formatGroupDisplay(w.grupo));
     case 'ci':
       return cleanCell(w.ci);
-    case 'plaza':
-      return cleanCell(w.plaza);
     case 'vinculo':
       return cleanCell(effectiveSituacion(w));
     case 'es_cuadro':
       return w.esCuadro ? 'Sí' : 'No';
     case 'certificado_medico':
-      return w.certificadoMedico ? 'Sí' : 'No';
+      return ['Cert. médico', 'Certificado médico'].includes(w.vinculo.trim()) ? 'Sí' : 'No';
     case 'licencia_maternidad':
-      return w.licenciaMaternidad ? 'Sí' : 'No';
+      return ['Lic. maternidad', 'Licencia de maternidad'].includes(w.vinculo.trim()) ? 'Sí' : 'No';
     case 'total_calculado':
       return formatCubanCents(w.calculatedTotalCents, true);
     case 'total_archivo':
@@ -1178,8 +1201,11 @@ function customCellValue(
       const age = ageFromCi(w.ci, new Date(), birthOverrides[w.ci || w.id]);
       return age == null ? '—' : String(age);
     }
-    case 'sexo':
-      return sexFromCi(w.ci) ?? '—';
+    case 'sexo': {
+      const stored = String(w.fields.sexo ?? '').trim().toUpperCase();
+      const code = stored === 'F' || stored === 'M' ? stored : sexCodeFromCi(w.ci);
+      return sexNameFromCode(code) ?? sexFromCi(w.ci) ?? '—';
+    }
     case 'fecha_nacimiento': {
       const b = birthDateFromCi(w.ci, birthOverrides[w.ci || w.id]);
       if (!b) return '—';
@@ -1423,8 +1449,10 @@ export function InformesPage() {
     switch (id) {
       case 'vacantes':
         return [
-          'TH| Área | Cargo | Plaza',
-          ...ws.filter((w) => !w.plazaOcupada).map((w) => `${w.estamento} | ${w.cargo} | ${w.plaza}`),
+          'TH| Área | Cargo | Escala',
+          ...ws
+            .filter((w) => !w.plazaOcupada)
+            .map((w) => `${w.estamento} | ${w.cargo} | ${formatGroupDisplay(w.grupo)}`),
         ];
       case 'cuadros':
         return [
@@ -1437,7 +1465,7 @@ export function InformesPage() {
         return [
           'TH| Situación laboral | Trabajador | Cargo | Área',
           ...ws
-            .filter((w) => w.vinculo !== 'Plantilla' || w.enMision)
+            .filter((w) => (w.vinculo.trim() !== '' && w.vinculo.trim().toLowerCase() !== 'plantilla') || w.enMision)
             .map((w) => `${w.enMision ? 'En misión' : w.vinculo} | ${w.nombre} | ${w.cargo} | ${w.estamento}`),
         ];
       case 'auditoria':
@@ -1866,7 +1894,14 @@ export function InformesPage() {
                 size="small"
                 icon={<ArrowDownloadRegular />}
                 disabled={!ctx.canExport || customConfig.columns.length === 0}
-                onClick={() => void downloadPdf(ctx, customTitle || 'Informe personalizado', build('personalizado'))}
+                onClick={() =>
+                    void downloadPdf(
+                      ctx,
+                      customTitle || 'Informe personalizado',
+                      build('personalizado'),
+                      customConfig.orientation
+                    )
+                  }
               >
                 Descargar PDF
               </Button>
@@ -1965,7 +2000,8 @@ export function InformesPage() {
                 icon={<ArrowDownloadRegular />}
                 disabled={!ctx.canExport || !previewTarget}
                 onClick={() => {
-                  if (previewTarget) void downloadPdf(ctx, previewTarget.title, previewTarget.lines);
+                  if (previewTarget)
+                      void downloadPdf(ctx, previewTarget.title, previewTarget.lines, previewTarget.orientation ?? 'vertical');
                 }}
               >
                 Descargar

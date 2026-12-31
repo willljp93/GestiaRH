@@ -39,7 +39,6 @@ fn verify_backup_schema_and_fks(conn: &Connection) -> RhResult<()> {
                 "id",
                 "month_id",
                 "ci",
-                "plaza",
                 "calculated_total_cents",
                 "fields_json",
             ],

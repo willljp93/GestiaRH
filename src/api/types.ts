@@ -115,14 +115,12 @@ export interface WorkerRecord {
   categoria: string; // C, T, S, O, A
   grupo: string; // IV–XXV
   ci: string; // 11 dígitos en texto (o '' en vacante / sin CI)
-  plaza: string;
   cargo: string;
+  /** Situación laboral; puede quedar vacía (''). Sin opción «Plantilla». */
   vinculo: string;
   plazaOcupada: boolean;
   enMision: boolean;
   esCuadro: boolean;
-  certificadoMedico: boolean;
-  licenciaMaternidad: boolean;
   photoData?: string | null;
   direccion?: string;
   movil1?: string;
@@ -154,7 +152,6 @@ export interface WorkerQuery {
   grupos?: string[];
   categorias?: string[];
   cargos?: string[];
-  plazas?: string[];
   plazaOcupada?: boolean;
   includeVacantes?: boolean;
   soloCuadros?: boolean;
@@ -319,8 +316,7 @@ export interface DashboardWidget {
     | 'categoria'
     | 'grupo'
     | 'vinculo'
-    | 'cargo'
-    | 'plaza';
+    | 'cargo';
   chartType?: 'bar' | 'line' | 'pie' | 'stacked_bar';
   sortOrder: number;
   filterKey?: string;
@@ -344,12 +340,10 @@ export interface DashboardChartData {
 }
 
 export interface DashboardFilter {
-  search?: string;
   estamentos?: string[];
   vinculos?: string[];
   grupos?: string[];
-  cargos?: string[];
-  plazas?: string[];
+  categorias?: string[];
   plazaOcupada?: boolean;
 }
 
@@ -374,7 +368,6 @@ export interface ComparisonEstamentoRow {
 export interface ComparisonMovement {
   id: string;
   ci: string;
-  plaza: string;
   nombre: string;
   estamento: string;
   kind: 'alta' | 'baja' | 'cambio';
@@ -461,14 +454,11 @@ export interface ExcelPreviewWorker {
   estamento: string;
   nombre: string;
   ci: string;
-  plaza: string;
   cargo: string;
   vinculo: string;
   esCuadro: boolean;
   plazaOcupada: boolean;
   enMision: boolean;
-  certificadoMedico: boolean;
-  licenciaMaternidad: boolean;
   calculatedTotalCents: number;
 }
 

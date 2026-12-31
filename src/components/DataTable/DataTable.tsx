@@ -29,7 +29,6 @@ import {
   Popover,
   PopoverSurface,
   PopoverTrigger,
-  Switch,
   Text,
   tokens,
   Tooltip,
@@ -53,7 +52,7 @@ import {
   TextAlignLeftRegular,
   TextAlignRightRegular,
 } from '@fluentui/react-icons';
-import { DEFAULT_TABLE_STYLE, useAppStore, type CargoDisplayMode, type ColumnAlign } from '../../store/useAppStore';
+import { DEFAULT_TABLE_STYLE, normalizeTablePrefs, useAppStore, type CargoDisplayMode, type ColumnAlign, type ColumnFormat } from '../../store/useAppStore';
 import { SegmentedControl } from '../SegmentedControl';
 
 export type DataColumnDef<T extends { id: string }> = LegacyColumnDef<T, unknown>;
@@ -409,7 +408,7 @@ interface DataRowProps<T extends { id: string }> {
   lastPinnedColId: string | null;
   columnAligns: Record<string, ColumnAlign>;
   columnWidths: Record<string, number>;
-  columnBold: Record<string, boolean>;
+  columnFormats: Record<string, ColumnFormat>;
   wrapText: boolean;
   hasActionsColumn: boolean;
   actionsColWidth: number;
@@ -445,7 +444,7 @@ function DataRowInner<T extends { id: string }>({
   lastPinnedColId,
   columnAligns,
   columnWidths,
-  columnBold,
+  columnFormats,
   wrapText,
   hasActionsColumn,
   actionsColWidth,
@@ -529,7 +528,9 @@ function DataRowInner<T extends { id: string }>({
               zIndex: isPinned ? 3 : undefined,
               backgroundColor: isPinned ? 'var(--dt-row-bg)' : undefined,
               boxShadow: isLastPinned ? '2px 0 6px -2px rgba(0,0,0,0.16)' : undefined,
-              fontWeight: columnBold[colId] ? 700 : 400,
+              fontWeight: columnFormats[colId]?.bold ? 700 : 400,
+              fontStyle: columnFormats[colId]?.italic ? 'italic' : 'normal',
+              textDecoration: columnFormats[colId]?.underline ? 'underline' : 'none',
               whiteSpace: wrapText ? 'normal' : undefined,
               overflowWrap: wrapText ? 'anywhere' : undefined,
               lineHeight: wrapText ? 1.3 : undefined,
@@ -667,7 +668,10 @@ export function DataTable<T extends { id: string }>({
   const storedPrefs = useAppStore((s) => s.tablePrefs[tableId]);
   const updateTablePrefs = useAppStore((s) => s.updateTablePrefs);
   const columnOrder = storedPrefs?.columnOrder ?? [];
-  const columnBold = storedPrefs?.columnBold ?? {};
+  const columnFormats = useMemo(
+    () => normalizeTablePrefs({ [tableId]: storedPrefs as never })[tableId]?.columnFormats ?? {},
+    [storedPrefs, tableId]
+  );
   const effectiveWidths = useMemo(
     () => ({ ...(storedPrefs?.columnWidths ?? {}), ...columnWidths }),
     [storedPrefs?.columnWidths, columnWidths]
@@ -1082,11 +1086,11 @@ export function DataTable<T extends { id: string }>({
                         Columnas y alineación
                       </Text>
                       <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
-                        Arrastre una columna para cambiar el orden en que sale en la tabla. Marque «Negrita» para destacar una columna.
+                        Arrastre una columna para cambiar el orden en que sale en la tabla. Con N, K y S pone negrita, cursiva o subrayado a toda la columna; también sale así al exportar a Excel.
                       </Text>
                       <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
-                        <div style={{ display: 'grid', gridTemplateColumns: '28px 52px minmax(0, 1fr) 40px 76px auto', gap: '8px', fontSize: '12px', fontWeight: 600, color: tokens.colorNeutralForeground3, padding: '0 4px' }}>
-                          <span /><span>Mostrar</span><span>Columna</span><span>Fijar</span><span>Negrita</span><span>Alineación</span>
+                        <div style={{ display: 'grid', gridTemplateColumns: '28px 52px minmax(0, 1fr) 40px auto auto', gap: '8px', fontSize: '12px', fontWeight: 600, color: tokens.colorNeutralForeground3, padding: '0 4px' }}>
+                          <span /><span>Mostrar</span><span>Columna</span><span>Fijar</span><span>Formato</span><span>Alineación</span>
                         </div>
                         {orderedColumns.map((col) => {
                           const colId = col.id ?? ('accessorKey' in col ? String(col.accessorKey) : '');
@@ -1097,7 +1101,7 @@ export function DataTable<T extends { id: string }>({
                           const pinned = Boolean(pinnedColumnIds?.includes(colId));
                           return (
                             <div key={colId} data-col-row={colId}
-                              style={{ display: 'grid', gridTemplateColumns: '28px 52px minmax(0, 1fr) 40px 76px auto', alignItems: 'center', gap: '8px', padding: '2px 4px', borderRadius: '6px', opacity: dragColId === colId ? 0.45 : 1, backgroundColor: dragColId && dragColId !== colId ? tokens.colorSubtleBackgroundHover : undefined }}>
+                              style={{ display: 'grid', gridTemplateColumns: '28px 52px minmax(0, 1fr) 40px auto auto', alignItems: 'center', gap: '8px', padding: '2px 4px', borderRadius: '6px', opacity: dragColId === colId ? 0.45 : 1, backgroundColor: dragColId && dragColId !== colId ? tokens.colorSubtleBackgroundHover : undefined }}>
                               <span title="Arrastrar para ordenar" aria-label={`Arrastrar columna ${label}`} onPointerDown={(e) => startPointerDrag(colId, e)} style={{ cursor: dragColId === colId ? 'grabbing' : 'grab', display: 'inline-flex', color: tokens.colorNeutralForeground3, touchAction: 'none', userSelect: 'none' }}>
                                 <ReOrderDotsVerticalRegular fontSize={18} />
                                 <span style={{ display: 'inline-flex', flexDirection: 'column' }}>
@@ -1106,12 +1110,40 @@ export function DataTable<T extends { id: string }>({
                                 </span>
                               </span>
                               <Checkbox checked={visible} aria-label={`Mostrar columna ${label}`} onChange={() => onToggleColumn?.(colId)} />
-                              <span title={label} style={{ fontSize: '13px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontWeight: columnBold[colId] ? 700 : 400 }}>{label}</span>
+                              <span title={label} style={{ fontSize: '13px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontWeight: columnFormats[colId]?.bold ? 700 : 400, fontStyle: columnFormats[colId]?.italic ? 'italic' : 'normal', textDecoration: columnFormats[colId]?.underline ? 'underline' : 'none' }}>{label}</span>
                               <Tooltip content={pinned ? 'Quitar tachuela' : 'Fijar con tachuela al desplazar a la derecha'} relationship="label">
                                 <Button size="small" appearance={pinned ? 'primary' : 'subtle'} icon={<PinRegular />} aria-label={`Fijar columna ${label}`} aria-pressed={pinned} onClick={() => onTogglePinColumn?.(colId)} style={{ minWidth: '28px', width: '28px', padding: 0 }} />
                               </Tooltip>
-                              <Switch checked={Boolean(columnBold[colId])} aria-label={`Negrita en columna ${label}`}
-                                onChange={(_, d) => updateTablePrefs(tableId, { columnBold: { ...columnBold, [colId]: d.checked } })} />
+                              <span role="group" aria-label={`Formato de la columna ${label}`} style={{ display: 'inline-flex', gap: '2px' }}>
+                                {([
+                                  { key: 'bold', letter: 'N', name: 'Negrita', style: { fontWeight: 700 } },
+                                  { key: 'italic', letter: 'K', name: 'Cursiva', style: { fontStyle: 'italic' as const } },
+                                  { key: 'underline', letter: 'S', name: 'Subrayado', style: { textDecoration: 'underline' as const } },
+                                ] as const).map((f) => {
+                                  const active = Boolean(columnFormats[colId]?.[f.key]);
+                                  return (
+                                    <Tooltip key={f.key} content={`${f.name} en ${label}`} relationship="label">
+                                      <Button
+                                        size="small"
+                                        appearance={active ? 'primary' : 'outline'}
+                                        aria-label={`${f.name} en columna ${label}`}
+                                        aria-pressed={active}
+                                        onClick={() =>
+                                          updateTablePrefs(tableId, {
+                                            columnFormats: {
+                                              ...columnFormats,
+                                              [colId]: { ...columnFormats[colId], [f.key]: !active },
+                                            },
+                                          })
+                                        }
+                                        style={{ minWidth: '28px', width: '28px', height: '28px', minHeight: '28px', padding: 0, ...f.style }}
+                                      >
+                                        {f.letter}
+                                      </Button>
+                                    </Tooltip>
+                                  );
+                                })}
+                              </span>
                               {onChangeColumnAlign ? (
                                 <SegmentedControl ariaLabel={`Alineación de ${label}`}
                                   options={[
@@ -1427,7 +1459,7 @@ export function DataTable<T extends { id: string }>({
                     lastPinnedColId={lastPinnedColId}
                     columnAligns={columnAligns}
                     columnWidths={effectiveWidths}
-                    columnBold={columnBold}
+                    columnFormats={columnFormats}
                     wrapText={wrapText}
                     hasActionsColumn={hasActionsColumn}
                     actionsColWidth={actionsColWidth}

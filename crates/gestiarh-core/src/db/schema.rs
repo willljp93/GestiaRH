@@ -4,7 +4,7 @@ use rusqlite::{params, Connection};
 
 use crate::error::RhResult;
 
-pub const CURRENT_SCHEMA_VERSION: i64 = 12;
+pub const CURRENT_SCHEMA_VERSION: i64 = 13;
 
 pub(super) const CORE_TABLES: &[&str] = &[
     "users",

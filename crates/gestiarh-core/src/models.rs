@@ -190,17 +190,15 @@ pub struct WorkerRecord {
     pub categoria: String,
     pub grupo: String,
     pub ci: String,
-    pub plaza: String,
     pub cargo: String,
-    pub vinculo: String, // Plantilla | Pluriempleo | Contrato Determinado | Misión
+    /// Situación laboral; puede quedar vacía (''). Sin opción «Plantilla»:
+    /// Cert. médico y Lic. maternidad viven aquí como valores.
+    #[serde(default)]
+    pub vinculo: String,
     pub plaza_ocupada: bool,
     pub en_mision: bool,
     #[serde(default)]
     pub es_cuadro: bool,
-    #[serde(default)]
-    pub certificado_medico: bool,
-    #[serde(default)]
-    pub licencia_maternidad: bool,
     #[serde(default)]
     pub photo_data: Option<String>,
     #[serde(default)]
@@ -220,7 +218,7 @@ pub struct WorkerRecord {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", default)]
 pub struct WorkerQuery {
     pub month_id: String,
     pub search: Option<String>,
@@ -229,7 +227,6 @@ pub struct WorkerQuery {
     pub grupos: Option<Vec<String>>,
     pub categorias: Option<Vec<String>>,
     pub cargos: Option<Vec<String>>,
-    pub plazas: Option<Vec<String>>,
     pub plaza_ocupada: Option<bool>,
     pub include_vacantes: Option<bool>,
     pub solo_cuadros: Option<bool>,
@@ -305,6 +302,19 @@ pub struct SchemaColumn {
     pub editable_by_role: String, // "admin" | "none"
     pub exportable: bool,
     pub locked_base: bool,
+}
+
+/// Formato de texto por columna elegido en «Columnas y alineación»
+/// (N negrita, K cursiva, S subrayado). Viaja a la exportación Excel.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ColumnTextFormat {
+    #[serde(default)]
+    pub bold: bool,
+    #[serde(default)]
+    pub italic: bool,
+    #[serde(default)]
+    pub underline: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -466,14 +476,15 @@ pub struct DashboardChartData {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", default)]
 pub struct DashboardFilter {
     pub search: Option<String>,
     pub estamentos: Option<Vec<String>>,
     pub vinculos: Option<Vec<String>>,
     pub grupos: Option<Vec<String>>,
+    pub categorias: Option<Vec<String>>,
     pub cargos: Option<Vec<String>>,
-    pub plazas: Option<Vec<String>>,
+    pub plaza_ocupada: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -503,7 +514,6 @@ pub struct ComparisonEstamentoRow {
 pub struct ComparisonMovement {
     pub id: String,
     pub ci: String,
-    pub plaza: String,
     pub nombre: String,
     pub estamento: String,
     pub kind: String, // "alta" | "baja" | "cambio"
@@ -601,14 +611,11 @@ pub struct ExcelPreviewWorker {
     pub estamento: String,
     pub nombre: String,
     pub ci: String,
-    pub plaza: String,
     pub cargo: String,
     pub vinculo: String,
     pub es_cuadro: bool,
     pub plaza_ocupada: bool,
     pub en_mision: bool,
-    pub certificado_medico: bool,
-    pub licencia_maternidad: bool,
     pub calculated_total_cents: MoneyCents,
 }
 

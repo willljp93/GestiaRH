@@ -76,8 +76,10 @@ pub fn open_database(path: &Path) -> RhResult<Connection> {
             |r| r.get(0),
         )
         .unwrap_or(0);
+    // Copia verificada antes de migrar una base existente: si no se puede
+    // respaldar, no se migra (la v13 elimina columnas; sin copia no hay vuelta).
     if (2..CURRENT_SCHEMA_VERSION).contains(&prev_ver) && has_table(&conn, "backups_log")? {
-        let _ = create_verified_backup(&conn, path)?;
+        create_verified_backup(&conn, path)?;
     }
     run_migrations(&conn)?;
     Ok(conn)

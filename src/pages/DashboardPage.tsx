@@ -156,7 +156,6 @@ const GROUP_BY_LABELS: Record<NonNullable<DashboardWidget['groupBy']>, string> =
   grupo: 'Grupo',
   vinculo: 'Situación laboral',
   cargo: 'Cargo',
-  plaza: 'Plaza',
 };
 
 const CHART_TYPE_LABELS: Record<NonNullable<DashboardWidget['chartType']>, string> = {
@@ -210,19 +209,17 @@ export function DashboardPage({ effectiveMode }: { effectiveMode: 'light' | 'dar
 
   const [filterEstamento, setFilterEstamento] = useState('');
   const [filterGrupo, setFilterGrupo] = useState('');
-  const [filterCargo, setFilterCargo] = useState('');
-  const [filterPlaza, setFilterPlaza] = useState('');
-  const [filterSearch, setFilterSearch] = useState('');
+  const [filterVinculo, setFilterVinculo] = useState('');
+  const [filterCategoria, setFilterCategoria] = useState('');
 
   const dashboardFilter = useMemo<DashboardFilter | undefined>(() => {
     const f: DashboardFilter = {};
     if (filterEstamento.trim()) f.estamentos = [filterEstamento.trim()];
     if (filterGrupo.trim()) f.grupos = [filterGrupo.trim()];
-    if (filterCargo.trim()) f.cargos = [filterCargo.trim()];
-    if (filterPlaza.trim()) f.plazas = [filterPlaza.trim()];
-    if (filterSearch.trim()) f.search = filterSearch.trim();
+    if (filterVinculo.trim()) f.vinculos = [filterVinculo.trim()];
+    if (filterCategoria.trim()) f.categorias = [filterCategoria.trim()];
     return Object.keys(f).length > 0 ? f : undefined;
-  }, [filterEstamento, filterGrupo, filterCargo, filterPlaza, filterSearch]);
+  }, [filterEstamento, filterGrupo, filterVinculo, filterCategoria]);
 
   const { data: catalogs = [] } = useCatalogsQuery();
   const { data: schema = [] } = useSchemaQuery();
@@ -246,7 +243,13 @@ export function DashboardPage({ effectiveMode }: { effectiveMode: 'light' | 'dar
     [catalogs]
   );
   const vinculoOpts = useMemo(
-    () => catalogs.filter((c) => c.catalogKey === 'vinculos' && c.active),
+    () =>
+      catalogs.filter(
+        (c) =>
+          c.catalogKey === 'vinculos' &&
+          c.active &&
+          c.label.trim().toLowerCase() !== 'plantilla'
+      ),
     [catalogs]
   );
 
@@ -264,11 +267,10 @@ export function DashboardPage({ effectiveMode }: { effectiveMode: 'light' | 'dar
     const parts: string[] = [];
     if (filterEstamento) parts.push(`Área: ${filterEstamento}`);
     if (filterGrupo) parts.push(`Escala salarial: ${filterGrupo}`);
-    if (filterCargo.trim()) parts.push(`Cargo: ${filterCargo.trim()}`);
-    if (filterPlaza.trim()) parts.push(`Plaza: ${filterPlaza.trim()}`);
-    if (filterSearch.trim()) parts.push(`Búsqueda: "${filterSearch.trim()}"`);
+    if (filterVinculo) parts.push(`Situación laboral: ${filterVinculo}`);
+    if (filterCategoria) parts.push(`Categoría: ${filterCategoria}`);
     return parts;
-  }, [filterEstamento, filterGrupo, filterCargo, filterPlaza, filterSearch]);
+  }, [filterEstamento, filterGrupo, filterVinculo, filterCategoria]);
 
   // Estado borrador del modal Editar Resumen (Cancelar descarta todo, Guardar aplica)
   const [editorOpen, setEditorOpen] = useState(false);
@@ -830,13 +832,14 @@ export function DashboardPage({ effectiveMode }: { effectiveMode: 'light' | 'dar
         >
           <Dropdown
             size="small"
+            aria-label="Filtrar por área"
             placeholder="Área: Todas"
             value={filterEstamento || 'Todas las áreas'}
             selectedOptions={[filterEstamento || '__all']}
             onOptionSelect={(_, d) =>
               setFilterEstamento(d.optionValue === '__all' ? '' : String(d.optionValue ?? ''))
             }
-            style={{ minWidth: '155px' }}
+            style={{ minWidth: '155px', height: '24px', minHeight: '24px' }}
           >
             <Option value="__all">Todas las áreas</Option>
             {estamentoOpts.map((e) => (
@@ -847,13 +850,14 @@ export function DashboardPage({ effectiveMode }: { effectiveMode: 'light' | 'dar
           </Dropdown>
           <Dropdown
             size="small"
+            aria-label="Filtrar por escala salarial"
             placeholder="Escala salarial: todas"
             value={filterGrupo || 'Todas las escalas'}
             selectedOptions={[filterGrupo || '__all']}
             onOptionSelect={(_, d) =>
               setFilterGrupo(d.optionValue === '__all' ? '' : String(d.optionValue ?? ''))
             }
-            style={{ minWidth: '130px' }}
+            style={{ minWidth: '130px', height: '24px', minHeight: '24px' }}
           >
             <Option value="__all">Todas las escalas</Option>
             {scales.map((s) => (
@@ -862,37 +866,58 @@ export function DashboardPage({ effectiveMode }: { effectiveMode: 'light' | 'dar
               </Option>
             ))}
           </Dropdown>
-          <Input
+          <Dropdown
             size="small"
-            placeholder="Cargo exacto…"
-            value={filterCargo}
-            onChange={(_, d) => setFilterCargo(d.value)}
-            style={{ width: '155px' }}
-          />
-          <Input
+            aria-label="Filtrar por situación laboral"
+            placeholder="Situación laboral: todas"
+            value={filterVinculo || 'Todas las situaciones'}
+            selectedOptions={[filterVinculo || '__all']}
+            onOptionSelect={(_, d) =>
+              setFilterVinculo(d.optionValue === '__all' ? '' : String(d.optionValue ?? ''))
+            }
+            style={{ minWidth: '175px', height: '24px', minHeight: '24px' }}
+          >
+            <Option value="__all">Todas las situaciones</Option>
+            {vinculoOpts.map((v) => (
+              <Option key={v.id} value={v.label}>
+                {v.label}
+              </Option>
+            ))}
+          </Dropdown>
+          <Dropdown
             size="small"
-            placeholder="Plaza exacta…"
-            value={filterPlaza}
-            onChange={(_, d) => setFilterPlaza(d.value)}
-            style={{ width: '140px' }}
-          />
-          <Input
-            size="small"
-            placeholder="Buscar trabajador / CI…"
-            value={filterSearch}
-            onChange={(_, d) => setFilterSearch(d.value)}
-            style={{ flex: '1 1 200px', minWidth: '185px', maxWidth: '280px' }}
-          />
+            aria-label="Filtrar por categoría"
+            placeholder="Categoría: todas"
+            value={
+              filterCategoria
+                ? categoriaOpts.find((c) => c.code === filterCategoria)?.altName?.trim() ||
+                  categoriaOpts.find((c) => c.code === filterCategoria)?.label ||
+                  filterCategoria
+                : 'Todas las categorías'
+            }
+            selectedOptions={[filterCategoria || '__all']}
+            onOptionSelect={(_, d) =>
+              setFilterCategoria(d.optionValue === '__all' ? '' : String(d.optionValue ?? ''))
+            }
+            style={{ minWidth: '155px', height: '24px', minHeight: '24px' }}
+          >
+            <Option value="__all">Todas las categorías</Option>
+            {categoriaOpts.map((c) => (
+              <Option key={c.id} value={c.code} text={c.altName?.trim() || c.label}>
+                {c.altName?.trim() || c.label}
+              </Option>
+            ))}
+          </Dropdown>
           {activeFilterSummary.length > 0 && (
             <Button
               size="small"
               appearance="subtle"
+              style={{ height: '24px', minHeight: '24px' }}
               onClick={() => {
                 setFilterEstamento('');
                 setFilterGrupo('');
-                setFilterCargo('');
-                setFilterPlaza('');
-                setFilterSearch('');
+                setFilterVinculo('');
+                setFilterCategoria('');
               }}
             >
               Limpiar filtros

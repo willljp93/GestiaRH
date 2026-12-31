@@ -49,6 +49,21 @@ impl Ci11 {
     }
 }
 
+/// Sexo derivado del carné: dígito 10 par = «M», impar = «F».
+/// Sin carné válido de 11 dígitos devuelve cadena vacía. Nunca se guarda:
+/// se calcula al leer/exportar y viaja en `fields["sexo"]`.
+pub fn sexo_from_ci(ci: &str) -> &'static str {
+    let digits: Vec<char> = ci.trim().chars().collect();
+    if digits.len() != 11 || !digits.iter().all(|c| c.is_ascii_digit()) {
+        return "";
+    }
+    match digits[9].to_digit(10) {
+        Some(d) if d % 2 == 0 => "M",
+        Some(_) => "F",
+        None => "",
+    }
+}
+
 /// Grupos oficiales de escala salarial 1 al 32 en numeración romana.
 pub const ROMAN_GROUPS_1_TO_32: [&str; 32] = [
     "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI", "XII", "XIII", "XIV", "XV",

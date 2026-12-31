@@ -21,6 +21,12 @@ export type CargoDisplayMode = 'column' | 'under-name' | 'hidden';
 export type ColumnAlign = 'left' | 'center' | 'right';
 export type DashboardColorPreset = 'accent' | 'clinical' | 'ocean' | 'contrast';
 export type WindowMaterial = 'mica' | 'acrilico' | 'desenfoque' | 'solido';
+/** Formato de texto por columna (N/K/S en «Columnas y alineación»). */
+export interface ColumnFormat {
+  bold?: boolean;
+  italic?: boolean;
+  underline?: boolean;
+}
 export interface BackupPrefs { autoOnOpen: boolean; intervalHours: number; keepCount: number; }
 export const DEFAULT_BACKUP_PREFS: BackupPrefs = { autoOnOpen: true, intervalHours: 4, keepCount: 10 };
 
@@ -64,7 +70,6 @@ export const DEFAULT_WORKER_CARD_FIELDS: string[] = [
   'estamento',
   'categoria',
   'grupo',
-  'plaza',
   'vinculo',
 ];
 
@@ -73,7 +78,9 @@ export interface TablePreferences {
   columnWidths: Record<string, number>;
   columnAligns: Record<string, ColumnAlign>;
   columnOrder: string[];
-  columnBold: Record<string, boolean>;
+  columnFormats: Record<string, ColumnFormat>;
+  /** Solo lectura de preferencias viejas; se migra a columnFormats y se borra. */
+  columnBold?: Record<string, boolean>;
   groupBy: string; // 'estamento' | 'estamento_con_cuadros' | 'categoria' | 'grupo' | 'cargo' | 'vinculo' | 'none'
   cargoMode: CargoDisplayMode;
   showVacantes: boolean;
@@ -114,7 +121,6 @@ export interface UserVisualPrefs {
   tableStyle: TableStylePrefs;
   themeMode: ThemeMode;
   accentPreset: AccentPreset;
-  reduceTransparency: boolean;
   windowMaterial: WindowMaterial;
   materialIntensity: number;
   backupPrefs: BackupPrefs;
@@ -154,8 +160,6 @@ interface AppStoreState {
   setThemeMode: (mode: ThemeMode) => void;
   accentPreset: AccentPreset;
   setAccentPreset: (accent: AccentPreset) => void;
-  reduceTransparency: boolean;
-  setReduceTransparency: (val: boolean) => void;
   windowMaterial: WindowMaterial;
   setWindowMaterial: (val: WindowMaterial) => void;
   materialIntensity: number;
@@ -210,21 +214,20 @@ export const DEFAULT_TABLE_PREFS: TablePreferences = {
   columnWidths: {},
   columnAligns: {},
   columnOrder: [],
-  columnBold: {},
+  columnFormats: {},
   groupBy: 'estamento',
   cargoMode: 'column',
   showVacantes: true,
   groupCuadrosAsArea: false,
   pinnedColumns: 2,
   pinnedColumnIds: ['id_tarjeta', 'nombre'],
-  showAltNamesByColumn: { categoria: true, grupo: true } as Record<string, boolean>,
+  showAltNamesByColumn: { categoria: true, grupo: true, sexo: false } as Record<string, boolean>,
   indicatorDisplay: { ...DEFAULT_INDICATOR_DISPLAY },
 };
 
 const DEFAULT_USER_VISUAL_PREFS: UserVisualPrefs = {
   themeMode: 'system',
   accentPreset: 'system',
-  reduceTransparency: false,
   windowMaterial: 'mica',
   materialIntensity: 60,
   backupPrefs: { ...DEFAULT_BACKUP_PREFS },
@@ -243,11 +246,61 @@ function getUserPrefsKey(user: UserAccount | null): string {
   return user?.id || 'guest';
 }
 
+const REMOVED_COLUMN_KEYS = new Set(['plaza', 'certificado_medico', 'licencia_maternidad']);
+
+/** Migra preferencias de tabla viejas: columnBold -> columnFormats y fuera
+ *  las columnas eliminadas (Plaza, Cert. médico, Lic. maternidad). */
+export function normalizeTablePrefs(
+  prefs: Record<string, TablePreferences> | undefined
+): Record<string, TablePreferences> {
+  const out: Record<string, TablePreferences> = {};
+  for (const [id, raw] of Object.entries(prefs ?? {})) {
+    const merged: TablePreferences = { ...DEFAULT_TABLE_PREFS, ...(raw ?? {}) };
+    const formats: Record<string, ColumnFormat> = { ...(merged.columnFormats ?? {}) };
+    for (const [col, bold] of Object.entries(merged.columnBold ?? {})) {
+      if (bold && !formats[col]) formats[col] = { bold: true };
+    }
+    for (const key of REMOVED_COLUMN_KEYS) delete formats[key];
+    const strip = <T,>(rec: Record<string, T> | undefined): Record<string, T> =>
+      Object.fromEntries(Object.entries(rec ?? {}).filter(([k]) => !REMOVED_COLUMN_KEYS.has(k)));
+    out[id] = {
+      ...merged,
+      columnFormats: formats,
+      columnBold: undefined,
+      columnAligns: strip(merged.columnAligns),
+      columnWidths: strip(merged.columnWidths),
+      hiddenColumns: Array.isArray(merged.hiddenColumns)
+        ? merged.hiddenColumns.filter((c) => !REMOVED_COLUMN_KEYS.has(c))
+        : merged.hiddenColumns,
+      columnOrder: (merged.columnOrder ?? []).filter((c) => !REMOVED_COLUMN_KEYS.has(c)),
+      pinnedColumnIds: (merged.pinnedColumnIds ?? []).filter((c) => !REMOVED_COLUMN_KEYS.has(c)),
+      groupBy: merged.groupBy === 'plaza' ? 'estamento' : merged.groupBy,
+    };
+  }
+  if (!out.plantilla) out.plantilla = { ...DEFAULT_TABLE_PREFS };
+  return out;
+}
+
+/** Migra el antiguo interruptor «Fondo sólido»: si estaba activo, material sólido. */
+function normalizeVisualPrefs(prefs: UserVisualPrefs): UserVisualPrefs {
+  const legacy = prefs as UserVisualPrefs & { reduceTransparency?: boolean };
+  const next: UserVisualPrefs = {
+    ...prefs,
+    windowMaterial: legacy.reduceTransparency ? 'solido' : prefs.windowMaterial ?? 'mica',
+    materialIntensity: prefs.materialIntensity ?? 60,
+    tablePrefs: normalizeTablePrefs(prefs.tablePrefs),
+    workerCardFields: Array.isArray(prefs.workerCardFields)
+      ? prefs.workerCardFields.filter((f) => f !== 'plaza')
+      : [...DEFAULT_WORKER_CARD_FIELDS],
+  };
+  delete (next as { reduceTransparency?: boolean }).reduceTransparency;
+  return next;
+}
+
 function snapshotVisualPrefs(s: AppStoreState): UserVisualPrefs {
   return {
     themeMode: s.themeMode,
     accentPreset: s.accentPreset,
-    reduceTransparency: s.reduceTransparency,
     windowMaterial: s.windowMaterial ?? 'mica',
     materialIntensity: s.materialIntensity ?? 60,
     backupPrefs: s.backupPrefs ?? { ...DEFAULT_BACKUP_PREFS },
@@ -317,12 +370,8 @@ export const useAppStore = create<AppStoreState>()(
                   tablePrefs: { plantilla: { ...DEFAULT_TABLE_PREFS } },
                 };
           if (!loaded.tableStyle) loaded.tableStyle = { ...DEFAULT_TABLE_STYLE };
-          if (!loaded.windowMaterial) loaded.windowMaterial = 'mica';
-          if (loaded.materialIntensity === undefined) loaded.materialIntensity = 60;
           if (!loaded.backupPrefs) loaded.backupPrefs = { ...DEFAULT_BACKUP_PREFS };
-          if (!Array.isArray(loaded.workerCardFields)) {
-            loaded.workerCardFields = [...DEFAULT_WORKER_CARD_FIELDS];
-          }
+          Object.assign(loaded, normalizeVisualPrefs(loaded));
           return {
             sessionUser: user,
             sessionToken: user ? s.sessionToken : null,
@@ -348,12 +397,8 @@ export const useAppStore = create<AppStoreState>()(
                   tablePrefs: { plantilla: { ...DEFAULT_TABLE_PREFS } },
                 };
           if (!loaded.tableStyle) loaded.tableStyle = { ...DEFAULT_TABLE_STYLE };
-          if (!loaded.windowMaterial) loaded.windowMaterial = 'mica';
-          if (loaded.materialIntensity === undefined) loaded.materialIntensity = 60;
           if (!loaded.backupPrefs) loaded.backupPrefs = { ...DEFAULT_BACKUP_PREFS };
-          if (!Array.isArray(loaded.workerCardFields)) {
-            loaded.workerCardFields = [...DEFAULT_WORKER_CARD_FIELDS];
-          }
+          Object.assign(loaded, normalizeVisualPrefs(loaded));
           const changedUser = prevKey !== nextKey;
           return {
             sessionUser: nextUser,
@@ -376,9 +421,6 @@ export const useAppStore = create<AppStoreState>()(
       setThemeMode: (themeMode) => set((s) => applyVisualPatch(s, { themeMode })),
       accentPreset: 'system',
       setAccentPreset: (accentPreset) => set((s) => applyVisualPatch(s, { accentPreset })),
-      reduceTransparency: false,
-      setReduceTransparency: (reduceTransparency) =>
-        set((s) => applyVisualPatch(s, { reduceTransparency })),
       windowMaterial: 'mica',
       setWindowMaterial: (windowMaterial) => set((s) => applyVisualPatch(s, { windowMaterial })),
       materialIntensity: 60,
@@ -429,6 +471,10 @@ export const useAppStore = create<AppStoreState>()(
               ...DEFAULT_TABLE_PREFS,
               ...prev,
               ...patch,
+              columnFormats: {
+                ...(prev.columnFormats ?? {}),
+                ...(patch.columnFormats ?? {}),
+              },
               showAltNamesByColumn: {
                 ...(prev.showAltNamesByColumn ?? {}),
                 ...(patch.showAltNamesByColumn ?? {}),
@@ -440,7 +486,7 @@ export const useAppStore = create<AppStoreState>()(
               },
             },
           };
-          return applyVisualPatch(s, { tablePrefs: nextTablePrefs });
+          return applyVisualPatch(s, { tablePrefs: normalizeTablePrefs(nextTablePrefs) });
         }),
       visualPrefsByUser: {},
       workerCardFields: [...DEFAULT_WORKER_CARD_FIELDS],
@@ -510,7 +556,7 @@ export const useAppStore = create<AppStoreState>()(
     }),
     {
       name: 'gestiarh_ui_prefs_v2',
-      version: 10,
+      version: 11,
       migrate: (persistedState: unknown, fromVersion: number) => {
         const st = (persistedState ?? {}) as Partial<AppStoreState>;
         if (fromVersion < 3 && st.tablePrefs?.plantilla) {
@@ -561,12 +607,27 @@ export const useAppStore = create<AppStoreState>()(
             }
           }
         }
+        if (fromVersion < 11) {
+          // CI #132: fuera el interruptor «Fondo sólido» (queda el material
+          // Sólido) y columnBold pasa a columnFormats N/K/S.
+          const legacy = st as Partial<AppStoreState> & { reduceTransparency?: boolean };
+          if (legacy.reduceTransparency) st.windowMaterial = 'solido';
+          delete legacy.reduceTransparency;
+          st.tablePrefs = normalizeTablePrefs(st.tablePrefs);
+          if (Array.isArray(st.workerCardFields)) {
+            st.workerCardFields = st.workerCardFields.filter((f) => f !== 'plaza');
+          }
+          if (st.visualPrefsByUser) {
+            for (const [key, prefs] of Object.entries(st.visualPrefsByUser)) {
+              if (prefs) st.visualPrefsByUser[key] = normalizeVisualPrefs(prefs);
+            }
+          }
+        }
         return st as AppStoreState;
       },
       partialize: (state) => ({
         themeMode: state.themeMode,
         accentPreset: state.accentPreset,
-        reduceTransparency: state.reduceTransparency,
         windowMaterial: state.windowMaterial,
         materialIntensity: state.materialIntensity,
         backupPrefs: state.backupPrefs,

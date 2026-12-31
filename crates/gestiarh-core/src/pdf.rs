@@ -176,23 +176,51 @@ fn is_signature_line(line: &str) -> bool {
     line.contains("Elaborado:") && line.contains("Revisado:")
 }
 
-/// Construye un documento PDF A4 (`595 x 842 pt`) con codificación WinAnsi,
-/// banda institucional, tablas con encabezados y filas alternas, secciones,
-/// líneas de firma y paginación `Página X de Y · GestiaRH`.
+/// Orientación del papel A4 del informe.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PdfOrientation {
+    #[default]
+    Portrait,
+    Landscape,
+}
+
+impl PdfOrientation {
+    /// Acepta los valores del frontend («vertical»/«horizontal») y los
+    /// habituales en inglés; cualquier otro valor es vertical.
+    pub fn from_frontend(raw: Option<&str>) -> Self {
+        match raw.map(|v| v.trim().to_ascii_lowercase()).as_deref() {
+            Some("horizontal" | "landscape" | "apaisado") => Self::Landscape,
+            _ => Self::Portrait,
+        }
+    }
+
+    fn page_size(self) -> (f32, f32) {
+        match self {
+            Self::Portrait => (595.0, 842.0),
+            Self::Landscape => (842.0, 595.0),
+        }
+    }
+}
+
+/// Construye un documento PDF A4 con codificación WinAnsi (vertical
+/// `595 x 842 pt` u horizontal `842 x 595 pt`), banda institucional, tablas
+/// con encabezados y filas alternas, secciones, líneas de firma y
+/// paginación `Página X de Y · GestiaRH`.
 pub fn build_report_pdf(
     institution: &str,
     title: &str,
     subtitle: &str,
     lines: &[String],
+    orientation: PdfOrientation,
 ) -> Vec<u8> {
-    let page_w = 595.0_f32;
+    let (page_w, page_h) = orientation.page_size();
     let margin_x = 36.0_f32;
-    let content_w = page_w - margin_x * 2.0; // 523 pt
+    let content_w = page_w - margin_x * 2.0;
 
     // Particionar respetando altura útil por página
     let mut pages_lines: Vec<Vec<String>> = Vec::new();
     let mut current_page: Vec<String> = Vec::new();
-    let start_y = 724.0_f32;
+    let start_y = page_h - 118.0;
     let min_y = 58.0_f32;
     let mut y_cursor = start_y;
     let mut active_table_header: Option<String> = None;
@@ -259,7 +287,7 @@ pub fn build_report_pdf(
     for (page_idx, chunk) in pages_lines.iter().enumerate() {
         let content_id = 6 + page_idx * 2;
         objects.push(format!(
-            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] \
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {page_w:.0} {page_h:.0}] \
              /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents {content_id} 0 R >>"
         ));
 
@@ -267,32 +295,39 @@ pub fn build_report_pdf(
 
         // Banda superior institucional en azul petróleo
         s.push_str("0.043 0.310 0.424 rg\n");
-        s.push_str("0 770 595 72 re f\n");
+        s.push_str(&format!("0 {:.1} {page_w:.1} 72 re f\n", page_h - 72.0));
         s.push_str("0.075 0.560 0.670 rg\n");
-        s.push_str("0 767 595 3 re f\n");
+        s.push_str(&format!("0 {:.1} {page_w:.1} 3 re f\n", page_h - 75.0));
 
         // Nombre del centro y título del informe
         s.push_str("1 1 1 rg\n");
         s.push_str(&format!(
-            "BT /F2 11 Tf {margin_x:.1} 820 Td ({}) Tj ET\n",
+            "BT /F2 11 Tf {margin_x:.1} {:.1} Td ({}) Tj ET\n",
+            page_h - 22.0,
             pdf_escape_winansi(&truncate_chars(institution, 80))
         ));
         s.push_str(&format!(
-            "BT /F2 16 Tf {margin_x:.1} 796 Td ({}) Tj ET\n",
+            "BT /F2 16 Tf {margin_x:.1} {:.1} Td ({}) Tj ET\n",
+            page_h - 46.0,
             pdf_escape_winansi(&truncate_chars(title, 65))
         ));
         s.push_str(&format!(
-            "BT /F1 9 Tf {margin_x:.1} 779 Td ({}) Tj ET\n",
+            "BT /F1 9 Tf {margin_x:.1} {:.1} Td ({}) Tj ET\n",
+            page_h - 63.0,
             pdf_escape_winansi(&truncate_chars(subtitle, 105))
         ));
 
         // Fondo de área de subtítulo / periodo
         s.push_str("0.935 0.960 0.972 rg\n");
-        s.push_str(&format!("{margin_x:.1} 740 {content_w:.1} 20 re f\n"));
+        s.push_str(&format!(
+            "{margin_x:.1} {:.1} {content_w:.1} 20 re f\n",
+            page_h - 102.0
+        ));
         s.push_str("0.200 0.280 0.340 rg\n");
         s.push_str(&format!(
-            "BT /F1 8.5 Tf {:.1} 747 Td ({}) Tj ET\n",
+            "BT /F1 8.5 Tf {:.1} {:.1} Td ({}) Tj ET\n",
             margin_x + 8.0,
+            page_h - 95.0,
             pdf_escape_winansi(&format!(
                 "Periodo / emisión: {}",
                 truncate_chars(subtitle, 92)
@@ -315,7 +350,7 @@ pub fn build_report_pdf(
                 s.push_str("0.043 0.310 0.424 rg\n");
                 s.push_str(&format!(
                     "BT /F2 10.5 Tf {margin_x:.1} {y:.1} Td ({}) Tj ET\n",
-                    pdf_escape_winansi(&truncate_chars(heading, 90))
+                    pdf_escape_winansi(&truncate_chars(heading, (content_w / 5.8) as usize))
                 ));
                 s.push_str("0.72 0.80 0.85 RG 0.7 w\n");
                 s.push_str(&format!(
@@ -420,7 +455,7 @@ pub fn build_report_pdf(
             s.push_str("0.12 0.16 0.20 rg\n");
             s.push_str(&format!(
                 "BT /F1 9 Tf {margin_x:.1} {y:.1} Td ({}) Tj ET\n",
-                pdf_escape_winansi(&truncate_chars(trimmed, 112))
+                pdf_escape_winansi(&truncate_chars(trimmed, (content_w / 4.7) as usize))
             ));
             y -= 16.0;
         }

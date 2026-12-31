@@ -17,43 +17,47 @@ import type {
   WorkerRecord,
 } from './types';
 import { ROMAN_GROUPS_1_TO_32 } from '../utils/roman';
+import { sexCodeFromCi } from '../utils/ci';
 
+/**
+ * Esquema fijo por defecto (CI #132): las 32 columnas de William en orden
+ * exacto, más Sexo visible (orden 27, entre CI y Cargo actual). Sin Plaza,
+ * Cert. médico ni Lic. maternidad (estas dos viven en Situación laboral).
+ */
 export const DEFAULT_SCHEMA_COLUMNS: SchemaColumn[] = [
   { key: 'id_tarjeta', label: 'ID', fieldType: 'integer', note: 'Número consecutivo anual de identificación', sortOrder: 5, visible: true, sumsToTotal: false, excelCol: null, required: false, uniqueInMonth: false, defaultValue: null, catalogKey: null, formula: null, format: null, width: 82, editableByRole: 'admin', exportable: true, lockedBase: true },
   { key: 'nombre', label: 'Nombre y apellidos', fieldType: 'text', note: 'Columna A Excel', sortOrder: 10, visible: true, sumsToTotal: false, excelCol: 'A', required: true, uniqueInMonth: false, defaultValue: null, catalogKey: null, formula: null, format: null, width: 240, editableByRole: 'admin', exportable: true, lockedBase: true },
-  { key: 'categoria', label: 'Categoría', fieldType: 'catalog', note: 'Categoría ocupacional (C, T, S, O, A)', sortOrder: 20, visible: true, sumsToTotal: false, excelCol: 'B', required: true, uniqueInMonth: false, defaultValue: null, catalogKey: 'categorias', formula: null, format: null, width: 92, editableByRole: 'admin', exportable: true, lockedBase: false },
-  { key: 'grupo', label: 'Grupo Salarial', fieldType: 'catalog', note: 'Grupo escala salarial I–XXXII', sortOrder: 30, visible: true, sumsToTotal: false, excelCol: 'C', required: true, uniqueInMonth: false, defaultValue: null, catalogKey: 'grupos', formula: null, format: null, width: 108, editableByRole: 'admin', exportable: true, lockedBase: false },
-  { key: 'ci', label: 'CI', fieldType: 'ci11', note: '11 dígitos texto (vacío en vacantes)', sortOrder: 40, visible: true, sumsToTotal: false, excelCol: 'D', required: false, uniqueInMonth: false, defaultValue: null, catalogKey: null, formula: null, format: '00000000000', width: 126, editableByRole: 'admin', exportable: true, lockedBase: true },
-  { key: 'plaza', label: 'Plaza', fieldType: 'text', note: 'Identificador de plaza (permite pluriempleo con mismo CI)', sortOrder: 45, visible: false, sumsToTotal: false, excelCol: null, required: true, uniqueInMonth: false, defaultValue: 'Plantilla', catalogKey: null, formula: null, format: null, width: 125, editableByRole: 'admin', exportable: true, lockedBase: false },
-  { key: 'cargo', label: 'Cargo actual', fieldType: 'catalog', note: 'Columna E Excel', sortOrder: 50, visible: true, sumsToTotal: false, excelCol: 'E', required: true, uniqueInMonth: false, defaultValue: null, catalogKey: 'cargos', formula: null, format: null, width: 205, editableByRole: 'admin', exportable: true, lockedBase: false },
-  { key: 'estamento', label: 'Área', fieldType: 'catalog', note: 'Área / sección organizativa de plantilla', sortOrder: 55, visible: true, sumsToTotal: false, excelCol: null, required: true, uniqueInMonth: false, defaultValue: null, catalogKey: 'estamentos', formula: null, format: null, width: 155, editableByRole: 'admin', exportable: true, lockedBase: false },
-  { key: 'es_cuadro', label: 'Cuadro', fieldType: 'boolean', note: 'Marcador Sí/No de dirigente (conserva su Área)', sortOrder: 56, visible: false, sumsToTotal: false, excelCol: null, required: false, uniqueInMonth: false, defaultValue: 'No', catalogKey: null, formula: null, format: null, width: 82, editableByRole: 'admin', exportable: true, lockedBase: false },
-  { key: 'vinculo', label: 'Situación laboral', fieldType: 'catalog', note: 'Plantilla, Pluriempleo, Contrato Determinado, Misión, Prestación Económica/Social, Subsidio, Peritaje, Licencia sin Sueldo', sortOrder: 58, visible: true, sumsToTotal: false, excelCol: null, required: true, uniqueInMonth: false, defaultValue: 'Plantilla', catalogKey: 'vinculos', formula: null, format: null, width: 165, editableByRole: 'admin', exportable: true, lockedBase: false },
-  { key: 'sal_escala', label: 'Sal. Escala', fieldType: 'money', note: 'Columna F Excel (desde escala salarial)', sortOrder: 60, visible: true, sumsToTotal: true, excelCol: 'F', required: false, uniqueInMonth: false, defaultValue: '0', catalogKey: null, formula: null, format: 'CUP', width: 118, editableByRole: 'admin', exportable: true, lockedBase: false },
-  { key: 'antig_anios', label: 'Antig. años', fieldType: 'text', note: 'Total del historial laboral en formato años.meses', sortOrder: 70, visible: false, sumsToTotal: false, excelCol: 'G', required: false, uniqueInMonth: false, defaultValue: '0.00', catalogKey: null, formula: null, format: 'años.meses', width: 98, editableByRole: 'admin', exportable: true, lockedBase: false },
-  { key: 'antiguedad', label: 'Antigüedad', fieldType: 'money', note: 'Bonificación por años de servicio', sortOrder: 80, visible: true, sumsToTotal: true, excelCol: 'H', required: false, uniqueInMonth: false, defaultValue: '0', catalogKey: null, formula: null, format: 'CUP', width: 112, editableByRole: 'admin', exportable: true, lockedBase: false },
-  { key: 'antig_1', label: 'Cond. esp. 1', fieldType: 'money', note: 'Columna I Excel (condición especial 1)', sortOrder: 90, visible: false, sumsToTotal: true, excelCol: 'I', required: false, uniqueInMonth: false, defaultValue: '0', catalogKey: null, formula: null, format: 'CUP', width: 110, editableByRole: 'admin', exportable: true, lockedBase: false },
-  { key: 'antig_2', label: 'Cond. esp. 2', fieldType: 'money', note: 'Columna J Excel (condición especial 2)', sortOrder: 100, visible: false, sumsToTotal: true, excelCol: 'J', required: false, uniqueInMonth: false, defaultValue: '0', catalogKey: null, formula: null, format: 'CUP', width: 110, editableByRole: 'admin', exportable: true, lockedBase: false },
-  { key: 'antig_3', label: 'Cond. esp. GB', fieldType: 'money', note: 'Columna K Excel (condición especial GB)', sortOrder: 110, visible: false, sumsToTotal: true, excelCol: 'K', required: false, uniqueInMonth: false, defaultValue: '0', catalogKey: null, formula: null, format: 'CUP', width: 112, editableByRole: 'admin', exportable: true, lockedBase: false },
-  { key: 'antig_4', label: 'Cond. esp. 3', fieldType: 'money', note: 'Columna L Excel (condición especial 3)', sortOrder: 120, visible: false, sumsToTotal: true, excelCol: 'L', required: false, uniqueInMonth: false, defaultValue: '0', catalogKey: null, formula: null, format: 'CUP', width: 110, editableByRole: 'admin', exportable: true, lockedBase: false },
-  { key: 'cond_laborables', label: 'Cond. Lab', fieldType: 'money', note: 'Columna M Excel', sortOrder: 130, visible: true, sumsToTotal: true, excelCol: 'M', required: false, uniqueInMonth: false, defaultValue: '0', catalogKey: null, formula: null, format: 'CUP', width: 112, editableByRole: 'admin', exportable: true, lockedBase: false },
-  { key: 'cond_especiales', label: 'Cond. Esp', fieldType: 'money', note: 'Columna N Excel', sortOrder: 140, visible: true, sumsToTotal: true, excelCol: 'N', required: false, uniqueInMonth: false, defaultValue: '0', catalogKey: null, formula: null, format: 'CUP', width: 112, editableByRole: 'admin', exportable: true, lockedBase: false },
-  { key: 'sium', label: 'SIUM', fieldType: 'money', note: 'Columna O Excel (oculta, SÍ suma)', sortOrder: 150, visible: false, sumsToTotal: true, excelCol: 'O', required: false, uniqueInMonth: false, defaultValue: '0', catalogKey: null, formula: null, format: 'CUP', width: 102, editableByRole: 'admin', exportable: true, lockedBase: false },
-  { key: 'maestria', label: 'Maestría', fieldType: 'money', note: 'Columna P Excel', sortOrder: 160, visible: true, sumsToTotal: true, excelCol: 'P', required: false, uniqueInMonth: false, defaultValue: '0', catalogKey: null, formula: null, format: 'CUP', width: 105, editableByRole: 'admin', exportable: true, lockedBase: false },
-  { key: 'cat_docente', label: 'Cat. Docente A', fieldType: 'money', note: 'Columna Q Excel', sortOrder: 170, visible: true, sumsToTotal: true, excelCol: 'Q', required: false, uniqueInMonth: false, defaultValue: '0', catalogKey: null, formula: null, format: 'CUP', width: 118, editableByRole: 'admin', exportable: true, lockedBase: false },
-  { key: 'cat_docente_b', label: 'Cat. Docente B', fieldType: 'money', note: 'Categoría docente B', sortOrder: 172, visible: false, sumsToTotal: true, excelCol: null, required: false, uniqueInMonth: false, defaultValue: '0', catalogKey: null, formula: null, format: 'CUP', width: 118, editableByRole: 'admin', exportable: true, lockedBase: false },
-  { key: 'cat_docente_c', label: 'Cat. Docente C', fieldType: 'money', note: 'Categoría docente C', sortOrder: 174, visible: false, sumsToTotal: true, excelCol: null, required: false, uniqueInMonth: false, defaultValue: '0', catalogKey: null, formula: null, format: 'CUP', width: 118, editableByRole: 'admin', exportable: true, lockedBase: false },
-  { key: 'prov_r', label: 'Provisional R', fieldType: 'money', note: 'Columna R auxiliar', sortOrder: 180, visible: false, sumsToTotal: true, excelCol: 'R', required: false, uniqueInMonth: false, defaultValue: '0', catalogKey: null, formula: null, format: 'CUP', width: 108, editableByRole: 'admin', exportable: true, lockedBase: false },
-  { key: 'prov_s', label: 'Provisional S', fieldType: 'money', note: 'Columna S auxiliar', sortOrder: 190, visible: false, sumsToTotal: true, excelCol: 'S', required: false, uniqueInMonth: false, defaultValue: '0', catalogKey: null, formula: null, format: 'CUP', width: 108, editableByRole: 'admin', exportable: true, lockedBase: false },
-  { key: 'as_doc', label: 'A.S. DOC', fieldType: 'money', note: 'Columna T Excel (oculta, SÍ suma)', sortOrder: 200, visible: false, sumsToTotal: true, excelCol: 'T', required: false, uniqueInMonth: false, defaultValue: '0', catalogKey: null, formula: null, format: 'CUP', width: 102, editableByRole: 'admin', exportable: true, lockedBase: false },
-  { key: 'pac_hosp', label: 'Pac. Hosp.', fieldType: 'money', note: 'Columna U Excel', sortOrder: 210, visible: true, sumsToTotal: true, excelCol: 'U', required: false, uniqueInMonth: false, defaultValue: '0', catalogKey: null, formula: null, format: 'CUP', width: 112, editableByRole: 'admin', exportable: true, lockedBase: false },
-  { key: 'c_espc', label: 'C. ESPC', fieldType: 'money', note: 'Columna V Excel', sortOrder: 220, visible: false, sumsToTotal: true, excelCol: 'V', required: false, uniqueInMonth: false, defaultValue: '0', catalogKey: null, formula: null, format: 'CUP', width: 102, editableByRole: 'admin', exportable: true, lockedBase: false },
-  { key: 'ptes_hosp_x', label: 'Cond. esp. P. Hosp.', fieldType: 'money', note: 'Columna X Excel (oculta, SÍ suma)', sortOrder: 240, visible: false, sumsToTotal: true, excelCol: 'X', required: false, uniqueInMonth: false, defaultValue: '0', catalogKey: null, formula: null, format: 'CUP', width: 128, editableByRole: 'admin', exportable: true, lockedBase: false },
-  { key: 'guayabo', label: 'Guayabo', fieldType: 'money', note: 'Columna Y Excel', sortOrder: 250, visible: true, sumsToTotal: true, excelCol: 'Y', required: false, uniqueInMonth: false, defaultValue: '0', catalogKey: null, formula: null, format: 'CUP', width: 102, editableByRole: 'admin', exportable: true, lockedBase: false },
-  { key: 'certificado_medico', label: 'Cert. médico', fieldType: 'boolean', note: 'Certificado médico vigente', sortOrder: 252, visible: false, sumsToTotal: false, excelCol: null, required: false, uniqueInMonth: false, defaultValue: 'No', catalogKey: null, formula: null, format: null, width: 104, editableByRole: 'admin', exportable: true, lockedBase: false },
-  { key: 'licencia_maternidad', label: 'Lic. maternidad', fieldType: 'boolean', note: 'Licencia de maternidad activa', sortOrder: 254, visible: false, sumsToTotal: false, excelCol: null, required: false, uniqueInMonth: false, defaultValue: 'No', catalogKey: null, formula: null, format: null, width: 114, editableByRole: 'admin', exportable: true, lockedBase: false },
-  { key: 'vac_acumuladas', label: 'Vac. Acumuladas', fieldType: 'integer', note: 'Días acumulados de vacaciones (entero)', sortOrder: 256, visible: true, sumsToTotal: false, excelCol: null, required: false, uniqueInMonth: false, defaultValue: '0', catalogKey: null, formula: null, format: '0', width: 120, editableByRole: 'admin', exportable: true, lockedBase: false },
-  { key: 'total_calculado', label: 'Total a cobrar', fieldType: 'calculated', note: 'Suma de todos los importes, incluidos los ocultos. Se compara con el total escrito en el archivo.', sortOrder: 260, visible: true, sumsToTotal: false, excelCol: 'Z', required: false, uniqueInMonth: false, defaultValue: null, catalogKey: null, formula: 'SUM(sumsToTotal)', format: 'CUP', width: 138, editableByRole: 'none', exportable: true, lockedBase: false },
+  { key: 'categoria', label: 'Categoría', fieldType: 'catalog', note: 'Categoría ocupacional (C, T, S, O, A)', sortOrder: 15, visible: true, sumsToTotal: false, excelCol: 'B', required: true, uniqueInMonth: false, defaultValue: null, catalogKey: 'categorias', formula: null, format: null, width: 92, editableByRole: 'admin', exportable: true, lockedBase: false },
+  { key: 'grupo', label: 'Grupo Salarial', fieldType: 'catalog', note: 'Grupo escala salarial I–XXXII', sortOrder: 20, visible: true, sumsToTotal: false, excelCol: 'C', required: true, uniqueInMonth: false, defaultValue: null, catalogKey: 'grupos', formula: null, format: null, width: 108, editableByRole: 'admin', exportable: true, lockedBase: false },
+  { key: 'ci', label: 'CI', fieldType: 'ci11', note: '11 dígitos texto (vacío en vacantes)', sortOrder: 25, visible: true, sumsToTotal: false, excelCol: 'D', required: false, uniqueInMonth: false, defaultValue: null, catalogKey: null, formula: null, format: '00000000000', width: 126, editableByRole: 'admin', exportable: true, lockedBase: true },
+  { key: 'sexo', label: 'Sexo', fieldType: 'text', note: 'Sale del carné: F o M; vacío si no hay carné', sortOrder: 27, visible: true, sumsToTotal: false, excelCol: null, required: false, uniqueInMonth: false, defaultValue: '', catalogKey: null, formula: null, format: null, width: 64, editableByRole: 'admin', exportable: true, lockedBase: false },
+  { key: 'cargo', label: 'Cargo actual', fieldType: 'catalog', note: 'Columna E Excel', sortOrder: 30, visible: true, sumsToTotal: false, excelCol: 'E', required: true, uniqueInMonth: false, defaultValue: null, catalogKey: 'cargos', formula: null, format: null, width: 205, editableByRole: 'admin', exportable: true, lockedBase: false },
+  { key: 'estamento', label: 'Área', fieldType: 'catalog', note: 'Área / sección organizativa de plantilla', sortOrder: 35, visible: true, sumsToTotal: false, excelCol: null, required: true, uniqueInMonth: false, defaultValue: null, catalogKey: 'estamentos', formula: null, format: null, width: 155, editableByRole: 'admin', exportable: true, lockedBase: false },
+  { key: 'es_cuadro', label: 'Cuadro', fieldType: 'boolean', note: 'Marcador Sí/No de dirigente (conserva su Área)', sortOrder: 40, visible: false, sumsToTotal: false, excelCol: null, required: false, uniqueInMonth: false, defaultValue: 'No', catalogKey: null, formula: null, format: null, width: 82, editableByRole: 'admin', exportable: true, lockedBase: false },
+  { key: 'vac_acumuladas', label: 'Vac. Acumuladas', fieldType: 'integer', note: 'Días acumulados de vacaciones (entero)', sortOrder: 43, visible: true, sumsToTotal: false, excelCol: null, required: false, uniqueInMonth: false, defaultValue: '0', catalogKey: null, formula: null, format: '0', width: 120, editableByRole: 'admin', exportable: true, lockedBase: false },
+  { key: 'vinculo', label: 'Situación laboral', fieldType: 'catalog', note: 'Puede quedar vacía. Pluriempleo, Contrato Determinado, Misión, Prestación Económica/Social, Subsidio, Peritaje, Licencia sin Sueldo, Cert. médico, Lic. maternidad', sortOrder: 45, visible: true, sumsToTotal: false, excelCol: null, required: false, uniqueInMonth: false, defaultValue: '', catalogKey: 'vinculos', formula: null, format: null, width: 165, editableByRole: 'admin', exportable: true, lockedBase: false },
+  { key: 'sal_escala', label: 'Sal. Escala', fieldType: 'money', note: 'Columna F Excel (desde escala salarial)', sortOrder: 55, visible: true, sumsToTotal: true, excelCol: 'F', required: false, uniqueInMonth: false, defaultValue: '0', catalogKey: null, formula: null, format: 'CUP', width: 118, editableByRole: 'admin', exportable: true, lockedBase: false },
+  { key: 'antig_anios', label: 'Antig. años', fieldType: 'text', note: 'Total del historial laboral en formato años.meses', sortOrder: 60, visible: true, sumsToTotal: false, excelCol: 'G', required: false, uniqueInMonth: false, defaultValue: '0.00', catalogKey: null, formula: null, format: 'años.meses', width: 98, editableByRole: 'admin', exportable: true, lockedBase: false },
+  { key: 'antiguedad', label: 'Antigüedad', fieldType: 'money', note: 'Bonificación por años de servicio', sortOrder: 65, visible: true, sumsToTotal: true, excelCol: 'H', required: false, uniqueInMonth: false, defaultValue: '0', catalogKey: null, formula: null, format: 'CUP', width: 112, editableByRole: 'admin', exportable: true, lockedBase: false },
+  { key: 'antig_1', label: 'Cond. esp. 1', fieldType: 'money', note: 'Columna I Excel (condición especial 1)', sortOrder: 70, visible: false, sumsToTotal: true, excelCol: 'I', required: false, uniqueInMonth: false, defaultValue: '0', catalogKey: null, formula: null, format: 'CUP', width: 110, editableByRole: 'admin', exportable: true, lockedBase: false },
+  { key: 'antig_2', label: 'Cond. esp. 2', fieldType: 'money', note: 'Columna J Excel (condición especial 2)', sortOrder: 75, visible: false, sumsToTotal: true, excelCol: 'J', required: false, uniqueInMonth: false, defaultValue: '0', catalogKey: null, formula: null, format: 'CUP', width: 110, editableByRole: 'admin', exportable: true, lockedBase: false },
+  { key: 'antig_3', label: 'Cond. esp. GB', fieldType: 'money', note: 'Columna K Excel (condición especial GB)', sortOrder: 80, visible: false, sumsToTotal: true, excelCol: 'K', required: false, uniqueInMonth: false, defaultValue: '0', catalogKey: null, formula: null, format: 'CUP', width: 112, editableByRole: 'admin', exportable: true, lockedBase: false },
+  { key: 'antig_4', label: 'Cond. esp. 3', fieldType: 'money', note: 'Columna L Excel (condición especial 3)', sortOrder: 85, visible: false, sumsToTotal: true, excelCol: 'L', required: false, uniqueInMonth: false, defaultValue: '0', catalogKey: null, formula: null, format: 'CUP', width: 110, editableByRole: 'admin', exportable: true, lockedBase: false },
+  { key: 'cond_laborables', label: 'Cond. Lab', fieldType: 'money', note: 'Columna M Excel', sortOrder: 90, visible: true, sumsToTotal: true, excelCol: 'M', required: false, uniqueInMonth: false, defaultValue: '0', catalogKey: null, formula: null, format: 'CUP', width: 112, editableByRole: 'admin', exportable: true, lockedBase: false },
+  { key: 'cond_especiales', label: 'Cond. Esp', fieldType: 'money', note: 'Columna N Excel', sortOrder: 95, visible: true, sumsToTotal: true, excelCol: 'N', required: false, uniqueInMonth: false, defaultValue: '0', catalogKey: null, formula: null, format: 'CUP', width: 112, editableByRole: 'admin', exportable: true, lockedBase: false },
+  { key: 'sium', label: 'SIUM', fieldType: 'money', note: 'Columna O Excel (oculta, SÍ suma)', sortOrder: 100, visible: false, sumsToTotal: true, excelCol: 'O', required: false, uniqueInMonth: false, defaultValue: '0', catalogKey: null, formula: null, format: 'CUP', width: 102, editableByRole: 'admin', exportable: true, lockedBase: false },
+  { key: 'maestria', label: 'Maestría', fieldType: 'money', note: 'Columna P Excel', sortOrder: 105, visible: true, sumsToTotal: true, excelCol: 'P', required: false, uniqueInMonth: false, defaultValue: '0', catalogKey: null, formula: null, format: 'CUP', width: 105, editableByRole: 'admin', exportable: true, lockedBase: false },
+  { key: 'cat_docente', label: 'Cat. Docente A', fieldType: 'money', note: 'Columna Q Excel', sortOrder: 110, visible: true, sumsToTotal: true, excelCol: 'Q', required: false, uniqueInMonth: false, defaultValue: '0', catalogKey: null, formula: null, format: 'CUP', width: 118, editableByRole: 'admin', exportable: true, lockedBase: false },
+  { key: 'cat_docente_b', label: 'Cat. Docente B', fieldType: 'money', note: 'Categoría docente B', sortOrder: 115, visible: false, sumsToTotal: true, excelCol: null, required: false, uniqueInMonth: false, defaultValue: '0', catalogKey: null, formula: null, format: 'CUP', width: 118, editableByRole: 'admin', exportable: true, lockedBase: false },
+  { key: 'cat_docente_c', label: 'Cat. Docente C', fieldType: 'money', note: 'Categoría docente C', sortOrder: 120, visible: false, sumsToTotal: true, excelCol: null, required: false, uniqueInMonth: false, defaultValue: '0', catalogKey: null, formula: null, format: 'CUP', width: 118, editableByRole: 'admin', exportable: true, lockedBase: false },
+  { key: 'prov_r', label: 'Provisional R', fieldType: 'money', note: 'Columna R auxiliar', sortOrder: 125, visible: false, sumsToTotal: true, excelCol: 'R', required: false, uniqueInMonth: false, defaultValue: '0', catalogKey: null, formula: null, format: 'CUP', width: 108, editableByRole: 'admin', exportable: true, lockedBase: false },
+  { key: 'prov_s', label: 'Provisional S', fieldType: 'money', note: 'Columna S auxiliar', sortOrder: 130, visible: false, sumsToTotal: true, excelCol: 'S', required: false, uniqueInMonth: false, defaultValue: '0', catalogKey: null, formula: null, format: 'CUP', width: 108, editableByRole: 'admin', exportable: true, lockedBase: false },
+  { key: 'as_doc', label: 'A.S. DOC', fieldType: 'money', note: 'Columna T Excel (oculta, SÍ suma)', sortOrder: 135, visible: false, sumsToTotal: true, excelCol: 'T', required: false, uniqueInMonth: false, defaultValue: '0', catalogKey: null, formula: null, format: 'CUP', width: 102, editableByRole: 'admin', exportable: true, lockedBase: false },
+  { key: 'pac_hosp', label: 'Pac. Hosp.', fieldType: 'money', note: 'Columna U Excel', sortOrder: 140, visible: true, sumsToTotal: true, excelCol: 'U', required: false, uniqueInMonth: false, defaultValue: '0', catalogKey: null, formula: null, format: 'CUP', width: 112, editableByRole: 'admin', exportable: true, lockedBase: false },
+  { key: 'c_espc', label: 'C. ESPC', fieldType: 'money', note: 'Columna V Excel', sortOrder: 145, visible: false, sumsToTotal: true, excelCol: 'V', required: false, uniqueInMonth: false, defaultValue: '0', catalogKey: null, formula: null, format: 'CUP', width: 102, editableByRole: 'admin', exportable: true, lockedBase: false },
+  { key: 'ptes_hosp_x', label: 'Cond. esp. P. Hosp.', fieldType: 'money', note: 'Columna X Excel (oculta, SÍ suma)', sortOrder: 150, visible: false, sumsToTotal: true, excelCol: 'X', required: false, uniqueInMonth: false, defaultValue: '0', catalogKey: null, formula: null, format: 'CUP', width: 128, editableByRole: 'admin', exportable: true, lockedBase: false },
+  { key: 'guayabo', label: 'Guayabo', fieldType: 'money', note: 'Columna Y Excel', sortOrder: 155, visible: true, sumsToTotal: true, excelCol: 'Y', required: false, uniqueInMonth: false, defaultValue: '0', catalogKey: null, formula: null, format: 'CUP', width: 102, editableByRole: 'admin', exportable: true, lockedBase: false },
+  { key: 'total_calculado', label: 'Total a cobrar', fieldType: 'calculated', note: 'Suma de todos los importes, incluidos los ocultos. Se compara con el total escrito en el archivo.', sortOrder: 165, visible: true, sumsToTotal: false, excelCol: 'Z', required: false, uniqueInMonth: false, defaultValue: null, catalogKey: null, formula: 'SUM(sumsToTotal)', format: 'CUP', width: 138, editableByRole: 'none', exportable: true, lockedBase: false },
 ];
 
 const PRESET_SCALES: Record<string, { cents: number; description: string }> = {
@@ -97,7 +101,6 @@ export const DEFAULT_CATALOGS: CatalogItem[] = [
   { id: 'cat-S', catalogKey: 'categorias', code: 'S', label: 'S — Servicios', sortOrder: 30, active: true, altName: 'Servicio', description: 'Personal de servicios de apoyo' },
   { id: 'cat-O', catalogKey: 'categorias', code: 'O', label: 'O — Operarios', sortOrder: 40, active: true, altName: 'Operario', description: 'Personal operario y mantenimiento' },
   { id: 'cat-A', catalogKey: 'categorias', code: 'A', label: 'A — Administrativos', sortOrder: 50, active: true, altName: 'Administrativo', description: 'Personal administrativo' },
-  { id: 'vin-PL', catalogKey: 'vinculos', code: 'PL', label: 'Plantilla', sortOrder: 10, active: true, altName: 'Plantilla', description: 'Plaza fija en la plantilla' },
   { id: 'vin-PM', catalogKey: 'vinculos', code: 'PM', label: 'Pluriempleo', sortOrder: 20, active: true, altName: 'Pluriempleo', description: 'Segunda plaza activa' },
   { id: 'vin-CD', catalogKey: 'vinculos', code: 'CD', label: 'Contrato Determinado', sortOrder: 30, active: true, altName: 'Contrato', description: 'Contrato temporal' },
   { id: 'vin-MI', catalogKey: 'vinculos', code: 'MI', label: 'Misión', sortOrder: 40, active: true, altName: 'Misión', description: 'Colaboración en el exterior' },
@@ -317,7 +320,9 @@ function generateMonthWorkers(monthId: string, seedOffset: number, schema: Schem
       const ciPrefix = rowOrder % 5 === 0 ? '00' : '90';
       const ci = `${ciPrefix}0101${String(10000 + rowOrder * 17).slice(0, 5)}`;
 
-      let vinculo: WorkerRecord['vinculo'] = 'Plantilla';
+      let vinculo: WorkerRecord['vinculo'] = '';
+      if (rowOrder === 27 || rowOrder === 79) vinculo = 'Cert. médico';
+      else if (rowOrder === 53) vinculo = 'Lic. maternidad';
       if (rowOrder % 19 === 0) vinculo = 'Pluriempleo';
       else if (rowOrder % 23 === 0) vinculo = 'Contrato Determinado';
       else if (rowOrder % 29 === 0) vinculo = 'Misión';
@@ -329,8 +334,6 @@ function generateMonthWorkers(monthId: string, seedOffset: number, schema: Schem
         (cfg.estamento === 'Médicos' && i < 2) ||
         (cfg.estamento === 'Enfermería Superior' && i === 0) ||
         (cfg.estamento === 'Administrativos' && i < 2);
-      const certificadoMedico = rowOrder === 27 || rowOrder === 79;
-      const licenciaMaternidad = rowOrder === 53;
 
       const antigAnios = (idx % 18) + 1;
       const antigMeses = idx % 12;
@@ -357,6 +360,7 @@ function generateMonthWorkers(monthId: string, seedOffset: number, schema: Schem
       const guayabo = cfg.estamento === 'Servicios' ? 15000 : 0;
 
       const fields: Record<string, number | string | boolean | null> = {
+        sexo: plazaOcupada && !isMissingCiDemo ? sexCodeFromCi(ci) : '',
         sal_escala: plazaOcupada ? salEscala : 0,
         antig_anios: plazaOcupada ? antigFormatted : '0.00',
         antiguedad: plazaOcupada ? antiguedad : 0,
@@ -404,14 +408,11 @@ function generateMonthWorkers(monthId: string, seedOffset: number, schema: Schem
         categoria: esCuadro ? 'C' : cfg.cat,
         grupo,
         ci: plazaOcupada ? (isMissingCiDemo ? '' : ci) : '',
-        plaza: vinculo === 'Pluriempleo' ? 'Pluriempleo' : 'Plantilla',
         cargo: cfg.estamento === 'Médicos' && i === 0 ? 'Director de Hospital' : cfg.cargo,
         vinculo,
         plazaOcupada,
         enMision,
         esCuadro,
-        certificadoMedico: plazaOcupada && certificadoMedico,
-        licenciaMaternidad: plazaOcupada && licenciaMaternidad,
         excelTotalCents: excelTotal,
         fields,
         calculatedTotalCents: total,
@@ -438,16 +439,13 @@ function generateMonthWorkers(monthId: string, seedOffset: number, schema: Schem
       categoria: 'T',
       grupo: 'XVII',
       ci: '94081255401',
-      plaza: 'Plantilla',
       cargo: 'Médico Especialista I Grado',
-      vinculo: 'Plantilla',
+      vinculo: '',
       plazaOcupada: true,
       enMision: false,
       esCuadro: false,
-      certificadoMedico: false,
-      licenciaMaternidad: false,
       excelTotalCents: null,
-      fields: { sal_escala: 481000, antig_anios: '0.00', antiguedad: 0, cond_laborables: 45000, cond_especiales: 60000, vac_acumuladas: 0 },
+      fields: { sexo: sexCodeFromCi('94081255401'), sal_escala: 481000, antig_anios: '0.00', antiguedad: 0, cond_laborables: 45000, cond_especiales: 60000, vac_acumuladas: 0 },
       calculatedTotalCents: 586000,
       updatedAt: '2025-03-02T09:00:00Z',
     });
@@ -461,16 +459,13 @@ function generateMonthWorkers(monthId: string, seedOffset: number, schema: Schem
       categoria: 'T',
       grupo: 'XV',
       ci: '96030977812',
-      plaza: 'Contrato Determinado',
       cargo: 'Licenciado en Enfermería',
       vinculo: 'Contrato Determinado',
       plazaOcupada: true,
       enMision: false,
       esCuadro: false,
-      certificadoMedico: false,
-      licenciaMaternidad: false,
       excelTotalCents: null,
-      fields: { sal_escala: 441000, antig_anios: '2.00', antiguedad: 0, cond_laborables: 45000, vac_acumuladas: 0 },
+      fields: { sexo: sexCodeFromCi('96030977812'), sal_escala: 441000, antig_anios: '2.00', antiguedad: 0, cond_laborables: 45000, vac_acumuladas: 0 },
       calculatedTotalCents: 486000,
       updatedAt: '2025-03-03T11:30:00Z',
     });

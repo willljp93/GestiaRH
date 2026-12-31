@@ -50,6 +50,9 @@ use crate::service::{
 };
 use rust_xlsxwriter::Workbook;
 
+/// `plaza` histórico del helper: «Plantilla» = área Médicos sin situación;
+/// cualquier otro valor = pluriempleo en otra área (Servicios), como exige
+/// la unicidad CI+área. «Plantilla» como situación se normaliza a vacío.
 fn sample_worker(id: &str, month_id: &str, ci: &str, plaza: &str, vinculo: &str) -> WorkerRecord {
     let mut fields = BTreeMap::new();
     fields.insert("sal_escala".into(), serde_json::json!(450_000));
@@ -59,19 +62,24 @@ fn sample_worker(id: &str, month_id: &str, ci: &str, plaza: &str, vinculo: &str)
         month_id: month_id.into(),
         row_order: 1,
         id_tarjeta: None,
-        estamento: "Médicos".into(),
+        estamento: if plaza == "Plantilla" {
+            "Médicos".into()
+        } else {
+            "Servicios".into()
+        },
         nombre: "Trabajador Prueba Ficticia".into(),
         categoria: "T".into(),
         grupo: "XV".into(),
         ci: ci.into(),
-        plaza: plaza.into(),
         cargo: "Médico Especialista I Grado".into(),
-        vinculo: vinculo.into(),
+        vinculo: if vinculo == "Plantilla" {
+            String::new()
+        } else {
+            vinculo.into()
+        },
         plaza_ocupada: true,
         en_mision: vinculo == "Misión",
         es_cuadro: false,
-        certificado_medico: false,
-        licencia_maternidad: false,
         excel_total_cents: Some(MoneyCents(485_000)),
         fields,
         calculated_total_cents: MoneyCents(485_000),
@@ -287,7 +295,7 @@ fn auth_bootstrap_session_change_recovery_and_rbac() {
 }
 
 #[test]
-fn pluriempleo_same_ci_distinct_plazas_and_duplicate_rejection() {
+fn pluriempleo_same_ci_distinct_areas_and_duplicate_rejection() {
     let mut conn = Connection::open_in_memory().unwrap();
     run_migrations(&conn).unwrap();
     let admin = bootstrap_admin(&mut conn, "root", "Admin", "ClaveSegura2025")
@@ -296,16 +304,18 @@ fn pluriempleo_same_ci_distinct_plazas_and_duplicate_rejection() {
         .user;
     let m = create_empty_month(&conn, &admin, "2025-02", "Febrero 2025").unwrap();
 
-    // Mismo CI en dos plazas distintas (Plantilla + Pluriempleo) debe permitirse
+    // Mismo CI en dos áreas distintas (sin situación + Pluriempleo) debe permitirse
     let w1 = sample_worker("", &m.month_id, "00120545678", "Plantilla", "Plantilla");
     let saved1 = save_worker(&mut conn, &admin, w1).unwrap();
-    assert_eq!(saved1.plaza, "Plantilla");
+    assert_eq!(saved1.vinculo, "");
+    assert_eq!(saved1.estamento, "Médicos");
 
     let w2 = sample_worker("", &m.month_id, "00120545678", "Pluriempleo", "Pluriempleo");
     let saved2 = save_worker(&mut conn, &admin, w2).unwrap();
-    assert_eq!(saved2.plaza, "Pluriempleo");
+    assert_eq!(saved2.vinculo, "Pluriempleo");
+    assert_eq!(saved2.estamento, "Servicios");
 
-    // Duplicado exacto (mismo CI y misma plaza en el mismo mes) debe rechazarse
+    // Duplicado exacto (mismo CI y misma área en el mismo mes) debe rechazarse
     let dup = sample_worker("", &m.month_id, "00120545678", "Pluriempleo", "Pluriempleo");
     let err = save_worker(&mut conn, &admin, dup).unwrap_err();
     assert!(matches!(err, RhError::Conflict(_)));
@@ -446,6 +456,7 @@ fn verified_backup_blocks_tampered_copy_and_excel_roundtrip_works() {
         ExportScope::SingleMonth {
             month_id: m.month_id.clone(),
         },
+        &std::collections::BTreeMap::new(),
     )
     .unwrap();
     assert_eq!(exported, 2);
@@ -612,6 +623,7 @@ fn excel_full_roundtrip_all_types_and_pluriempleo() {
         ExportScope::SingleMonth {
             month_id: m.month_id.clone(),
         },
+        &std::collections::BTreeMap::new(),
     )
     .unwrap();
 
@@ -641,7 +653,7 @@ fn excel_full_roundtrip_all_types_and_pluriempleo() {
     .unwrap();
     assert_eq!(may.total_count, 2);
 
-    let p1 = may.items.iter().find(|w| w.plaza == "Plantilla").unwrap();
+    let p1 = may.items.iter().find(|w| w.vinculo.is_empty()).unwrap();
     assert_eq!(p1.nombre, "María Ñúñez García");
     assert_eq!(p1.ci, "00120545678");
     assert!(p1.plaza_ocupada);
@@ -673,7 +685,7 @@ fn excel_full_roundtrip_all_types_and_pluriempleo() {
     let p2 = may
         .items
         .iter()
-        .find(|w| w.plaza == "Pluriempleo Noct.")
+        .find(|w| w.vinculo == "Pluriempleo")
         .unwrap();
     assert_eq!(p2.ci, "00120545678");
     assert!(!p2.plaza_ocupada);
@@ -1267,8 +1279,7 @@ fn cuadros_separator_sets_flag_and_analyze_import_options_work() {
     let mut m_src = create_empty_month(&conn, &admin, "2026-03", "Marzo 2026").unwrap();
     let mut w = sample_worker("", &m_src.month_id, "92030312345", "Plantilla", "Plantilla");
     w.es_cuadro = true;
-    w.certificado_medico = true;
-    w.licencia_maternidad = false;
+    w.vinculo = "Cert. médico".into();
     w.cargo = "Jefe de Servicio Prueba".into();
     w.estamento = "Área Experimental".into();
     save_worker(&mut conn, &admin, w).unwrap();
@@ -1281,6 +1292,7 @@ fn cuadros_separator_sets_flag_and_analyze_import_options_work() {
         ExportScope::SingleMonth {
             month_id: m_src.month_id.clone(),
         },
+        &std::collections::BTreeMap::new(),
     )
     .unwrap();
 
@@ -1289,7 +1301,7 @@ fn cuadros_separator_sets_flag_and_analyze_import_options_work() {
     let analysis = analyze_xlsx_with_db(&conn, &xlsx_path, None, None).unwrap();
     assert_eq!(analysis.len(), 1);
     assert_eq!(analysis[0].cuadros_count, 1);
-    assert!(analysis[0].preview_workers[0].certificado_medico);
+    assert_eq!(analysis[0].preview_workers[0].vinculo, "Cert. médico");
 
     let res = import_workbook_with_options(
         &mut conn,
@@ -2356,7 +2368,7 @@ fn export_experimental_area_hidden_col_and_formulas_roundtrip() {
     let out_xlsx = tmp_dir.join("experimental_formulas.xlsx");
     let month_id = m.month_id;
     let scope = ExportScope::SingleMonth { month_id };
-    let count = export_workbook_from_db(&conn, &admin, &out_xlsx, scope).unwrap();
+    let count = export_workbook_from_db(&conn, &admin, &out_xlsx, scope, &std::collections::BTreeMap::new()).unwrap();
     assert_eq!(count, 1);
 
     let analysis = analyze_xlsx_with_db(&conn, &out_xlsx, None, None).unwrap();
@@ -2586,7 +2598,7 @@ fn test_behavioral_phases_2_to_5() {
     );
 
     let sep = classify_separator("Plantilla", "", "", "", "");
-    assert_eq!(sep, Some(SeparatorKind::Vinculo("Plantilla".to_string())));
+    assert_eq!(sep, Some(SeparatorKind::Vinculo(String::new())));
 
     let sep_area = classify_separator("Médicos", "", "", "", "");
     assert_eq!(
@@ -2633,7 +2645,9 @@ fn test_behavioral_phases_2_to_5() {
 
 #[test]
 fn test_pdf_winansi_preserves_spanish_accents_and_table_headers() {
-    use crate::pdf::{build_report_pdf, pdf_decode_winansi_literal, pdf_escape_winansi};
+    use crate::pdf::{
+        build_report_pdf, pdf_decode_winansi_literal, pdf_escape_winansi, PdfOrientation,
+    };
 
     let sample = "Cumpleaños · Estomatólogos · años";
     let encoded = pdf_escape_winansi(sample);
@@ -2661,6 +2675,7 @@ fn test_pdf_winansi_preserves_spanish_accents_and_table_headers() {
         "Cumpleaños del mes",
         "Febrero 2026 · Emisión de prueba",
         &lines,
+        PdfOrientation::Portrait,
     );
     let pdf_text = String::from_utf8(bytes).expect("PDF debe emitirse en ASCII seguro con octales");
     assert!(pdf_text.contains("/Encoding /WinAnsiEncoding"));
@@ -3137,11 +3152,11 @@ fn test_v11_legacy_index_repair_resequence_and_copy_month_contacts() {
     let mut conn = Connection::open_in_memory().unwrap();
     run_migrations(&conn).unwrap();
 
-    // Simular una base ya marcada en v11 que conservó el índice antiguo sin área
+    // Simular una base que conservó el índice antiguo sin área
     conn.execute_batch(
-        "DROP INDEX IF EXISTS idx_workers_month_ci_plaza_area;
+        "DROP INDEX IF EXISTS idx_workers_month_ci_area;
          CREATE UNIQUE INDEX idx_workers_month_ci_plaza
-         ON workers(month_id, ci, plaza) WHERE trim(ci) <> '';",
+         ON workers(month_id, ci) WHERE trim(ci) <> '';",
     )
     .unwrap();
     run_migrations(&conn).unwrap();
@@ -3276,8 +3291,8 @@ fn test_v12_migration_optimizations_fks_and_invariants() {
              );
              INSERT INTO workers_legacy
              SELECT id, month_id, row_order, id_tarjeta, estamento, nombre, categoria, grupo,
-                    ci, plaza, cargo, vinculo, plaza_ocupada, en_mision, es_cuadro,
-                    certificado_medico, licencia_maternidad, excel_total_cents,
+                    ci, 'Plantilla', cargo, 'Plantilla', plaza_ocupada, en_mision, es_cuadro,
+                    0, 0, excel_total_cents,
                     '{\"sal_escala\":441000,\"g_elec\":10000}',
                     451000, updated_at, direccion, movil_1, movil_2, telefono_fijo, photo_data
              FROM workers;
@@ -3987,5 +4002,420 @@ fn nombres_gestiarh_en_carpeta_archivo_y_respaldo() {
     assert_eq!(
         gestiarh_backup_file_name("20261228_183000_000"),
         "gestiarh_backup_20261228_183000_000.sqlite"
+    );
+}
+
+#[test]
+fn test_v13_migration_removes_retired_columns_and_preserves_data() {
+    let tmp_dir = std::env::temp_dir().join(format!("rh_v13_{}", Uuid::new_v4()));
+    fs::create_dir_all(&tmp_dir).unwrap();
+    let db_path = tmp_dir.join("v13.sqlite");
+    let month_id;
+    {
+        let mut conn = open_database(&db_path).unwrap();
+        let admin = bootstrap_admin(&mut conn, "adm_v13", "Admin V13", "ClaveSegura2025")
+            .unwrap()
+            .session
+            .user;
+        let m = create_empty_month(&conn, &admin, "2026-01", "Enero 2026").unwrap();
+        month_id = m.month_id.clone();
+        let w1 = sample_worker(
+            "w-v13-1",
+            &m.month_id,
+            "89010112345",
+            "Plantilla",
+            "Plantilla",
+        );
+        save_worker(&mut conn, &admin, w1).unwrap();
+        let w2 = sample_worker(
+            "w-v13-2",
+            &m.month_id,
+            "90020212346",
+            "Plantilla",
+            "Plantilla",
+        );
+        save_worker(&mut conn, &admin, w2).unwrap();
+
+        // Degradar a v12: columnas retiradas, situación «Plantilla», catálogo
+        // con Plantilla, columnas de esquema retiradas y una personalizada.
+        conn.execute_batch(
+            "ALTER TABLE workers ADD COLUMN plaza TEXT NOT NULL DEFAULT 'Plantilla';
+             ALTER TABLE workers ADD COLUMN certificado_medico INTEGER NOT NULL DEFAULT 0;
+             ALTER TABLE workers ADD COLUMN licencia_maternidad INTEGER NOT NULL DEFAULT 0;
+             UPDATE workers SET vinculo = 'Plantilla';
+             UPDATE workers SET certificado_medico = 1 WHERE id = 'w-v13-1';
+             UPDATE workers SET licencia_maternidad = 1 WHERE id = 'w-v13-2';
+             UPDATE workers SET fields_json = '{\"plaza\":\"X\",\"nota_prueba\":\"ok\"}'
+              WHERE id = 'w-v13-1';
+             INSERT OR IGNORE INTO catalogs
+                 (id, catalog_key, code, label, sort_order, active, description, alt_name)
+             VALUES ('vin-PL', 'vinculos', 'PL', 'Plantilla', 5, 1, '', '');
+             INSERT OR IGNORE INTO schema_columns
+                 (key, label, field_type, note, sort_order, visible, sums_to_total,
+                  excel_col, required, unique_in_month, catalog_key, width,
+                  exportable, locked_base)
+             VALUES
+                 ('plaza', 'Plaza', 'text', '', 200, 1, 0, NULL, 0, 0, NULL, 100, 1, 0),
+                 ('certificado_medico', 'Cert. médico', 'boolean', '', 201, 1, 0, NULL, 0, 0, NULL, 100, 1, 0),
+                 ('licencia_maternidad', 'Lic. maternidad', 'boolean', '', 202, 1, 0, NULL, 0, 0, NULL, 100, 1, 0),
+                 ('extra_prueba', 'Extra prueba', 'money', 'Mía', 210, 1, 1, NULL, 0, 0, NULL, 100, 1, 0);
+             INSERT OR REPLACE INTO worker_amounts (worker_id, column_key, amount_cents)
+             VALUES ('w-v13-1', 'extra_prueba', 77700);
+             DELETE FROM schema_migrations WHERE version >= 13;",
+        )
+        .unwrap();
+    }
+
+    let conn = open_database(&db_path).unwrap();
+    let ver: i64 = conn
+        .query_row("SELECT MAX(version) FROM schema_migrations", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(ver, 13);
+    assert!(
+        !list_backups(&conn).unwrap().is_empty(),
+        "copia previa a migrar"
+    );
+
+    let mut stmt = conn.prepare("PRAGMA table_info(workers)").unwrap();
+    let cols: Vec<String> = stmt
+        .query_map([], |r| r.get::<_, String>(1))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    for retired in ["plaza", "certificado_medico", "licencia_maternidad"] {
+        assert!(
+            !cols.iter().any(|c| c == retired),
+            "queda columna {retired}"
+        );
+    }
+    drop(stmt);
+
+    let workers = load_month_workers(&conn, &month_id).unwrap();
+    assert_eq!(workers.len(), 2);
+    let w1 = workers.iter().find(|w| w.id == "w-v13-1").unwrap();
+    assert_eq!(w1.vinculo, "Cert. médico");
+    assert_eq!(
+        w1.fields.get("nota_prueba").and_then(|v| v.as_str()),
+        Some("ok")
+    );
+    assert!(!w1.fields.contains_key("plaza"));
+    let w2 = workers.iter().find(|w| w.id == "w-v13-2").unwrap();
+    assert_eq!(w2.vinculo, "Lic. maternidad");
+
+    let amount: i64 = conn
+        .query_row(
+            "SELECT amount_cents FROM worker_amounts
+             WHERE worker_id = 'w-v13-1' AND column_key = 'extra_prueba'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(amount, 77_700);
+
+    let schema = get_schema(&conn).unwrap();
+    for retired in ["plaza", "certificado_medico", "licencia_maternidad"] {
+        assert!(!schema.iter().any(|c| c.key == retired));
+    }
+    assert!(
+        schema.iter().any(|c| c.key == "extra_prueba"),
+        "personalizada intacta"
+    );
+    assert!(schema.iter().any(|c| c.key == "sexo"));
+
+    let catalogs = get_catalogs(&conn).unwrap();
+    assert!(!catalogs
+        .iter()
+        .any(|c| c.catalog_key == "vinculos" && c.label == "Plantilla"));
+    assert!(catalogs
+        .iter()
+        .any(|c| c.catalog_key == "vinculos" && c.label == "Cert. médico"));
+    assert!(catalogs
+        .iter()
+        .any(|c| c.catalog_key == "vinculos" && c.label == "Lic. maternidad"));
+
+    let mut fk_stmt = conn.prepare("PRAGMA foreign_key_check").unwrap();
+    assert!(fk_stmt.query_map([], |_| Ok(())).unwrap().next().is_none());
+    drop(fk_stmt);
+    drop(conn);
+    let _ = fs::remove_dir_all(&tmp_dir);
+}
+
+#[test]
+fn test_default_schema_exact_33_columns_with_sexo() {
+    let conn = Connection::open_in_memory().unwrap();
+    run_migrations(&conn).unwrap();
+    let schema = get_schema(&conn).unwrap();
+    let got: Vec<(&str, &str, i64, bool)> = schema
+        .iter()
+        .map(|c| (c.key.as_str(), c.label.as_str(), c.sort_order, c.visible))
+        .collect();
+    let expected: Vec<(&str, &str, i64, bool)> = vec![
+        ("id_tarjeta", "ID", 5, true),
+        ("nombre", "Nombre y apellidos", 10, true),
+        ("categoria", "Categoría", 15, true),
+        ("grupo", "Grupo Salarial", 20, true),
+        ("ci", "CI", 25, true),
+        ("sexo", "Sexo", 27, true),
+        ("cargo", "Cargo actual", 30, true),
+        ("estamento", "Área", 35, true),
+        ("es_cuadro", "Cuadro", 40, false),
+        ("vac_acumuladas", "Vac. Acumuladas", 43, true),
+        ("vinculo", "Situación laboral", 45, true),
+        ("sal_escala", "Sal. Escala", 55, true),
+        ("antig_anios", "Antig. años", 60, true),
+        ("antiguedad", "Antigüedad", 65, true),
+        ("antig_1", "Cond. esp. 1", 70, false),
+        ("antig_2", "Cond. esp. 2", 75, false),
+        ("antig_3", "Cond. esp. GB", 80, false),
+        ("antig_4", "Cond. esp. 3", 85, false),
+        ("cond_laborables", "Cond. Lab", 90, true),
+        ("cond_especiales", "Cond. Esp", 95, true),
+        ("sium", "SIUM", 100, false),
+        ("maestria", "Maestría", 105, true),
+        ("cat_docente", "Cat. Docente A", 110, true),
+        ("cat_docente_b", "Cat. Docente B", 115, false),
+        ("cat_docente_c", "Cat. Docente C", 120, false),
+        ("prov_r", "Provisional R", 125, false),
+        ("prov_s", "Provisional S", 130, false),
+        ("as_doc", "A.S. DOC", 135, false),
+        ("pac_hosp", "Pac. Hosp.", 140, true),
+        ("c_espc", "C. ESPC", 145, false),
+        ("ptes_hosp_x", "Cond. esp. P. Hosp.", 150, false),
+        ("guayabo", "Guayabo", 155, true),
+        ("total_calculado", "Total a cobrar", 165, true),
+    ];
+    assert_eq!(got, expected);
+    let sexo = schema.iter().find(|c| c.key == "sexo").unwrap();
+    assert!(sexo.exportable);
+    assert_eq!(sexo.editable_by_role, "none");
+    assert!(!sexo.sums_to_total);
+
+    let catalogs = get_catalogs(&conn).unwrap();
+    assert!(!catalogs
+        .iter()
+        .any(|c| c.catalog_key == "vinculos" && c.label == "Plantilla"));
+}
+
+#[test]
+fn test_empty_vinculo_custom_columns_sum_and_persist_and_sexo_export() {
+    use calamine::{open_workbook, Reader, Xlsx};
+
+    let tmp_dir = std::env::temp_dir().join(format!("rh_v13b_{}", Uuid::new_v4()));
+    fs::create_dir_all(&tmp_dir).unwrap();
+    let db_path = tmp_dir.join("b.sqlite");
+    let mut conn = open_database(&db_path).unwrap();
+    let admin = bootstrap_admin(&mut conn, "adm_v13b", "Admin V13B", "ClaveSegura2025")
+        .unwrap()
+        .session
+        .user;
+    let m = create_empty_month(&conn, &admin, "2026-02", "Febrero 2026").unwrap();
+
+    let custom = |key: &str, label: &str, ty: FieldType, sums: bool, ord: i64| SchemaColumn {
+        key: key.into(),
+        label: label.into(),
+        field_type: ty,
+        note: String::new(),
+        sort_order: ord,
+        visible: true,
+        sums_to_total: sums,
+        excel_col: None,
+        required: false,
+        unique_in_month: false,
+        default_value: None,
+        catalog_key: None,
+        formula: None,
+        format: None,
+        width: 120,
+        editable_by_role: "admin".into(),
+        exportable: true,
+        locked_base: false,
+    };
+    save_schema_column(
+        &mut conn,
+        &admin,
+        custom("bono_extra", "Bono extra", FieldType::Money, true, 160),
+    )
+    .unwrap();
+    save_schema_column(
+        &mut conn,
+        &admin,
+        custom("conteo", "Conteo", FieldType::Integer, false, 161),
+    )
+    .unwrap();
+    save_schema_column(
+        &mut conn,
+        &admin,
+        custom("nota_corta", "Nota corta", FieldType::Text, false, 162),
+    )
+    .unwrap();
+    save_schema_column(
+        &mut conn,
+        &admin,
+        custom("marca", "Marca", FieldType::Boolean, false, 163),
+    )
+    .unwrap();
+
+    // Rechazos: columnas retiradas, Sexo duplicado y suma en tipo no dinero.
+    for bad in [
+        custom("plaza", "Plaza", FieldType::Text, false, 170),
+        custom(
+            "certificado_medico",
+            "Cert. médico",
+            FieldType::Boolean,
+            false,
+            171,
+        ),
+        custom(
+            "licencia_maternidad",
+            "Lic. maternidad",
+            FieldType::Boolean,
+            false,
+            172,
+        ),
+        custom("sexo_2", "Sexo", FieldType::Text, false, 173),
+        custom("conteo_suma", "Conteo suma", FieldType::Integer, true, 174),
+    ] {
+        assert!(
+            save_schema_column(&mut conn, &admin, bad).is_err(),
+            "debió rechazar la columna"
+        );
+    }
+
+    // Situación vacía válida; dígito 10 del CI impar -> F.
+    let mut w = sample_worker("", &m.month_id, "00120545678", "Plantilla", "");
+    w.fields
+        .insert("bono_extra".into(), serde_json::json!(12_345));
+    w.fields.insert("conteo".into(), serde_json::json!(7));
+    w.fields
+        .insert("nota_corta".into(), serde_json::json!("turno noche"));
+    w.fields.insert("marca".into(), serde_json::json!(true));
+    let saved = save_worker(&mut conn, &admin, w).unwrap();
+    assert_eq!(saved.vinculo, "");
+    assert_eq!(saved.fields.get("sexo").and_then(|v| v.as_str()), Some("F"));
+    // sal_escala 450000 + sium 35000 + bono_extra 12345
+    assert_eq!(saved.calculated_total_cents.0, 497_345);
+    assert_eq!(saved.fields.get("conteo").and_then(|v| v.as_i64()), Some(7));
+    assert_eq!(
+        saved.fields.get("nota_corta").and_then(|v| v.as_str()),
+        Some("turno noche")
+    );
+    assert_eq!(
+        saved.fields.get("marca").and_then(|v| v.as_bool()),
+        Some(true)
+    );
+
+    // Dinero en worker_amounts; el resto en fields_json; sexo no se guarda.
+    let bono: i64 = conn
+        .query_row(
+            "SELECT amount_cents FROM worker_amounts WHERE worker_id = ?1 AND column_key = 'bono_extra'",
+            params![saved.id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(bono, 12_345);
+    let fields_json: String = conn
+        .query_row(
+            "SELECT fields_json FROM workers WHERE id = ?1",
+            params![saved.id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(fields_json.contains("conteo"));
+    assert!(!fields_json.contains("bono_extra"));
+    assert!(!fields_json.contains("\"sexo\""));
+
+    // Dígito 10 par -> M.
+    let w2 = sample_worker("", &m.month_id, "00120545688", "Plantilla", "Cert. médico");
+    let saved2 = save_worker(&mut conn, &admin, w2).unwrap();
+    assert_eq!(
+        saved2.fields.get("sexo").and_then(|v| v.as_str()),
+        Some("M")
+    );
+
+    // Sexo sale en la exportación Excel con su encabezado y valor derivado,
+    // y el formato N/K/S elegido por columna llega al archivo.
+    let xlsx_path = tmp_dir.join("febrero.xlsx");
+    let mut column_formats = std::collections::BTreeMap::new();
+    column_formats.insert(
+        "nombre".to_string(),
+        crate::models::ColumnTextFormat {
+            bold: true,
+            italic: true,
+            underline: true,
+        },
+    );
+    export_workbook_from_db(
+        &conn,
+        &admin,
+        &xlsx_path,
+        ExportScope::SingleMonth {
+            month_id: m.month_id.clone(),
+        },
+        &column_formats,
+    )
+    .unwrap();
+    {
+        use std::io::Read;
+        let file = fs::File::open(&xlsx_path).unwrap();
+        let mut zip = zip::ZipArchive::new(file).unwrap();
+        let mut styles = String::new();
+        zip.by_name("xl/styles.xml")
+            .unwrap()
+            .read_to_string(&mut styles)
+            .unwrap();
+        assert!(styles.contains("<b/>"), "negrita en estilos Excel");
+        assert!(styles.contains("<i/>"), "cursiva en estilos Excel");
+        assert!(styles.contains("<u/>"), "subrayado en estilos Excel");
+    }
+    let mut wb: Xlsx<_> = open_workbook(&xlsx_path).unwrap();
+    let sheet_name = wb.sheet_names()[0].clone();
+    let range = wb.worksheet_range(&sheet_name).unwrap();
+    let cells: Vec<String> = range.cells().map(|(_, _, c)| c.to_string()).collect();
+    assert!(
+        cells.iter().any(|c| c == "Sexo"),
+        "encabezado Sexo en Excel"
+    );
+    assert!(cells.iter().any(|c| c == "F"), "valor F derivado en Excel");
+    assert!(cells.iter().any(|c| c == "M"), "valor M derivado en Excel");
+    assert!(!cells.iter().any(|c| c == "Plaza"), "sin columna Plaza");
+
+    drop(conn);
+    let _ = fs::remove_dir_all(&tmp_dir);
+}
+
+#[test]
+fn test_pdf_landscape_mediabox_842x595() {
+    use crate::pdf::{build_report_pdf, PdfOrientation};
+    let lines = vec![
+        "TH| Nombre | Sexo".to_string(),
+        "Ana Ficticia | F".to_string(),
+    ];
+    let portrait = String::from_utf8(build_report_pdf(
+        "Institución Ficticia",
+        "Informe",
+        "Vertical",
+        &lines,
+        PdfOrientation::Portrait,
+    ))
+    .unwrap();
+    assert!(portrait.contains("/MediaBox [0 0 595 842]"));
+    let landscape = String::from_utf8(build_report_pdf(
+        "Institución Ficticia",
+        "Informe",
+        "Horizontal",
+        &lines,
+        PdfOrientation::from_frontend(Some("horizontal")),
+    ))
+    .unwrap();
+    assert!(landscape.contains("/MediaBox [0 0 842 595]"));
+    assert_eq!(
+        PdfOrientation::from_frontend(Some("vertical")),
+        PdfOrientation::Portrait
+    );
+    assert_eq!(
+        PdfOrientation::from_frontend(None),
+        PdfOrientation::Portrait
     );
 }

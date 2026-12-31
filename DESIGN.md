@@ -35,7 +35,7 @@ materials:
   cristal-marcado: { ventana: "Acrílico", desenfoque: 24px, saturacion: "140%" }
   desenfocado: { ventana: "Blur", desenfoque: 34px, saturacion: "140%" }
   solido: { ventana: "ninguno", desenfoque: 0px, saturacion: "100%" }
-  intensidad: "0-100, defecto 60. Superficies opacidad 100% menos intensidad por 42%. Fondo opacidad 100% menos intensidad por 38%. Barra lateral alfa 1 menos intensidad por 0.45; barra superior alfa lateral menos 0.06, minimo 0.35."
+  intensidad: "0-100, defecto 60. Superficie opacidad 1 menos intensidad por 0.82 (1.00 a 0.18); desenfoque segun material e intensidad (suave 10-28px, marcado 16-44px, desenfocado 24-64px). Sin interruptor de fondo solido: es la opcion Solido del material."
 components:
   boton-principal: { uso: "una sola acción principal por pantalla o diálogo", alto: 32px, radio: 4px, texto: "verbo claro, frase normal, sin punto final" }
   boton-secundario: { uso: "acciones repetidas o de apoyo (Descargar PDF, Vista previa)", alto: 32px, radio: 4px }
@@ -52,12 +52,12 @@ App Windows de RR. HH. de salud para personal no técnico. Componentes reales Fl
 
 ## Materiales: dónde se aplican
 
-- **Ventana**: Mica (cristal suave), Acrílico (cristal marcado) o Blur (desenfocado) vía Tauri en Windows 11; respaldo sólido en Windows 10.
+- **Ventana**: Mica (cristal suave), Acrílico (cristal marcado) o Mica translúcido (desenfocado) directo con DWM comprobando el resultado, como LanEco; si Windows tiene las transparencias desactivadas o no admite el material, fondo sólido con aviso llano.
 - **Fondo de la app**: deja ver el material de la ventana según la intensidad.
 - **Barra lateral y barra superior**: translúcidas con desenfoque según intensidad; opacas en sólido.
 - **Tarjetas, menús, desplegables, popovers y diálogos**: acrílicos con el desenfoque del material elegido. La clase de material va en `<html>` porque Fluent renderiza menús y diálogos en portales fuera del contenedor.
 - **Tablas**: siempre opacas y legibles; el cristal nunca transparenta datos.
-- **Reducir transparencias** del sistema o material Sólido: todo fondo sólido.
+- **Reducir transparencias** del sistema o material Sólido: todo fondo sólido, con aviso. No hay interruptor aparte de fondo sólido.
 
 ## Qué hacer
 

@@ -142,7 +142,14 @@ pub fn compute_work_history_summary_as_of(
 /// - Personal propio de salud: 1000/1400/1800/2200/2600/3000 CUP a 5/10/15/20/25/30 años
 ///   y +400 CUP cada 2 años adicionales desde 30.
 pub fn compute_res17_antiguedad_cents(w: &WorkerRecord, completed_years: u32) -> i64 {
-    if !w.plaza_ocupada || !w.vinculo.trim().eq_ignore_ascii_case("plantilla") {
+    // Personal propio: situación vacía (antes «Plantilla») o en Cert. médico /
+    // Lic. maternidad. Pluriempleo/contrato/misión/prestaciones no bonifican.
+    let vin = w.vinculo.trim().to_lowercase();
+    let propio = vin.is_empty()
+        || vin == "plantilla"
+        || vin.starts_with("cert")
+        || vin.contains("maternidad");
+    if !w.plaza_ocupada || !propio {
         return 0;
     }
     let cat = w.categoria.trim().to_ascii_lowercase();
@@ -254,22 +261,18 @@ pub fn audit_month_workers_with_history(
 /// - Total calculado no cuadra contra columna Z de Excel
 /// - Plaza ocupada sin CI (`missing_ci`) o CI inválido (`invalid_ci`); las vacantes con CI vacío son válidas
 /// - Grupo escala normalizado (`X1` / `x`)
-/// - Duplicado exacto de `(CI, plaza, área)` en el mismo mes (con CI no vacío)
+/// - Duplicado exacto de `(CI, área)` en el mismo mes (con CI no vacío); otra área es pluriempleo válido
 /// - Duplicado de `id_tarjeta` en el mismo mes
 pub fn audit_month_workers(month_id: &str, workers: &[WorkerRecord]) -> Vec<AuditItem> {
     let mut items = Vec::new();
-    let mut slot_counts: HashMap<(String, String, String), usize> = HashMap::new();
+    let mut slot_counts: HashMap<(String, String), usize> = HashMap::new();
     let mut card_counts: HashMap<i64, usize> = HashMap::new();
     let now = Utc::now().to_rfc3339();
 
     for w in workers {
         let trimmed_ci = w.ci.trim();
         if !trimmed_ci.is_empty() {
-            let key = (
-                trimmed_ci.to_string(),
-                w.plaza.trim().to_string(),
-                w.estamento.trim().to_string(),
-            );
+            let key = (trimmed_ci.to_string(), w.estamento.trim().to_string());
             *slot_counts.entry(key).or_insert(0) += 1;
         }
         if let Some(cid) = w.id_tarjeta {
@@ -358,7 +361,7 @@ pub fn audit_month_workers(month_id: &str, workers: &[WorkerRecord]) -> Vec<Audi
         }
     }
 
-    for ((ci, plaza, area), count) in slot_counts {
+    for ((ci, area), count) in slot_counts {
         if count > 1 && !ci.is_empty() {
             let area_lbl = if area.is_empty() {
                 "Sin área"
@@ -369,15 +372,13 @@ pub fn audit_month_workers(month_id: &str, workers: &[WorkerRecord]) -> Vec<Audi
                 id: Uuid::new_v4().to_string(),
                 month_id: month_id.to_string(),
                 worker_id: None,
-                worker_name: format!(
-                    "{count} registros comparten CI, plaza ({plaza}) y área ({area_lbl})"
-                ),
+                worker_name: format!("{count} registros comparten CI y área ({area_lbl})"),
                 ci: ci.clone(),
                 kind: "duplicate_ci".to_string(),
                 severity: AuditSeverity::Error,
                 message: format!(
-                    "El CI '{ci}' aparece duplicado {count} veces en la misma plaza '{plaza}' \
-                     del área '{area_lbl}'."
+                    "El CI '{ci}' aparece duplicado {count} veces en la misma área '{area_lbl}'. \
+                     La misma persona solo puede repetirse en otra área."
                 ),
                 field_key: Some("ci".to_string()),
                 current_value: ci,

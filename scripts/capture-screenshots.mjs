@@ -258,11 +258,25 @@ async function captureTheme(browser, theme, results) {
     const editBtn = page.getByRole('button', { name: 'Editar', exact: true }).first();
     if ((await editBtn.count()) > 0) {
       await editBtn.click();
-      await page.getByText('Persona y plaza').first().waitFor();
+      await page.getByText('1 · Persona').first().waitFor();
       await page.waitForTimeout(400);
       await saveShot(page, theme.folder, '04c-editar-trabajador.png', results);
       await dismissOpenDialogs(page);
     }
+
+    // 4d. Columnas y alineación con formato N/K/S
+    await page.getByRole('button', { name: 'Configuración de tabla' }).first().click();
+    await page.getByText('Columnas y alineación', { exact: true }).waitFor();
+    await page.waitForTimeout(350);
+    await saveShot(page, theme.folder, '04d-columnas-formato.png', results);
+    await page.evaluate(() => {
+      const dialog = document.querySelector('[role="dialog"]');
+      const scroller = dialog?.querySelector('[class*="DialogContent"]') ?? dialog;
+      if (scroller) scroller.scrollTop = scroller.scrollHeight;
+    });
+    await page.waitForTimeout(350);
+    await saveShot(page, theme.folder, '04e-columnas-nks.png', results);
+    await dismissOpenDialogs(page);
 
     // 5. Nómina (vista plana sin agrupar)
     const groupDropdown = page.getByRole('combobox', { name: 'Agrupar por' });
@@ -326,6 +340,11 @@ async function captureTheme(browser, theme, results) {
     await page.getByText('Nombre y apellidos').first().waitFor();
     await page.waitForTimeout(400);
     await saveShot(page, theme.folder, '09d-esquema-fijo.png', results);
+    await page.getByRole('button', { name: 'Agregar columna', exact: true }).click();
+    await page.getByRole('dialog').waitFor();
+    await page.waitForTimeout(300);
+    await saveShot(page, theme.folder, '09e-agregar-columna.png', results);
+    await dismissOpenDialogs(page);
 
     // 10. Ajustes
     await page.getByRole('button', { name: 'Ajustes', exact: true }).click();

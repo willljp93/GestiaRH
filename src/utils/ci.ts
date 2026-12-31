@@ -30,3 +30,17 @@ export function sexFromCi(ci: string): 'Masculino' | 'Femenino' | null {
   if (!/^\d{11}$/.test(ci ?? '')) return null;
   return Number(ci[9]) % 2 === 0 ? 'Masculino' : 'Femenino';
 }
+
+/** Sexo abreviado para fields.sexo: 'F' / 'M' / '' si el carné no alcanza. */
+export function sexCodeFromCi(ci: string): 'F' | 'M' | '' {
+  const sexo = sexFromCi(ci);
+  return sexo === 'Femenino' ? 'F' : sexo === 'Masculino' ? 'M' : '';
+}
+
+/** Nombre completo desde el código guardado en fields.sexo. */
+export function sexNameFromCode(code: unknown): 'Femenino' | 'Masculino' | null {
+  const clean = String(code ?? '').trim().toUpperCase();
+  if (clean === 'F' || clean === 'FEMENINO') return 'Femenino';
+  if (clean === 'M' || clean === 'MASCULINO') return 'Masculino';
+  return null;
+}

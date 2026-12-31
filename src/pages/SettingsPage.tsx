@@ -154,8 +154,6 @@ export function SettingsPage({ onOpenPasswordDialog }: SettingsPageProps) {
     setThemeMode,
     accentPreset,
     setAccentPreset,
-    reduceTransparency,
-    setReduceTransparency,
     windowMaterial,
     setWindowMaterial,
     materialIntensity,
@@ -186,6 +184,10 @@ export function SettingsPage({ onOpenPasswordDialog }: SettingsPageProps) {
     if (sysSettings) setSysDraft(sysSettings);
   }, [sysSettings]);
 
+  const systemReducedTransparency =
+    typeof window !== 'undefined' && window.matchMedia
+      ? window.matchMedia('(prefers-reduced-transparency: reduce)').matches
+      : false;
   const accentHex = resolveAccentSwatch(accentPreset);
   const tableStyle = tableStyleRaw ?? DEFAULT_TABLE_STYLE;
 
@@ -371,15 +373,10 @@ export function SettingsPage({ onOpenPasswordDialog }: SettingsPageProps) {
               label="Filas alternadas"
               onChange={(_, d) => setZebraRows(d.checked)}
             />
-            <Switch
-              checked={reduceTransparency}
-              label="Fondo sólido (sin transparencias)"
-              onChange={(_, d) => setReduceTransparency(d.checked)}
-            />
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '12px', alignItems: 'center' }}>
             <Field label="Material del fondo y los menús">
-              <Dropdown size="small" disabled={reduceTransparency}
+              <Dropdown size="small" disabled={systemReducedTransparency} aria-label="Material del fondo y los menús"
                 value={{ mica: 'Cristal suave (recomendado)', acrilico: 'Cristal marcado', desenfoque: 'Desenfocado', solido: 'Sólido' }[windowMaterial ?? 'mica']}
                 selectedOptions={[windowMaterial ?? 'mica']}
                 onOptionSelect={(_, d) => d.optionValue && setWindowMaterial(d.optionValue as WindowMaterial)}>
@@ -390,13 +387,15 @@ export function SettingsPage({ onOpenPasswordDialog }: SettingsPageProps) {
               </Dropdown>
             </Field>
             <Field label={`Intensidad del cristal (${materialIntensity ?? 60}%)`}>
-              <Slider size="small" min={0} max={100} step={5} disabled={reduceTransparency || windowMaterial === 'solido'}
+              <Slider size="small" min={0} max={100} step={1} disabled={systemReducedTransparency || windowMaterial === 'solido'}
                 aria-label="Intensidad del cristal" value={materialIntensity ?? 60}
                 onChange={(_, d) => setMaterialIntensity(d.value)} />
             </Field>
           </div>
           <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
-            El cristal se aplica al fondo, la barra lateral y los menús desplegables. Las tablas quedan siempre legibles. Si el equipo no lo admite, se usa fondo sólido solo.
+            {systemReducedTransparency
+              ? 'Windows tiene activado «reducir transparencias», así que se usa fondo sólido aunque elija cristal aquí. Para ver el cristal, desactive esa opción en Windows.'
+              : 'El cristal se aplica al fondo, la barra lateral, la barra superior y los menús desplegables. Con intensidad baja casi no se nota; con intensidad alta se ve muy transparente. Si Windows tiene las transparencias desactivadas, se usa fondo sólido y se le avisa.'}
           </Text>
 
           <Divider />

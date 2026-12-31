@@ -163,6 +163,38 @@ function fieldTypeLabel(value: string): string {
   return FIELD_TYPES.find((t) => t.value === value)?.label ?? 'Texto';
 }
 
+/** Tipos que se pueden crear desde «Agregar columna» (nombre llano -> tipo). */
+const NEW_COLUMN_TYPES: Array<{ value: FieldType; label: string; hint: string }> = [
+  { value: 'money', label: 'Importe (dinero)', hint: 'Se escribe en pesos y puede sumar al Total a cobrar.' },
+  { value: 'integer', label: 'Número entero', hint: 'Solo números sin decimales, como días o cantidades.' },
+  { value: 'text', label: 'Texto', hint: 'Texto libre corto.' },
+  { value: 'boolean', label: 'Sí / No', hint: 'Una marca de sí o no.' },
+];
+
+/** Clave interna segura y única a partir del nombre visible. */
+function makeSchemaKey(label: string, existing: SchemaColumn[]): string {
+  const base =
+    label
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '_')
+      .replace(/^_+|_+$/g, '')
+      .slice(0, 40) || 'columna';
+  const taken = new Set(existing.map((c) => c.key));
+  const reserved = new Set([
+    'id', 'month_id', 'row_order', 'id_tarjeta', 'nombre', 'categoria', 'grupo', 'ci',
+    'cargo', 'estamento', 'vinculo', 'plaza_ocupada', 'en_mision', 'es_cuadro',
+    'total_calculado', 'plaza', 'certificado_medico', 'licencia_maternidad',
+  ]);
+  let key = /^[a-z]/.test(base) ? base : `col_${base}`;
+  if (!taken.has(key) && !reserved.has(key)) return key;
+  for (let i = 2; ; i += 1) {
+    const candidate = `${key}_${i}`;
+    if (!taken.has(candidate) && !reserved.has(candidate)) return candidate;
+  }
+}
+
 /** Solo ID, Nombre y CI tienen candado; el resto se edita y se elimina. */
 const LOCKED_SCHEMA_KEYS = new Set(['id_tarjeta', 'nombre', 'ci']);
 function isSchemaLocked(col: Pick<SchemaColumn, 'key'>): boolean {
@@ -226,6 +258,11 @@ export function AdminPage() {
 
   // --- Esquema ---
   const [schemaModal, setSchemaModal] = useState<SchemaColumn | null>(null);
+  const [newColumnOpen, setNewColumnOpen] = useState(false);
+  const [newColumnLabel, setNewColumnLabel] = useState('');
+  const [newColumnType, setNewColumnType] = useState<FieldType>('money');
+  const [newColumnSums, setNewColumnSums] = useState(true);
+  const [creatingColumn, setCreatingColumn] = useState(false);
   const [deleteSchemaTarget, setDeleteSchemaTarget] = useState<SchemaColumn | null>(null);
   const [deletingSchema, setDeletingSchema] = useState(false);
 
@@ -331,7 +368,11 @@ export function AdminPage() {
       return list.sort((a, b) => a.groupNum - b.groupNum || a.code.localeCompare(b.code, 'es'));
     }
 
-    const baseRows = catalogs.filter((c) => c.catalogKey === catFilter);
+    const baseRows = catalogs.filter(
+      (c) =>
+        c.catalogKey === catFilter &&
+        !(c.catalogKey === 'vinculos' && c.label.trim().toLowerCase() === 'plantilla')
+    );
     const deduped =
       catFilter === 'categorias'
         ? (() => {
@@ -503,6 +544,7 @@ export function AdminPage() {
   const schemaRows = useMemo(
     () =>
       [...schema]
+        .filter((c) => !['plaza', 'certificado_medico', 'licencia_maternidad'].includes(c.key))
         .sort((a, b) => a.sortOrder - b.sortOrder)
         .map((c) => ({ ...c, id: c.key })),
     [schema]
@@ -696,6 +738,72 @@ export function AdminPage() {
       });
     } finally {
       setRecalcBusy(false);
+    }
+  };
+
+  const handleCreateColumn = async () => {
+    const label = newColumnLabel.trim();
+    if (!label || creatingColumn) return;
+    if (schema.some((c) => c.label.trim().toLowerCase() === label.toLowerCase())) {
+      pushBanner({
+        intent: 'warning',
+        title: 'Ya existe una columna con ese nombre',
+        body: `«${label}» ya está en el esquema. Póngale otro nombre para no confundirlas.`,
+      });
+      return;
+    }
+    const totalCol = schema.find((c) => c.key === 'total_calculado');
+    const maxOrder = schema.reduce((acc, c) => Math.max(acc, c.sortOrder), 0);
+    // Justo antes de Total a cobrar si hay hueco; si no, al final útil.
+    const beforeTotal = schema
+      .filter((c) => totalCol && c.sortOrder < totalCol.sortOrder)
+      .reduce((acc, c) => Math.max(acc, c.sortOrder), 0);
+    const sortOrder =
+      totalCol && totalCol.sortOrder - beforeTotal > 1
+        ? Math.floor((beforeTotal + totalCol.sortOrder) / 2)
+        : maxOrder + 5;
+    const column: SchemaColumn = {
+      key: makeSchemaKey(label, schema),
+      label,
+      fieldType: newColumnType,
+      note: 'Columna agregada desde Administración',
+      sortOrder,
+      visible: true,
+      sumsToTotal: newColumnType === 'money' && newColumnSums,
+      excelCol: null,
+      required: false,
+      uniqueInMonth: false,
+      defaultValue: newColumnType === 'boolean' ? 'No' : newColumnType === 'text' ? '' : '0',
+      catalogKey: null,
+      formula: null,
+      format: newColumnType === 'money' ? 'CUP' : newColumnType === 'integer' ? '0' : null,
+      width: newColumnType === 'text' ? 150 : 112,
+      editableByRole: 'admin',
+      exportable: true,
+      lockedBase: false,
+    };
+    setCreatingColumn(true);
+    try {
+      await saveSchema.mutateAsync(column);
+      qc.invalidateQueries({ queryKey: ['workers'] });
+      qc.invalidateQueries({ queryKey: ['dashboard-summary'] });
+      setNewColumnOpen(false);
+      setNewColumnLabel('');
+      pushBanner({
+        intent: 'success',
+        title: 'Columna agregada',
+        body: `«${label}» ya sale en la plantilla, en el formulario del trabajador y al exportar a Excel.${
+          column.sumsToTotal ? ' Su importe suma al Total a cobrar.' : ''
+        }`,
+      });
+    } catch (err) {
+      pushBanner({
+        intent: 'error',
+        title: 'No se pudo agregar la columna',
+        body: err instanceof Error ? err.message : 'Inténtelo de nuevo.',
+      });
+    } finally {
+      setCreatingColumn(false);
     }
   };
 
@@ -1010,11 +1118,27 @@ export function AdminPage() {
       {/* --- ESQUEMA FIJO --- */}
       {currentSection === 'esquema' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', flex: 1, minHeight: 0, width: '100%' }}>
-          <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
-            Solo ID, Nombre y CI tienen candado: no se pueden eliminar ni cambiar su tipo, pero su
-            etiqueta y su nota sí se pueden cambiar. Todas las demás columnas se pueden editar
-            completas y también eliminar.
-          </Text>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', flexWrap: 'wrap' }}>
+            <Text size={200} style={{ color: tokens.colorNeutralForeground3, flex: '1 1 320px' }}>
+              Solo ID, Nombre y CI tienen candado: no se pueden eliminar ni cambiar su tipo, pero su
+              etiqueta y su nota sí se pueden cambiar. Todas las demás columnas se pueden editar
+              completas y también eliminar.
+            </Text>
+            <Button
+              appearance="primary"
+              size="small"
+              icon={<AddRegular />}
+              style={{ height: '24px', minHeight: '24px', flexShrink: 0 }}
+              onClick={() => {
+                setNewColumnLabel('');
+                setNewColumnType('money');
+                setNewColumnSums(true);
+                setNewColumnOpen(true);
+              }}
+            >
+              Agregar columna
+            </Button>
+          </div>
           <DataTable
             tableId="admin-esquema"
             rows={schemaRows}
@@ -1610,6 +1734,71 @@ export function AdminPage() {
         </DialogSurface>
       </Dialog>
 
+      {/* Diálogo para agregar una columna nueva al esquema */}
+      <Dialog open={newColumnOpen} onOpenChange={(_, d) => !d.open && !creatingColumn && setNewColumnOpen(false)}>
+        <DialogSurface style={{ maxWidth: '440px' }}>
+          <DialogBody>
+            <DialogTitle>Agregar columna</DialogTitle>
+            <DialogContent style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+              <Field label="Nombre de la columna">
+                <Input
+                  value={newColumnLabel}
+                  placeholder="Ej. Guardias, Transporte, Observación…"
+                  aria-label="Nombre de la columna nueva"
+                  onChange={(_, d) => setNewColumnLabel(d.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') void handleCreateColumn();
+                  }}
+                />
+              </Field>
+              <Field label="Tipo de dato">
+                <Dropdown
+                  aria-label="Tipo de dato de la columna nueva"
+                  value={NEW_COLUMN_TYPES.find((t) => t.value === newColumnType)?.label ?? 'Importe (dinero)'}
+                  selectedOptions={[newColumnType]}
+                  onOptionSelect={(_, d) => {
+                    if (!d.optionValue) return;
+                    const next = d.optionValue as FieldType;
+                    setNewColumnType(next);
+                    if (next !== 'money') setNewColumnSums(false);
+                    else setNewColumnSums(true);
+                  }}
+                >
+                  {NEW_COLUMN_TYPES.map((t) => (
+                    <Option key={t.value} value={t.value} text={t.label}>
+                      {t.label}
+                    </Option>
+                  ))}
+                </Dropdown>
+              </Field>
+              <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
+                {NEW_COLUMN_TYPES.find((t) => t.value === newColumnType)?.hint} La columna nueva
+                sale visible en la plantilla, en el formulario del trabajador y al exportar a Excel.
+              </Text>
+              {newColumnType === 'money' && (
+                <Switch
+                  checked={newColumnSums}
+                  label="Sumar al Total a cobrar"
+                  onChange={(_, d) => setNewColumnSums(d.checked)}
+                />
+              )}
+            </DialogContent>
+            <DialogActions>
+              <Button appearance="secondary" disabled={creatingColumn} onClick={() => setNewColumnOpen(false)}>
+                Cancelar
+              </Button>
+              <Button
+                appearance="primary"
+                disabled={creatingColumn || !newColumnLabel.trim()}
+                onClick={() => void handleCreateColumn()}
+              >
+                {creatingColumn ? 'Agregando…' : 'Agregar columna'}
+              </Button>
+            </DialogActions>
+          </DialogBody>
+        </DialogSurface>
+      </Dialog>
+
       {/* Modal edición columna de esquema */}
       <Dialog open={Boolean(schemaModal)} onOpenChange={(_, d) => !d.open && setSchemaModal(null)}>
         <DialogSurface style={{ maxWidth: '540px' }}>
@@ -1664,8 +1853,9 @@ export function AdminPage() {
                   onChange={(_, d) => setSchemaModal({ ...schemaModal, visible: d.checked })}
                 />
                 <Switch
-                  checked={schemaModal.sumsToTotal}
-                  label="Suma al total"
+                  checked={schemaModal.fieldType === 'money' && schemaModal.sumsToTotal}
+                  disabled={schemaModal.fieldType !== 'money'}
+                  label="Suma al total (solo importes)"
                   onChange={(_, d) => setSchemaModal({ ...schemaModal, sumsToTotal: d.checked })}
                 />
                 <Switch

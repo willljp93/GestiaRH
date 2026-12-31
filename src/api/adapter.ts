@@ -71,12 +71,13 @@ import type {
 } from './types';
 import { downloadRealXlsxWorkbook } from '../utils/xlsxWriter';
 import { formatPeriodLabel, isValidCi11 } from '../utils/format';
+import { sexCodeFromCi } from '../utils/ci';
 import { useAppStore } from '../store/useAppStore';
 
 export const IS_TAURI_RUNTIME =
   typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 
-const STORAGE_KEY = 'gestiarh_preview_state_v5';
+const STORAGE_KEY = 'gestiarh_preview_state_v6';
 
 interface PreviewDatabase {
   users: UserAccount[];
@@ -187,12 +188,41 @@ function loadPreviewDb(): PreviewDatabase {
       return fresh;
     }
     const parsed = JSON.parse(raw) as Partial<PreviewDatabase>;
-    return {
-      ...createFreshPreviewDb(),
-      ...parsed,
-    };
+    const db = { ...createFreshPreviewDb(), ...parsed };
+    normalizePreviewDb(db);
+    return db;
   } catch {
     return createFreshPreviewDb();
+  }
+}
+
+/** CI #132: quita Plaza/Cert./Lic. de datos guardados y «Plantilla» de la
+ *  situación laboral (queda vacía); Sexo se deriva del carné si falta. */
+function normalizePreviewDb(db: PreviewDatabase): void {
+  const removed = new Set(['plaza', 'certificado_medico', 'licencia_maternidad']);
+  db.schema = (db.schema ?? []).filter((c) => !removed.has(c.key));
+  if (!db.schema.some((c) => c.key === 'sexo')) {
+    const sexo = DEFAULT_SCHEMA_COLUMNS.find((c) => c.key === 'sexo');
+    if (sexo) db.schema.push(structuredClone(sexo));
+  }
+  db.schema.sort((a, b) => a.sortOrder - b.sortOrder);
+  db.catalogs = (db.catalogs ?? []).filter(
+    (c) => !(c.catalogKey === 'vinculos' && c.label.trim().toLowerCase() === 'plantilla')
+  );
+  for (const rows of Object.values(db.workersByMonth ?? {})) {
+    for (const w of rows as Array<WorkerRecord & Record<string, unknown>>) {
+      delete w.plaza;
+      delete w.certificadoMedico;
+      delete w.licenciaMaternidad;
+      if (typeof w.vinculo === 'string' && w.vinculo.trim().toLowerCase() === 'plantilla') {
+        w.vinculo = '';
+      }
+      w.fields = w.fields ?? {};
+      delete w.fields.plaza;
+      delete w.fields.certificado_medico;
+      delete w.fields.licencia_maternidad;
+      if (!w.fields.sexo) w.fields.sexo = w.plazaOcupada ? sexCodeFromCi(w.ci ?? '') : '';
+    }
   }
 }
 
@@ -225,6 +255,16 @@ function createMockBackup(reason: string): BackupInfo {
   };
 }
 
+/** Cert./Lic. ya no son columnas: se derivan de la situación laboral. */
+export function isCertMedico(w: Pick<WorkerRecord, 'vinculo'>): boolean {
+  const v = (w.vinculo ?? '').trim().toLowerCase();
+  return v === 'cert. médico' || v === 'certificado médico' || v === 'certificado medico';
+}
+export function isLicMaternidad(w: Pick<WorkerRecord, 'vinculo'>): boolean {
+  const v = (w.vinculo ?? '').trim().toLowerCase();
+  return v === 'lic. maternidad' || v === 'licencia de maternidad';
+}
+
 function computePreviewMetric(widget: DashboardWidget, workers: WorkerRecord[]): number {
   const scoped =
     widget.filterKey && widget.filterValue !== undefined && widget.filterValue !== ''
@@ -237,12 +277,11 @@ function computePreviewMetric(widget: DashboardWidget, workers: WorkerRecord[]):
           if (fk === 'grupo') return w.grupo.toLowerCase() === want;
           if (fk === 'categoria') return w.categoria.toLowerCase() === want;
           if (fk === 'cargo') return w.cargo.toLowerCase() === want;
-          if (fk === 'plaza') return w.plaza.toLowerCase() === want;
           if (fk === 'plazaOcupada' || fk === 'plaza_ocupada') return w.plazaOcupada === wantBool;
           if (fk === 'esCuadro' || fk === 'es_cuadro') return w.esCuadro === wantBool;
           if (fk === 'enMision' || fk === 'en_mision') return (w.enMision || w.vinculo === 'Misión') === wantBool;
-          if (fk === 'certificado_medico' || fk === 'certificadoMedico') return w.certificadoMedico === wantBool;
-          if (fk === 'licencia_maternidad' || fk === 'licenciaMaternidad') return w.licenciaMaternidad === wantBool;
+          if (fk === 'certificado_medico' || fk === 'certificadoMedico') return isCertMedico(w) === wantBool;
+          if (fk === 'licencia_maternidad' || fk === 'licenciaMaternidad') return isLicMaternidad(w) === wantBool;
           return String(w.fields[fk] ?? '').toLowerCase() === want;
         })
       : workers;
@@ -294,11 +333,10 @@ function previewWorkerMatches(
   if (filter.vinculos && filter.vinculos.length > 0 && !filter.vinculos.includes(w.vinculo)) return false;
   if (filter.grupos && filter.grupos.length > 0 && !filter.grupos.includes(w.grupo)) return false;
   if ('categorias' in filter && filter.categorias && filter.categorias.length > 0 && !filter.categorias.includes(w.categoria)) return false;
-  if (filter.cargos && filter.cargos.length > 0 && !filter.cargos.includes(w.cargo)) return false;
-  if (filter.plazas && filter.plazas.length > 0 && !filter.plazas.includes(w.plaza)) return false;
-  const q = (filter.search ?? '').trim().toLowerCase();
+  if ('cargos' in filter && filter.cargos && filter.cargos.length > 0 && !filter.cargos.includes(w.cargo)) return false;
+  const q = ('search' in filter ? filter.search ?? '' : '').trim().toLowerCase();
   if (q) {
-    const base = `${w.idTarjeta ?? ''} ${w.nombre} ${w.ci} ${w.plaza} ${w.cargo} ${w.estamento} ${w.grupo} ${w.vinculo} ${w.categoria}`.toLowerCase();
+    const base = `${w.idTarjeta ?? ''} ${w.nombre} ${w.ci} ${w.cargo} ${w.estamento} ${w.grupo} ${w.vinculo} ${w.categoria}`.toLowerCase();
     if (base.includes(q)) return true;
     return Object.values(w.fields).some((val) => {
       if (val === null || val === undefined) return false;
@@ -322,9 +360,7 @@ function previewGroupKeyForWorker(w: WorkerRecord, groupBy: string): string {
           ? w.cargo
           : groupBy === 'vinculo'
             ? w.vinculo
-            : groupBy === 'plaza'
-              ? w.plaza
-              : w.estamento;
+            : w.estamento;
   return rawKey && rawKey.trim() ? rawKey : 'Sin clasificar';
 }
 
@@ -453,7 +489,7 @@ export function computePreviewRes17BonusCents(worker: WorkerRecord, years: numbe
   if (!worker.plazaOcupada) return 0;
   const vinc = worker.vinculo.trim().toLowerCase();
   const isPropio =
-    vinc === 'plantilla' ||
+    vinc === '' ||
     vinc === 'misión' ||
     vinc === 'mision' ||
     vinc.includes('prestación') ||
@@ -950,7 +986,6 @@ export const dataAdapter = {
           key === 'categoria' ||
           key === 'grupo' ||
           key === 'ci' ||
-          key === 'plaza' ||
           key === 'cargo' ||
           key === 'estamento' ||
           key === 'vinculo'
@@ -1017,20 +1052,19 @@ export const dataAdapter = {
       throw new Error('«Cuadro» ya no es un Área; seleccione un Área real y marque «Es Cuadro».');
     }
 
-    const cleanPlaza = (worker.plaza || (worker.vinculo === 'Pluriempleo' ? 'Pluriempleo' : 'Plantilla')).trim();
     const cleanArea = worker.estamento.trim().toLowerCase();
     const list = db.workersByMonth[worker.monthId] ?? [];
     if (cleanCi) {
+      // Duplicado = mismo carné en la misma área; en otra área es pluriempleo.
       const duplicate = list.find(
         (w) =>
           w.ci === cleanCi &&
-          w.plaza.trim().toLowerCase() === cleanPlaza.toLowerCase() &&
           w.estamento.trim().toLowerCase() === cleanArea &&
           w.id !== worker.id
       );
       if (duplicate) {
         throw new Error(
-          `Ya existe el CI ${cleanCi} en la plaza "${cleanPlaza}" del área "${worker.estamento}" (${duplicate.nombre}).`
+          `Ya existe el CI ${cleanCi} en el área "${worker.estamento}" (${duplicate.nombre}). Si es pluriempleo, regístrelo en la otra área.`
         );
       }
     }
@@ -1050,12 +1084,16 @@ export const dataAdapter = {
 
     const cleanFields = { ...worker.fields };
     delete cleanFields.g_elec;
+    delete cleanFields.plaza;
+    delete cleanFields.certificado_medico;
+    delete cleanFields.licencia_maternidad;
+    cleanFields.sexo = worker.plazaOcupada ? sexCodeFromCi(cleanCi) : '';
     const saved: WorkerRecord = {
       ...worker,
       ci: cleanCi,
       idTarjeta: nextCardId,
       nombre: worker.plazaOcupada ? worker.nombre.trim() : worker.nombre.trim() || 'Vacante',
-      plaza: cleanPlaza,
+      vinculo: worker.vinculo.trim().toLowerCase() === 'plantilla' ? '' : worker.vinculo.trim(),
       fields: cleanFields,
       id: worker.id || uid('w'),
       calculatedTotalCents: 0,
@@ -1171,7 +1209,7 @@ export const dataAdapter = {
         if (w.plazaOcupada && w.idTarjeta != null && w.idTarjeta > 0) {
           reservedIds.add(w.idTarjeta);
           if (w.ci.trim()) {
-            const key = `${w.ci.trim()}::${w.plaza.trim().toLowerCase()}`;
+            const key = `${w.ci.trim()}::${w.estamento.trim().toLowerCase()}`;
             if (!assigned.has(key)) assigned.set(key, w.idTarjeta);
           }
         }
@@ -1189,7 +1227,7 @@ export const dataAdapter = {
           w.idTarjeta = null;
           continue;
         }
-        const key = w.ci.trim() ? `${w.ci.trim()}::${w.plaza.trim().toLowerCase()}` : w.id;
+        const key = w.ci.trim() ? `${w.ci.trim()}::${w.estamento.trim().toLowerCase()}` : w.id;
         let cid = assigned.get(key);
         if (!cid) {
           while (reservedIds.has(seq)) seq++;
@@ -1369,7 +1407,21 @@ export const dataAdapter = {
     const db = loadPreviewDb();
     const idx = db.schema.findIndex((c) => c.key === col.key);
     if (idx >= 0) db.schema[idx] = col;
-    else db.schema.push(col);
+    else {
+      db.schema.push(col);
+      // Columna nueva: cada trabajador parte de su valor por defecto.
+      const initial =
+        col.fieldType === 'money' || col.fieldType === 'integer'
+          ? Number(col.defaultValue ?? 0) || 0
+          : col.fieldType === 'boolean'
+            ? /^(s[ií]|true|1)$/i.test(col.defaultValue ?? '')
+            : col.defaultValue ?? '';
+      for (const rows of Object.values(db.workersByMonth)) {
+        for (const w of rows) {
+          if (w.fields[col.key] === undefined) w.fields[col.key] = initial;
+        }
+      }
+    }
     for (const m of db.months) {
       if (!m.closed) {
         for (const w of db.workersByMonth[m.monthId] ?? []) {
@@ -1407,6 +1459,9 @@ export const dataAdapter = {
       return tauriInvoke<CatalogItem[]>('cmd_save_catalog_item', { item });
     }
     const db = loadPreviewDb();
+    if (item.catalogKey === 'vinculos' && item.label.trim().toLowerCase() === 'plantilla') {
+      throw new Error('«Plantilla» ya no es una situación laboral: todos los trabajadores forman parte de la plantilla y el campo puede quedar vacío.');
+    }
     if (item.catalogKey === 'estamentos' && item.label.trim().toLowerCase() === 'cuadros') {
       throw new Error('«Cuadros» ya no es un Área; se registra con el indicador Sí/No en cada trabajador.');
     }
@@ -1714,7 +1769,7 @@ export const dataAdapter = {
               ? worker.esCuadro
                 ? 'Cuadros'
                 : worker.estamento || 'Sin clasificar'
-              : String(worker[groupKey] || 'Sin clasificar');
+              : String(worker[groupKey] || (groupKey === 'vinculo' ? 'Sin situación' : 'Sin clasificar'));
           const arr = buckets.get(k) ?? [];
           arr.push(worker);
           buckets.set(k, arr);
@@ -1765,7 +1820,7 @@ export const dataAdapter = {
       baseTotalCents += w.calculatedTotalCents;
       if (w.plazaOcupada) {
         baseOccupied++;
-        if (w.ci.trim()) baseByKey.set(`${w.ci}::${w.plaza}`, w);
+        if (w.ci.trim()) baseByKey.set(`${w.ci}::${w.estamento.trim().toLowerCase()}`, w);
       }
       const cur = estMap.get(w.estamento) ?? {
         estamento: w.estamento,
@@ -1785,7 +1840,7 @@ export const dataAdapter = {
       targetTotalCents += w.calculatedTotalCents;
       if (w.plazaOcupada) {
         targetOccupied++;
-        if (w.ci.trim()) targetByKey.set(`${w.ci}::${w.plaza}`, w);
+        if (w.ci.trim()) targetByKey.set(`${w.ci}::${w.estamento.trim().toLowerCase()}`, w);
       }
       const cur = estMap.get(w.estamento) ?? {
         estamento: w.estamento,
@@ -1814,11 +1869,10 @@ export const dataAdapter = {
         movements.push({
           id: `mov-alta-${slotKey}`,
           ci: tw.ci,
-          plaza: tw.plaza,
           nombre: tw.nombre,
           estamento: tw.estamento,
           kind: 'alta',
-          detail: `Ingreso en ${tw.cargo} (${tw.plaza})`,
+          detail: `Ingreso en ${tw.cargo} (${tw.estamento})`,
           baseTotalCents: 0,
           targetTotalCents: tw.calculatedTotalCents,
           deltaCents: tw.calculatedTotalCents,
@@ -1831,7 +1885,6 @@ export const dataAdapter = {
         movements.push({
           id: `mov-chg-${slotKey}`,
           ci: tw.ci,
-          plaza: tw.plaza,
           nombre: tw.nombre,
           estamento: tw.estamento,
           kind: 'cambio',
@@ -1848,11 +1901,10 @@ export const dataAdapter = {
         movements.push({
           id: `mov-baja-${slotKey}`,
           ci: bw.ci,
-          plaza: bw.plaza,
           nombre: bw.nombre,
           estamento: bw.estamento,
           kind: 'baja',
-          detail: `Baja desde ${bw.cargo} (${bw.plaza})`,
+          detail: `Baja desde ${bw.cargo} (${bw.estamento})`,
           baseTotalCents: bw.calculatedTotalCents,
           targetTotalCents: 0,
           deltaCents: -bw.calculatedTotalCents,
@@ -2000,7 +2052,7 @@ export const dataAdapter = {
             sampleDiffs: existing
               ? [
                   `Comparado contra ${existing.label} (${existing.period})`,
-                  'Alta simulada: Dr. Mateo Ejemplo Nuevo (Plantilla)',
+                  'Alta simulada: Dr. Mateo Ejemplo Nuevo',
                   'Cambio salarial en 4 plazas médicas',
                 ]
               : [`Periodo nuevo ${chosenPeriod}: todas las filas ingresarán como altas.`],
@@ -2011,14 +2063,11 @@ export const dataAdapter = {
             estamento: w.estamento,
             nombre: w.nombre,
             ci: w.ci,
-            plaza: w.plaza,
             cargo: w.cargo,
             vinculo: w.vinculo,
             esCuadro: w.esCuadro,
             plazaOcupada: w.plazaOcupada,
             enMision: w.enMision,
-            certificadoMedico: w.certificadoMedico,
-            licenciaMaternidad: w.licenciaMaternidad,
             calculatedTotalCents: w.calculatedTotalCents,
           })),
         },
@@ -2122,13 +2171,23 @@ export const dataAdapter = {
     throw new Error('Para importar un archivo real de su equipo, utilice la aplicación instalada.');
   },
 
-  async generateReportPdf(institution: string, title: string, subtitle: string, lines: string[], defaultFilename: string): Promise<{ cancelled: boolean }> {
+  async generateReportPdf(
+    institution: string,
+    title: string,
+    subtitle: string,
+    lines: string[],
+    defaultFilename: string,
+    orientation: 'vertical' | 'horizontal' = 'vertical'
+  ): Promise<{ cancelled: boolean }> {
     if (IS_TAURI_RUNTIME) {
       const outputPath = await saveDialog({ defaultPath: defaultFilename, filters: [{ name: 'Informe PDF (.pdf)', extensions: ['pdf'] }] });
       if (!outputPath) return { cancelled: true };
-      await tauriInvoke<void>('cmd_generate_report_pdf', { outputPath, institution, title, subtitle, lines });
+      await tauriInvoke<void>('cmd_generate_report_pdf', { outputPath, institution, title, subtitle, lines, orientation });
       return { cancelled: false };
     }
+    const landscape = orientation === 'horizontal';
+    const pageW = landscape ? 842 : 595;
+    const pageH = landscape ? 595 : 842;
     const winAnsiMap: Record<string, number> = {
       '€': 0x80, '‚': 0x82, '„': 0x84, '…': 0x85, '†': 0x86, '‡': 0x87,
       '‰': 0x89, '‹': 0x8b, '‘': 0x91, '’': 0x92, '“': 0x93, '”': 0x94,
@@ -2149,18 +2208,20 @@ export const dataAdapter = {
       }
       return out;
     };
-    const rows = [institution, title, subtitle, '', ...lines].slice(0, 44);
+    const maxRows = landscape ? 30 : 44;
+    const rows = [institution, title, subtitle, '', ...lines].slice(0, maxRows);
+    const maxChars = landscape ? 150 : 105;
     const cmds = [
-      '0.043 0.310 0.424 rg 0 770 595 72 re f',
-      '0.075 0.560 0.670 rg 0 767 595 3 re f',
-      `1 1 1 rg BT /F2 11 Tf 36 820 Td (${esc(institution.slice(0, 80))}) Tj ET`,
-      `BT /F2 15 Tf 36 796 Td (${esc(title.slice(0, 65))}) Tj ET`,
-      `BT /F1 9 Tf 36 779 Td (${esc(subtitle.slice(0, 100))}) Tj ET`,
+      `0.043 0.310 0.424 rg 0 ${pageH - 72} ${pageW} 72 re f`,
+      `0.075 0.560 0.670 rg 0 ${pageH - 75} ${pageW} 3 re f`,
+      `1 1 1 rg BT /F2 11 Tf 36 ${pageH - 22} Td (${esc(institution.slice(0, 80))}) Tj ET`,
+      `BT /F2 15 Tf 36 ${pageH - 46} Td (${esc(title.slice(0, 65))}) Tj ET`,
+      `BT /F1 9 Tf 36 ${pageH - 63} Td (${esc(subtitle.slice(0, 100))}) Tj ET`,
       '0.12 0.16 0.20 rg',
       ...rows.slice(4).map((l, i) => {
         const clean = l.startsWith('TH| ') ? l.slice(4) : l;
         const font = l.startsWith('## ') || l.startsWith('TH| ') ? '/F2' : '/F1';
-        return `BT ${font} 9 Tf 36 ${740 - i * 16} Td (${esc(clean.replace(/^## /, '').slice(0, 105))}) Tj ET`;
+        return `BT ${font} 9 Tf 36 ${pageH - 102 - i * 16} Td (${esc(clean.replace(/^## /, '').slice(0, maxChars))}) Tj ET`;
       }),
     ].join('\n');
     const objs = [
@@ -2168,7 +2229,7 @@ export const dataAdapter = {
       '<< /Type /Pages /Kids [5 0 R] /Count 1 >>',
       '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>',
       '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>',
-      '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 6 0 R >>',
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pageW} ${pageH}] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 6 0 R >>`,
       `<< /Length ${cmds.length} >>\nstream\n${cmds}\nendstream`,
     ];
     let pdf = '%PDF-1.4\n';
@@ -2198,16 +2259,21 @@ export const dataAdapter = {
       if (!outputPath) {
         return { cancelled: true, exportedCount: 0 };
       }
+      const columnFormats =
+        useAppStore.getState().tablePrefs.plantilla?.columnFormats ?? {};
       const exportedCount = await tauriInvoke<number>('cmd_export_excel', {
         outputPath,
         scope,
+        columnFormats,
       });
       return { cancelled: false, exportedCount, outputPath };
     }
 
     const db = loadPreviewDb();
+    const columnFormats =
+      useAppStore.getState().tablePrefs.plantilla?.columnFormats ?? {};
     if (scope.kind === 'clean_template') {
-      downloadRealXlsxWorkbook(defaultFilename, [], db.schema);
+      downloadRealXlsxWorkbook(defaultFilename, [], db.schema, columnFormats);
       return { cancelled: false, exportedCount: 0 };
     }
     let selectedMonths: MonthRecord[] = [];
@@ -2227,7 +2293,7 @@ export const dataAdapter = {
       month,
       workers: db.workersByMonth[month.monthId] ?? [],
     }));
-    downloadRealXlsxWorkbook(defaultFilename, sheets, db.schema);
+    downloadRealXlsxWorkbook(defaultFilename, sheets, db.schema, columnFormats);
     return {
       cancelled: false,
       exportedCount: sheets.reduce((acc, s) => acc + s.workers.length, 0),

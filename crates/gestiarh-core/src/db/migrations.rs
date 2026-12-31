@@ -7,7 +7,8 @@ use rusqlite::{params, Connection};
 
 use super::schema::{has_column, has_table};
 use super::seeds::{
-    seed_default_schema_and_catalogs, seed_v2_metadata, seed_v4_schema_columns, BaseColumnSeed,
+    apply_exact_base_schema, seed_default_schema_and_catalogs, seed_v2_metadata,
+    seed_v4_schema_columns, BaseColumnSeed,
 };
 use super::sha256_hex;
 use crate::error::{RhError, RhResult};
@@ -898,7 +899,7 @@ pub fn run_migrations(conn: &Connection) -> RhResult<()> {
         tx.commit()?;
     }
 
-    if has_table(conn, "workers")? {
+    if has_table(conn, "workers")? && has_column(conn, "workers", "plaza")? {
         let has_legacy_idx: i64 = conn.query_row(
             "SELECT COUNT(*) FROM sqlite_master
              WHERE type = 'index' AND name = 'idx_workers_month_ci_plaza'",
@@ -1015,6 +1016,51 @@ pub fn run_migrations(conn: &Connection) -> RhResult<()> {
                  ) VALUES (?1, 'vinculos', ?2, ?3, ?4, 1, ?5)",
                 params![id, code, label, ord, desc],
             )?;
+        }
+    }
+
+    if current < 13 {
+        migrate_to_v13(conn)?;
+    }
+
+    // Reparación idempotente post-v13: índice de unicidad CI+área presente y
+    // sin índices heredados con plaza (p. ej. si una base v13 perdió el índice).
+    if has_table(conn, "workers")? && !has_column(conn, "workers", "plaza")? {
+        let area_idx_sql: Option<String> = conn
+            .query_row(
+                "SELECT COALESCE(sql, '') FROM sqlite_master
+                 WHERE type = 'index' AND name = 'idx_workers_month_ci_area'",
+                [],
+                |r| r.get(0),
+            )
+            .ok();
+        let legacy_idx: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index'
+             AND name IN ('idx_workers_month_ci_plaza', 'idx_workers_month_ci_plaza_area')",
+            [],
+            |r| r.get(0),
+        )?;
+        let needs_idx = legacy_idx > 0
+            || !area_idx_sql
+                .as_deref()
+                .is_some_and(|sql| sql.to_ascii_lowercase().contains("estamento"));
+        if needs_idx {
+            let dup_groups: i64 = conn.query_row(
+                "SELECT COUNT(*) FROM (
+                     SELECT 1 FROM workers WHERE trim(ci) <> ''
+                     GROUP BY month_id, ci, estamento HAVING COUNT(*) > 1
+                 )",
+                [],
+                |r| r.get(0),
+            )?;
+            let unique = if dup_groups == 0 { "UNIQUE " } else { "" };
+            conn.execute_batch(&format!(
+                "DROP INDEX IF EXISTS idx_workers_month_ci_plaza;
+                 DROP INDEX IF EXISTS idx_workers_month_ci_plaza_area;
+                 DROP INDEX IF EXISTS idx_workers_month_ci_area;
+                 CREATE {unique}INDEX idx_workers_month_ci_area
+                 ON workers(month_id, ci, estamento) WHERE trim(ci) <> '';"
+            ))?;
         }
     }
 
@@ -1462,6 +1508,9 @@ fn migrate_to_v12(conn: &Connection) -> RhResult<()> {
                 width: 120,
                 exportable: 1,
                 locked_base: 1,
+                format: None,
+                default_value: Some("0"),
+                editable_by_role: "admin",
             },
             BaseColumnSeed {
                 key: "cat_docente_c",
@@ -1478,6 +1527,9 @@ fn migrate_to_v12(conn: &Connection) -> RhResult<()> {
                 width: 120,
                 exportable: 1,
                 locked_base: 1,
+                format: None,
+                default_value: Some("0"),
+                editable_by_role: "admin",
             },
             BaseColumnSeed {
                 key: "vac_acumuladas",
@@ -1494,6 +1546,9 @@ fn migrate_to_v12(conn: &Connection) -> RhResult<()> {
                 width: 120,
                 exportable: 1,
                 locked_base: 1,
+                format: None,
+                default_value: Some("0"),
+                editable_by_role: "admin",
             },
         ];
         for col in new_cols {
@@ -1954,4 +2009,332 @@ fn migrate_to_v12(conn: &Connection) -> RhResult<()> {
     )?;
     tx.commit()?;
     Ok(())
+}
+
+/// Migración v13 (CI #132): fuera Plaza / Cert. médico / Lic. maternidad como
+/// columnas y campos. Cert./Lic. quedan como valores de Situación laboral
+/// (si el marcador estaba activo y la situación era «Plantilla»/vacía, pasa a
+/// ese valor), «Plantilla» sale del catálogo y se normaliza a '' (situación
+/// opcional), entra Sexo derivado del carné (orden 27, no guardado) y el
+/// esquema base queda exacto sin borrar columnas personalizadas.
+/// La copia verificada previa la hace `open_database` antes de migrar.
+fn migrate_to_v13(conn: &Connection) -> RhResult<()> {
+    // Rebuild de `workers` sin cascadas: FK fuera durante la transacción y
+    // comprobación de integridad antes de confirmar.
+    conn.execute_batch("PRAGMA foreign_keys = OFF;")?;
+    let result = migrate_to_v13_inner(conn);
+    let _ = conn.execute_batch("PRAGMA foreign_keys = ON;");
+    result
+}
+
+fn migrate_to_v13_inner(conn: &Connection) -> RhResult<()> {
+    let tx = conn.unchecked_transaction()?;
+
+    // Situaciones Cert. médico / Lic. maternidad aseguradas en catálogo.
+    if has_table(&tx, "catalogs")? {
+        for (code, label, desc, ord) in [
+            (
+                "CM",
+                "Cert. médico",
+                "Personal con certificado médico vigente",
+                100_i64,
+            ),
+            (
+                "LM",
+                "Lic. maternidad",
+                "Personal en licencia de maternidad",
+                110_i64,
+            ),
+        ] {
+            tx.execute(
+                "INSERT OR IGNORE INTO catalogs (
+                    id, catalog_key, code, label, sort_order, active, description
+                 ) VALUES (?1, 'vinculos', ?2, ?3, ?4, 1, ?5)",
+                params![format!("vin-{code}"), code, label, ord, desc],
+            )?;
+        }
+    }
+    let vinculo_id = |label: &str| -> RhResult<Option<String>> {
+        if !has_table(&tx, "catalogs")? {
+            return Ok(None);
+        }
+        Ok(tx
+            .query_row(
+                "SELECT id FROM catalogs
+                 WHERE catalog_key = 'vinculos' AND lower(trim(label)) = lower(trim(?1))
+                 LIMIT 1",
+                params![label],
+                |r| r.get(0),
+            )
+            .ok())
+    };
+    let cert_id = vinculo_id("Cert. médico")?;
+    let lic_id = vinculo_id("Lic. maternidad")?;
+
+    if has_table(&tx, "workers")? {
+        // Columnas conservadas (las opcionales pueden faltar en bases mínimas).
+        let kept: &[(&str, &str)] = &[
+            ("id", "id"),
+            ("month_id", "month_id"),
+            ("row_order", "row_order"),
+            ("id_tarjeta", "NULL"),
+            ("estamento", "estamento"),
+            ("nombre", "nombre"),
+            ("categoria", "categoria"),
+            ("grupo", "grupo"),
+            ("ci", "ci"),
+            ("cargo", "cargo"),
+            ("vinculo", "''"),
+            ("plaza_ocupada", "1"),
+            ("en_mision", "0"),
+            ("es_cuadro", "0"),
+            ("excel_total_cents", "NULL"),
+            ("fields_json", "'{}'"),
+            ("calculated_total_cents", "0"),
+            ("updated_at", "updated_at"),
+            ("direccion", "''"),
+            ("movil_1", "''"),
+            ("movil_2", "''"),
+            ("telefono_fijo", "''"),
+            ("photo_data", "NULL"),
+            ("area_catalog_id", "NULL"),
+            ("categoria_catalog_id", "NULL"),
+            ("vinculo_catalog_id", "NULL"),
+            ("cargo_catalog_id", "NULL"),
+            ("grupo_scale_id", "NULL"),
+        ];
+        let mut select_exprs: Vec<String> = Vec::new();
+        for (col, fallback) in kept {
+            if has_column(&tx, "workers", col)? {
+                select_exprs.push((*col).to_string());
+            } else {
+                select_exprs.push((*fallback).to_string());
+            }
+        }
+        let has_cert = has_column(&tx, "workers", "certificado_medico")?;
+        let has_lic = has_column(&tx, "workers", "licencia_maternidad")?;
+        select_exprs.push(if has_cert {
+            "certificado_medico".into()
+        } else {
+            "0".into()
+        });
+        select_exprs.push(if has_lic {
+            "licencia_maternidad".into()
+        } else {
+            "0".into()
+        });
+
+        let select_sql = format!("SELECT {} FROM workers", select_exprs.join(", "));
+        let mut stmt = tx.prepare(&select_sql)?;
+        let rows = stmt
+            .query_map([], |r| {
+                let mut vals: Vec<rusqlite::types::Value> = Vec::new();
+                for i in 0..(kept_len() + 2) {
+                    vals.push(r.get(i)?);
+                }
+                Ok(vals)
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        drop(stmt);
+
+        tx.execute_batch(
+            "CREATE TABLE workers_v13 (
+                id TEXT PRIMARY KEY,
+                month_id TEXT NOT NULL,
+                row_order INTEGER NOT NULL DEFAULT 0,
+                id_tarjeta INTEGER,
+                estamento TEXT NOT NULL,
+                nombre TEXT NOT NULL,
+                categoria TEXT NOT NULL DEFAULT '',
+                grupo TEXT NOT NULL DEFAULT '',
+                ci TEXT NOT NULL,
+                cargo TEXT NOT NULL DEFAULT '',
+                vinculo TEXT NOT NULL DEFAULT '',
+                plaza_ocupada INTEGER NOT NULL DEFAULT 1,
+                en_mision INTEGER NOT NULL DEFAULT 0,
+                es_cuadro INTEGER NOT NULL DEFAULT 0,
+                excel_total_cents INTEGER,
+                fields_json TEXT NOT NULL DEFAULT '{}',
+                calculated_total_cents INTEGER NOT NULL DEFAULT 0,
+                updated_at TEXT NOT NULL,
+                direccion TEXT NOT NULL DEFAULT '',
+                movil_1 TEXT NOT NULL DEFAULT '',
+                movil_2 TEXT NOT NULL DEFAULT '',
+                telefono_fijo TEXT NOT NULL DEFAULT '',
+                photo_data TEXT,
+                area_catalog_id TEXT REFERENCES catalogs(id) ON UPDATE CASCADE ON DELETE SET NULL,
+                categoria_catalog_id TEXT REFERENCES catalogs(id) ON UPDATE CASCADE ON DELETE SET NULL,
+                vinculo_catalog_id TEXT REFERENCES catalogs(id) ON UPDATE CASCADE ON DELETE SET NULL,
+                cargo_catalog_id TEXT REFERENCES catalogs(id) ON UPDATE CASCADE ON DELETE SET NULL,
+                grupo_scale_id TEXT REFERENCES salary_scales(grupo) ON UPDATE CASCADE ON DELETE SET NULL,
+                FOREIGN KEY(month_id) REFERENCES months(month_id) ON DELETE CASCADE
+             );",
+        )?;
+
+        // Índices por posición en `kept`: vinculo=10, fields_json=15, vinculo_catalog_id=25.
+        let insert_sql = format!(
+            "INSERT INTO workers_v13 ({}) VALUES ({})",
+            kept.iter().map(|(c, _)| *c).collect::<Vec<_>>().join(", "),
+            (1..=kept.len())
+                .map(|i| format!("?{i}"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+        for mut vals in rows {
+            let cert = vals.pop().unwrap_or(rusqlite::types::Value::Integer(0));
+            let lic = vals.pop().unwrap_or(rusqlite::types::Value::Integer(0));
+            // Ojo: se extrajo en orden inverso; `lic` es certificado y `cert` licencia.
+            let (certificado, licencia) = (lic, cert);
+            let is_true = |v: &rusqlite::types::Value| matches!(v, rusqlite::types::Value::Integer(n) if *n != 0);
+            let vinculo_raw = match &vals[10] {
+                rusqlite::types::Value::Text(s) => s.trim().to_string(),
+                _ => String::new(),
+            };
+            let mut vinculo = if vinculo_raw.eq_ignore_ascii_case("plantilla") {
+                String::new()
+            } else {
+                vinculo_raw
+            };
+            if vinculo.is_empty() && is_true(&licencia) {
+                vinculo = "Lic. maternidad".to_string();
+                vals[25] = lic_id
+                    .clone()
+                    .map(rusqlite::types::Value::Text)
+                    .unwrap_or(rusqlite::types::Value::Null);
+            } else if vinculo.is_empty() && is_true(&certificado) {
+                vinculo = "Cert. médico".to_string();
+                vals[25] = cert_id
+                    .clone()
+                    .map(rusqlite::types::Value::Text)
+                    .unwrap_or(rusqlite::types::Value::Null);
+            }
+            if vinculo.is_empty() {
+                vals[25] = rusqlite::types::Value::Null;
+            }
+            vals[10] = rusqlite::types::Value::Text(vinculo);
+
+            // fields_json sin claves retiradas ni sexo guardado (derivado).
+            if let rusqlite::types::Value::Text(fjson) = &vals[15] {
+                if let Ok(mut map) = serde_json::from_str::<
+                    std::collections::BTreeMap<String, serde_json::Value>,
+                >(fjson)
+                {
+                    for k in ["plaza", "certificado_medico", "licencia_maternidad", "sexo"] {
+                        map.remove(k);
+                    }
+                    vals[15] = rusqlite::types::Value::Text(
+                        serde_json::to_string(&map).unwrap_or_else(|_| "{}".into()),
+                    );
+                }
+            }
+            tx.execute(&insert_sql, rusqlite::params_from_iter(vals.iter()))?;
+        }
+
+        tx.execute_batch("DROP TABLE workers; ALTER TABLE workers_v13 RENAME TO workers;")?;
+
+        // Duplicados CI+área heredados (pluriempleo en la misma área con otra
+        // plaza) no deben impedir abrir la app: índice único solo si no hay
+        // duplicados; la validación de guardado/importación bloquea los nuevos
+        // y la auditoría señala los heredados.
+        let dup_count: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM (
+                SELECT 1 FROM workers
+                WHERE trim(ci) <> ''
+                GROUP BY month_id, ci, estamento
+                HAVING COUNT(*) > 1
+             )",
+            [],
+            |r| r.get(0),
+        )?;
+        let unique = if dup_count == 0 { "UNIQUE " } else { "" };
+        tx.execute_batch(&format!(
+            "CREATE INDEX IF NOT EXISTS idx_workers_month ON workers(month_id);
+             CREATE INDEX IF NOT EXISTS idx_workers_ci ON workers(ci);
+             CREATE {unique}INDEX IF NOT EXISTS idx_workers_month_ci_area
+             ON workers(month_id, ci, estamento) WHERE trim(ci) <> '';
+             CREATE INDEX IF NOT EXISTS idx_workers_card_id ON workers(id_tarjeta);
+             CREATE UNIQUE INDEX IF NOT EXISTS idx_workers_month_card_id
+             ON workers(month_id, id_tarjeta) WHERE id_tarjeta IS NOT NULL;
+             CREATE INDEX IF NOT EXISTS idx_workers_month_estamento
+             ON workers(month_id, estamento);
+             CREATE INDEX IF NOT EXISTS idx_workers_month_vinculo
+             ON workers(month_id, vinculo);
+             CREATE INDEX IF NOT EXISTS idx_workers_month_categoria
+             ON workers(month_id, categoria);"
+        ))?;
+    }
+
+    // Esquema: fuera columnas retiradas, base exacta (con Sexo), personalizadas intactas.
+    if has_table(&tx, "worker_amounts")? {
+        tx.execute(
+            "DELETE FROM worker_amounts
+             WHERE column_key IN ('plaza', 'certificado_medico', 'licencia_maternidad', 'sexo')",
+            [],
+        )?;
+    }
+    if has_table(&tx, "schema_columns")? {
+        tx.execute(
+            "DELETE FROM schema_columns
+             WHERE key IN ('plaza', 'certificado_medico', 'licencia_maternidad')",
+            [],
+        )?;
+        apply_exact_base_schema(&tx)?;
+    }
+
+    // Catálogo sin «Plantilla».
+    if has_table(&tx, "catalogs")? {
+        tx.execute(
+            "DELETE FROM catalogs
+             WHERE catalog_key = 'vinculos' AND lower(trim(label)) = 'plantilla'",
+            [],
+        )?;
+    }
+
+    // Widgets que apuntaban a columnas retiradas: se reorientan, no se pierden.
+    if has_table(&tx, "dashboard_widgets")? {
+        tx.execute(
+            "UPDATE dashboard_widgets
+             SET filter_key = 'vinculo', filter_value = 'Cert. médico'
+             WHERE filter_key IN ('certificado_medico', 'certificadoMedico')",
+            [],
+        )?;
+        tx.execute(
+            "UPDATE dashboard_widgets
+             SET filter_key = 'vinculo', filter_value = 'Lic. maternidad'
+             WHERE filter_key IN ('licencia_maternidad', 'licenciaMaternidad')",
+            [],
+        )?;
+        tx.execute(
+            "UPDATE dashboard_widgets SET group_by = 'estamento' WHERE group_by = 'plaza'",
+            [],
+        )?;
+        tx.execute(
+            "UPDATE dashboard_widgets SET column_key = 'ci' WHERE column_key = 'plaza'",
+            [],
+        )?;
+    }
+
+    // Integridad FK tras el rebuild (worker_amounts, catálogos, meses).
+    {
+        let mut fk_stmt = tx.prepare("PRAGMA foreign_key_check;")?;
+        if fk_stmt.query_map([], |_| Ok(()))?.next().is_some() {
+            return Err(RhError::BackupFailed(
+                "La migración v13 detectó inconsistencia de claves foráneas y revirtió los cambios."
+                    .into(),
+            ));
+        }
+    }
+
+    let description =
+        "GestiaRH v13: sin Plaza/Cert./Lic. como columnas, Situación laboral opcional sin Plantilla, Sexo derivado y esquema base exacto";
+    tx.execute(
+        "INSERT INTO schema_migrations (version, description, applied_at) VALUES (?1, ?2, ?3)",
+        params![13_i64, description, Utc::now().to_rfc3339()],
+    )?;
+    tx.commit()?;
+    Ok(())
+}
+
+const fn kept_len() -> usize {
+    28
 }

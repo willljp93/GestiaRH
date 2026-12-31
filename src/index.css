@@ -72,17 +72,17 @@ input::-ms-clear {
 
 /* Superficie Acrylic suave para modales, popovers y notificaciones cuando Mica está activa */
 .mica-glass-on [role="dialog"] {
-  backdrop-filter: blur(22px) saturate(135%);
+  backdrop-filter: blur(var(--material-blur, 21px)) saturate(140%);
 }
 
 .mica-glass-on .fui-MessageBar {
-  backdrop-filter: blur(18px) saturate(125%);
-  background-color: rgba(255, 255, 255, 0.72);
+  backdrop-filter: blur(var(--material-blur, 21px)) saturate(140%);
+  background-color: color-mix(in srgb, #ffffff calc(var(--material-alpha, 0.51) * 100%), transparent);
   box-shadow: 0 4px 16px rgba(15, 23, 42, 0.08);
 }
 
 .app-mica-dark.mica-glass-on .fui-MessageBar {
-  background-color: rgba(28, 34, 41, 0.76);
+  background-color: color-mix(in srgb, #1c2229 calc(var(--material-alpha, 0.51) * 100%), transparent);
   box-shadow: 0 4px 18px rgba(0, 0, 0, 0.28);
 }
 
@@ -221,7 +221,8 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { box-shadow: 
 .fui-Input::after, .fui-Textarea::after, .fui-Dropdown::after { border-bottom-color: var(--accent-hex); }
 
 /* CI #104 — materiales de ventana y superficies acrílicas */
-:root { --material-alpha: 0.6; --material-blur: 18px; }
+/* --material-alpha = opacidad de superficie (1 sólido .. 0.18 cristal marcado); lo fija App.tsx según intensidad. */
+:root { --material-alpha: 0.51; --material-blur: 21px; }
 .material-solido { --material-alpha: 1; --material-blur: 0px; }
 .material-mica { --material-blur: 14px; }
 .material-acrilico { --material-blur: 24px; }
@@ -229,11 +230,11 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { box-shadow: 
 .material-on .fui-PopoverSurface, .material-on .fui-MenuPopover, .material-on .fui-DialogSurface,
 .material-on .fui-Dropdown__listbox, .material-on [role="listbox"], .material-on [role="menu"] {
   backdrop-filter: blur(var(--material-blur)) saturate(140%);
-  background-color: color-mix(in srgb, var(--colorNeutralBackground1, #fff) calc(100% - var(--material-alpha) * 42%), transparent) !important;
+  background-color: color-mix(in srgb, var(--colorNeutralBackground1, #fff) calc(var(--material-alpha) * 100%), transparent) !important;
 }
 .material-on .gestiarh-context-menu {
   backdrop-filter: blur(var(--material-blur)) saturate(140%);
-  background: color-mix(in srgb, var(--colorNeutralBackground1, #fff) calc(100% - var(--material-alpha) * 42%), transparent);
+  background: color-mix(in srgb, var(--colorNeutralBackground1, #fff) calc(var(--material-alpha) * 100%), transparent);
 }
 
 /* Materiales en portales Fluent (menús, diálogos, desplegables, avisos) y tarjetas.
@@ -242,20 +243,20 @@ html.material-on .fui-PopoverSurface, html.material-on .fui-MenuPopover, html.ma
 html.material-on .fui-Dropdown__listbox, html.material-on [role="listbox"], html.material-on [role="menu"],
 html.material-on .fui-Card {
   backdrop-filter: blur(var(--material-blur)) saturate(140%);
-  background-color: color-mix(in srgb, var(--colorNeutralBackground1, #fff) calc(100% - var(--material-alpha) * 42%), transparent) !important;
+  background-color: color-mix(in srgb, var(--colorNeutralBackground1, #fff) calc(var(--material-alpha) * 100%), transparent) !important;
 }
 html.material-on .gestiarh-context-menu {
   backdrop-filter: blur(var(--material-blur)) saturate(140%);
-  background: color-mix(in srgb, var(--colorNeutralBackground1, #fff) calc(100% - var(--material-alpha) * 42%), transparent);
+  background: color-mix(in srgb, var(--colorNeutralBackground1, #fff) calc(var(--material-alpha) * 100%), transparent);
 }
 /* El fondo deja ver el material de la ventana (Mica/Acrílico de Tauri) según intensidad */
 html.material-on .app-mica-dark {
   background: radial-gradient(1250px 640px at 8% -10%, rgba(var(--accent-rgb), 0.2), transparent 58%),
               radial-gradient(960px 580px at 95% 0%, rgba(var(--accent-rgb), 0.12), transparent 55%),
-              color-mix(in srgb, #151a1f calc(100% - var(--material-alpha) * 38%), transparent);
+              color-mix(in srgb, #151a1f calc(var(--material-alpha) * 100%), transparent);
 }
 html.material-on .app-mica-light {
   background: radial-gradient(1250px 640px at 8% -10%, rgba(var(--accent-rgb), 0.14), transparent 58%),
               radial-gradient(960px 580px at 95% 0%, rgba(var(--accent-rgb), 0.08), transparent 55%),
-              color-mix(in srgb, #f3f6f8 calc(100% - var(--material-alpha) * 38%), transparent);
+              color-mix(in srgb, #f3f6f8 calc(var(--material-alpha) * 100%), transparent);
 }

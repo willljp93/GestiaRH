@@ -156,7 +156,6 @@ export function ComparativoPage() {
       },
       { id: 'nombre', accessorKey: 'nombre', header: 'Trabajador', meta: { label: 'Trabajador', defaultWidth: 205, isName: true } satisfies DataTableColumnMeta },
       { id: 'ci', accessorKey: 'ci', header: 'CI', meta: { label: 'CI', defaultWidth: 122, align: 'center' } satisfies DataTableColumnMeta, cell: ({ getValue }) => <span className="mono-num">{String(getValue())}</span> },
-      { id: 'plaza', accessorKey: 'plaza', header: 'Plaza', meta: { label: 'Plaza', defaultWidth: 118 } satisfies DataTableColumnMeta },
       { id: 'estamento', accessorKey: 'estamento', header: 'Área', meta: { label: 'Área', defaultWidth: 145 } satisfies DataTableColumnMeta },
       { id: 'detail', accessorKey: 'detail', header: 'Detalle', meta: { label: 'Detalle', defaultWidth: 220 } satisfies DataTableColumnMeta },
       {
@@ -295,10 +294,10 @@ export function ComparativoPage() {
           tableId="comparativo-movimientos"
           rows={report?.movements ?? []}
           columns={movCols}
-          getSearchText={(m) => `${m.nombre} ${m.ci} ${m.plaza} ${m.estamento} ${m.detail} ${m.kind}`}
-          searchPlaceholder="Buscar movimiento por trabajador, CI, plaza o tipo…"
+          getSearchText={(m) => `${m.nombre} ${m.ci} ${m.estamento} ${m.detail} ${m.kind}`}
+          searchPlaceholder="Buscar movimiento por trabajador, CI, área o tipo…"
           emptyTitle="Sin movimientos entre los meses seleccionados"
-          emptyDescription="Los registros coinciden en CI/plaza, cargo y salario calculado."
+          emptyDescription="Los registros coinciden en carné y área, cargo y salario calculado."
         />
       )}
         </>

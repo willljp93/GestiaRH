@@ -4,6 +4,94 @@
  * En la app de escritorio Windows Tauri, `rust_xlsxwriter` en `crates/gestiarh-core` genera el libro nativo con estilos.
  */
 import type { MonthRecord, SchemaColumn, WorkerRecord } from '../api/types';
+import type { ColumnFormat } from '../store/useAppStore';
+import { sexCodeFromCi } from './ci';
+
+export type { ColumnFormat };
+
+/** Registro de estilos: parte de los 11 base y crea variantes con el formato
+ *  N/K/S (negrita/cursiva/subrayado) elegido por columna en Plantilla. */
+class StyleRegistry {
+  fonts: string[] = [
+    '<font><sz val="10"/><name val="Segoe UI"/></font>',
+    '<font><b/><sz val="10"/><color rgb="FFFFFFFF"/><name val="Segoe UI"/></font>',
+    '<font><b/><sz val="10"/><color rgb="FF0F4C66"/><name val="Segoe UI"/></font>',
+    '<font><i/><sz val="10"/><color rgb="FF64748B"/><name val="Segoe UI"/></font>',
+  ];
+  xfs: string[] = [
+    '<xf numFmtId="0" fontId="0" fillId="0" borderId="1" applyBorder="1"/>',
+    '<xf numFmtId="0" fontId="1" fillId="2" borderId="1" applyFont="1" applyFill="1" applyBorder="1"/>',
+    '<xf numFmtId="0" fontId="2" fillId="3" borderId="1" applyFont="1" applyFill="1" applyBorder="1"/>',
+    '<xf numFmtId="164" fontId="0" fillId="0" borderId="1" applyNumberFormat="1" applyBorder="1"/>',
+    '<xf numFmtId="0" fontId="0" fillId="4" borderId="1" applyFill="1" applyBorder="1"/>',
+    '<xf numFmtId="0" fontId="2" fillId="5" borderId="1" applyFont="1" applyFill="1" applyBorder="1"/>',
+    '<xf numFmtId="164" fontId="2" fillId="5" borderId="1" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1"/>',
+    '<xf numFmtId="0" fontId="3" fillId="6" borderId="1" applyFont="1" applyFill="1" applyBorder="1"/>',
+    '<xf numFmtId="164" fontId="3" fillId="6" borderId="1" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1"/>',
+    '<xf numFmtId="164" fontId="0" fillId="4" borderId="1" applyNumberFormat="1" applyFill="1" applyBorder="1"/>',
+    '<xf numFmtId="164" fontId="1" fillId="2" borderId="1" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1"/>',
+  ];
+  private fontCache = new Map<string, number>();
+  private xfCache = new Map<string, number>();
+
+  /** Estilo base (0..10) con el formato de la columna aplicado encima. */
+  styleFor(base: number, fmt?: ColumnFormat): string {
+    if (!fmt || (!fmt.bold && !fmt.italic && !fmt.underline)) return String(base);
+    const baseXf = this.xfs[base];
+    const fontId = Number(/fontId="(\d+)"/.exec(baseXf)?.[1] ?? 0);
+    const baseFont = this.fonts[fontId];
+    const bold = Boolean(fmt.bold) || baseFont.includes('<b/>');
+    const italic = Boolean(fmt.italic) || baseFont.includes('<i/>');
+    const color = /<color rgb="([0-9A-F]+)"\/>/.exec(baseFont)?.[1];
+    const fontKey = `${bold}|${italic}|${Boolean(fmt.underline)}|${color ?? ''}`;
+    let nextFontId = this.fontCache.get(fontKey);
+    if (nextFontId === undefined) {
+      const fontXml =
+        `<font>${bold ? '<b/>' : ''}${italic ? '<i/>' : ''}${fmt.underline ? '<u/>' : ''}` +
+        `<sz val="10"/>${color ? `<color rgb="${color}"/>` : ''}<name val="Segoe UI"/></font>`;
+      nextFontId = this.fonts.push(fontXml) - 1;
+      this.fontCache.set(fontKey, nextFontId);
+    }
+    const xfKey = `${base}|${nextFontId}`;
+    let nextXf = this.xfCache.get(xfKey);
+    if (nextXf === undefined) {
+      const xfXml = baseXf
+        .replace(/fontId="\d+"/, `fontId="${nextFontId}"`)
+        .replace(/\/>$/, ' applyFont="1"/>');
+      nextXf = this.xfs.push(xfXml) - 1;
+      this.xfCache.set(xfKey, nextXf);
+    }
+    return String(nextXf);
+  }
+
+  stylesXml(): string {
+    return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <numFmts count="1">
+    <numFmt numFmtId="164" formatCode="#,##0.00"/>
+  </numFmts>
+  <fonts count="${this.fonts.length}">
+    ${this.fonts.join('\n    ')}
+  </fonts>
+  <fills count="7">
+    <fill><patternFill patternType="none"/></fill>
+    <fill><patternFill patternType="gray125"/></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FF0F4C66"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFDCEEF3"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFF8FAFC"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFF1F7F9"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFF1F5F9"/></patternFill></fill>
+  </fills>
+  <borders count="2">
+    <border><left/><right/><top/><bottom/><diagonal/></border>
+    <border><left style="thin"><color rgb="FFCBD5E1"/></left><right style="thin"><color rgb="FFCBD5E1"/></right><top style="thin"><color rgb="FFCBD5E1"/></top><bottom style="thin"><color rgb="FFCBD5E1"/></bottom><diagonal/></border>
+  </borders>
+  <cellXfs count="${this.xfs.length}">
+    ${this.xfs.join('\n    ')}
+  </cellXfs>
+</styleSheet>`;
+  }
+}
 
 function crc32(bytes: Uint8Array): number {
   let crc = 0xffffffff;
@@ -143,8 +231,17 @@ function buildRowSumFormula(colIndices: number[], rowNum: number): string | null
   return `SUM(${ranges.join(',')})`;
 }
 
-function buildWorksheetXml(month: MonthRecord, workers: WorkerRecord[], schema: SchemaColumn[]): string {
-  const cols = [...schema].filter((c) => c.exportable).sort((a, b) => a.sortOrder - b.sortOrder);
+function buildWorksheetXml(
+  month: MonthRecord,
+  workers: WorkerRecord[],
+  schema: SchemaColumn[],
+  columnFormats: Record<string, ColumnFormat>,
+  styles: StyleRegistry
+): string {
+  const removed = new Set(['plaza', 'certificado_medico', 'licencia_maternidad']);
+  const cols = [...schema]
+    .filter((c) => c.exportable && !removed.has(c.key))
+    .sort((a, b) => a.sortOrder - b.sortOrder);
   const totalCols = cols.length + 2;
   const lastCol = colLetter(Math.max(0, totalCols - 1));
   const totalColIdx = cols.findIndex((c) => c.key === 'total_calculado');
@@ -225,8 +322,8 @@ function buildWorksheetXml(month: MonthRecord, workers: WorkerRecord[], schema: 
     }
 
     const isVac = !w.plazaOcupada;
-    const txtStyle = isVac ? '7' : parity % 2 === 1 ? '4' : '0';
-    const moneyStyle = isVac ? '8' : parity % 2 === 1 ? '9' : '3';
+    const txtBase = isVac ? 7 : parity % 2 === 1 ? 4 : 0;
+    const moneyBase = isVac ? 8 : parity % 2 === 1 ? 9 : 3;
     parity++;
     areaCount++;
     areaTotal += w.calculatedTotalCents;
@@ -235,6 +332,8 @@ function buildWorksheetXml(month: MonthRecord, workers: WorkerRecord[], schema: 
     const cells = cols
       .map((c, idx) => {
         const ref = `${colLetter(idx)}${r}`;
+        const txtStyle = styles.styleFor(txtBase, columnFormats[c.key]);
+        const moneyStyle = styles.styleFor(moneyBase, columnFormats[c.key]);
         if (c.key === 'id_tarjeta') {
           return w.idTarjeta != null
             ? `<c r="${ref}" s="${txtStyle}"><v>${w.idTarjeta}</v></c>`
@@ -252,8 +351,9 @@ function buildWorksheetXml(month: MonthRecord, workers: WorkerRecord[], schema: 
         if (c.key === 'ci') {
           return `<c r="${ref}" t="inlineStr" s="${txtStyle}"><is><t>${xmlEscape(w.ci)}</t></is></c>`;
         }
-        if (c.key === 'plaza') {
-          return `<c r="${ref}" t="inlineStr" s="${txtStyle}"><is><t>${xmlEscape(w.plaza)}</t></is></c>`;
+        if (c.key === 'sexo') {
+          const sexo = String(w.fields.sexo ?? '') || (w.plazaOcupada ? sexCodeFromCi(w.ci) : '');
+          return `<c r="${ref}" t="inlineStr" s="${txtStyle}"><is><t>${xmlEscape(sexo)}</t></is></c>`;
         }
         if (c.key === 'cargo') {
           return `<c r="${ref}" t="inlineStr" s="${txtStyle}"><is><t>${xmlEscape(w.cargo)}</t></is></c>`;
@@ -267,31 +367,33 @@ function buildWorksheetXml(month: MonthRecord, workers: WorkerRecord[], schema: 
         if (c.key === 'vinculo') {
           return `<c r="${ref}" t="inlineStr" s="${txtStyle}"><is><t>${xmlEscape(w.vinculo)}</t></is></c>`;
         }
-        if (c.key === 'certificado_medico') {
-          return `<c r="${ref}" t="inlineStr" s="${txtStyle}"><is><t>${w.certificadoMedico ? 'Sí' : 'No'}</t></is></c>`;
-        }
-        if (c.key === 'licencia_maternidad') {
-          return `<c r="${ref}" t="inlineStr" s="${txtStyle}"><is><t>${w.licenciaMaternidad ? 'Sí' : 'No'}</t></is></c>`;
-        }
         if (c.key === 'total_calculado') {
           const formula = buildRowSumFormula(moneySumColIndices, r);
           return formula
             ? `<c r="${ref}" s="${moneyStyle}"><f>${formula}</f><v>${(w.calculatedTotalCents / 100).toFixed(2)}</v></c>`
             : `<c r="${ref}" s="${moneyStyle}"><v>${(w.calculatedTotalCents / 100).toFixed(2)}</v></c>`;
         }
-        const rawVal = w.fields[c.key];
+        const rawVal = c.key === 'es_cuadro' ? w.esCuadro : w.fields[c.key];
         if (c.fieldType === 'money') {
           const cents = typeof rawVal === 'number' ? rawVal : 0;
           return `<c r="${ref}" s="${moneyStyle}"><v>${(cents / 100).toFixed(2)}</v></c>`;
         }
-        if (c.fieldType === 'boolean' && typeof rawVal === 'boolean') {
-          return `<c r="${ref}" t="inlineStr" s="${txtStyle}"><is><t>${rawVal ? 'Sí' : 'No'}</t></is></c>`;
+        if (c.fieldType === 'integer') {
+          const n = typeof rawVal === 'number' ? Math.trunc(rawVal) : Number.parseInt(String(rawVal ?? ''), 10);
+          return Number.isFinite(n)
+            ? `<c r="${ref}" s="${txtStyle}"><v>${n}</v></c>`
+            : `<c r="${ref}" s="${txtStyle}"/>`;
+        }
+        if (c.fieldType === 'boolean') {
+          const yes =
+            typeof rawVal === 'boolean' ? rawVal : /^(s[ií]|true|1)$/i.test(String(rawVal ?? ''));
+          return `<c r="${ref}" t="inlineStr" s="${txtStyle}"><is><t>${yes ? 'Sí' : 'No'}</t></is></c>`;
         }
         return `<c r="${ref}" t="inlineStr" s="${txtStyle}"><is><t>${xmlEscape(String(rawVal ?? ''))}</t></is></c>`;
       })
       .concat([
-        `<c r="${colLetter(cols.length)}${r}" t="inlineStr" s="${txtStyle}"><is><t>${w.plazaOcupada ? 'Sí' : 'No'}</t></is></c>`,
-        `<c r="${colLetter(cols.length + 1)}${r}" t="inlineStr" s="${txtStyle}"><is><t>${w.enMision ? 'Sí' : 'No'}</t></is></c>`,
+        `<c r="${colLetter(cols.length)}${r}" t="inlineStr" s="${txtBase}"><is><t>${w.plazaOcupada ? 'Sí' : 'No'}</t></is></c>`,
+        `<c r="${colLetter(cols.length + 1)}${r}" t="inlineStr" s="${txtBase}"><is><t>${w.enMision ? 'Sí' : 'No'}</t></is></c>`,
       ])
       .join('');
     rowsXml.push(`<row r="${r}">${cells}</row>`);
@@ -336,7 +438,8 @@ function buildWorksheetXml(month: MonthRecord, workers: WorkerRecord[], schema: 
 export function downloadRealXlsxWorkbook(
   filename: string,
   sheets: Array<{ month: MonthRecord; workers: WorkerRecord[] }>,
-  schema: SchemaColumn[]
+  schema: SchemaColumn[],
+  columnFormats: Record<string, ColumnFormat> = {}
 ): void {
   const enc = new TextEncoder();
   const safeSheets = sheets.length > 0 ? sheets : [
@@ -422,54 +525,20 @@ export function downloadRealXlsxWorkbook(
     ),
   });
 
+  const styles = new StyleRegistry();
+  const sheetXmls = safeSheets.map((sh) =>
+    buildWorksheetXml(sh.month, sh.workers, schema, columnFormats, styles)
+  );
+
   entries.push({
     name: 'xl/styles.xml',
-    data: enc.encode(
-      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
-  <numFmts count="1">
-    <numFmt numFmtId="164" formatCode="#,##0.00"/>
-  </numFmts>
-  <fonts count="4">
-    <font><sz val="10"/><name val="Segoe UI"/></font>
-    <font><b/><sz val="10"/><color rgb="FFFFFFFF"/><name val="Segoe UI"/></font>
-    <font><b/><sz val="10"/><color rgb="FF0F4C66"/><name val="Segoe UI"/></font>
-    <font><i/><sz val="10"/><color rgb="FF64748B"/><name val="Segoe UI"/></font>
-  </fonts>
-  <fills count="7">
-    <fill><patternFill patternType="none"/></fill>
-    <fill><patternFill patternType="gray125"/></fill>
-    <fill><patternFill patternType="solid"><fgColor rgb="FF0F4C66"/></patternFill></fill>
-    <fill><patternFill patternType="solid"><fgColor rgb="FFDCEEF3"/></patternFill></fill>
-    <fill><patternFill patternType="solid"><fgColor rgb="FFF8FAFC"/></patternFill></fill>
-    <fill><patternFill patternType="solid"><fgColor rgb="FFF1F7F9"/></patternFill></fill>
-    <fill><patternFill patternType="solid"><fgColor rgb="FFF1F5F9"/></patternFill></fill>
-  </fills>
-  <borders count="2">
-    <border><left/><right/><top/><bottom/><diagonal/></border>
-    <border><left style="thin"><color rgb="FFCBD5E1"/></left><right style="thin"><color rgb="FFCBD5E1"/></right><top style="thin"><color rgb="FFCBD5E1"/></top><bottom style="thin"><color rgb="FFCBD5E1"/></bottom><diagonal/></border>
-  </borders>
-  <cellXfs count="11">
-    <xf numFmtId="0" fontId="0" fillId="0" borderId="1" applyBorder="1"/>
-    <xf numFmtId="0" fontId="1" fillId="2" borderId="1" applyFont="1" applyFill="1" applyBorder="1"/>
-    <xf numFmtId="0" fontId="2" fillId="3" borderId="1" applyFont="1" applyFill="1" applyBorder="1"/>
-    <xf numFmtId="164" fontId="0" fillId="0" borderId="1" applyNumberFormat="1" applyBorder="1"/>
-    <xf numFmtId="0" fontId="0" fillId="4" borderId="1" applyFill="1" applyBorder="1"/>
-    <xf numFmtId="0" fontId="2" fillId="5" borderId="1" applyFont="1" applyFill="1" applyBorder="1"/>
-    <xf numFmtId="164" fontId="2" fillId="5" borderId="1" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1"/>
-    <xf numFmtId="0" fontId="3" fillId="6" borderId="1" applyFont="1" applyFill="1" applyBorder="1"/>
-    <xf numFmtId="164" fontId="3" fillId="6" borderId="1" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1"/>
-    <xf numFmtId="164" fontId="0" fillId="4" borderId="1" applyNumberFormat="1" applyFill="1" applyBorder="1"/>
-    <xf numFmtId="164" fontId="1" fillId="2" borderId="1" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1"/>
-  </cellXfs>
-</styleSheet>`
-    ),
+    data: enc.encode(styles.stylesXml()),
   });
 
-  safeSheets.forEach((s, i) => {
+  sheetXmls.forEach((xml, i) => {
     entries.push({
       name: `xl/worksheets/sheet${i + 1}.xml`,
-      data: enc.encode(buildWorksheetXml(s.month, s.workers, schema)),
+      data: enc.encode(xml),
     });
   });
 

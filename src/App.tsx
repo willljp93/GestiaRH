@@ -126,7 +126,6 @@ function WorkspaceShell() {
     setSession,
     themeMode,
     accentPreset,
-    reduceTransparency,
     windowMaterial,
     materialIntensity,
     backupPrefs,
@@ -192,6 +191,19 @@ function WorkspaceShell() {
     if (typeof window === 'undefined' || !window.matchMedia) return;
     const media = window.matchMedia('(prefers-color-scheme: dark)');
     const onChange = (e: MediaQueryListEvent) => setPrefersDark(e.matches);
+    media.addEventListener('change', onChange);
+    return () => media.removeEventListener('change', onChange);
+  }, []);
+
+  const [systemReducedTransparency, setSystemReducedTransparency] = useState<boolean>(() =>
+    typeof window !== 'undefined' && window.matchMedia
+      ? window.matchMedia('(prefers-reduced-transparency: reduce)').matches
+      : false
+  );
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const media = window.matchMedia('(prefers-reduced-transparency: reduce)');
+    const onChange = (e: MediaQueryListEvent) => setSystemReducedTransparency(e.matches);
     media.addEventListener('change', onChange);
     return () => media.removeEventListener('change', onChange);
   }, []);
@@ -281,25 +293,70 @@ function WorkspaceShell() {
     }
   };
 
-  const baseShellClass = reduceTransparency
-    ? effectiveMode === 'dark'
-      ? 'app-solid-dark'
-      : 'app-solid-light'
-    : effectiveMode === 'dark'
-      ? 'app-mica-dark'
-      : 'app-mica-light';
-  const material = reduceTransparency ? 'solido' : (windowMaterial ?? 'mica');
+  // Windows puede pedir menos transparencias: se respeta como fondo sólido.
+  const material = systemReducedTransparency ? 'solido' : (windowMaterial ?? 'mica');
+  const baseShellClass =
+    material === 'solido'
+      ? effectiveMode === 'dark'
+        ? 'app-solid-dark'
+        : 'app-solid-light'
+      : effectiveMode === 'dark'
+        ? 'app-mica-dark'
+        : 'app-mica-light';
   const shellClass = `${baseShellClass} material-${material}${material !== 'solido' ? ' material-on mica-glass-on' : ''}`;
+
+  // Intensidad 0..100 -> opacidad de superficie 1..0.18 y desenfoque amplio,
+  // para que el cambio se note de verdad en fondo, barra lateral y menús.
+  const intensityT = Math.min(100, Math.max(0, materialIntensity ?? 60)) / 100;
+  const surfaceOpacity = material === 'solido' ? 1 : 1 - intensityT * 0.82;
+  const materialBlur =
+    material === 'acrilico'
+      ? 16 + intensityT * 28
+      : material === 'desenfoque'
+        ? 24 + intensityT * 40
+        : material === 'mica'
+          ? 10 + intensityT * 18
+          : 0;
+
+  const materialNoticeRef = useRef<string>('');
   useEffect(() => {
     const root = document.documentElement;
-    root.style.setProperty('--material-alpha', String((materialIntensity ?? 60) / 100));
+    root.style.setProperty('--material-alpha', String(surfaceOpacity));
+    root.style.setProperty('--material-blur', `${materialBlur}px`);
     root.classList.remove('material-solido', 'material-mica', 'material-acrilico', 'material-desenfoque', 'material-on');
     root.classList.add(`material-${material}`);
     if (material !== 'solido') root.classList.add('material-on');
-    if (IS_TAURI_RUNTIME) {
-      void dataAdapter.setWindowMaterial(material).catch(() => undefined);
+    if (systemReducedTransparency && windowMaterial && windowMaterial !== 'solido') {
+      const key = 'system-reduced-transparency';
+      if (materialNoticeRef.current !== key) {
+        materialNoticeRef.current = key;
+        pushBanner({
+          intent: 'info',
+          title: 'Fondo sólido por ajuste de Windows',
+          body: 'Windows tiene activado «reducir transparencias», así que GestiaRH usa fondo sólido aunque elija cristal en Ajustes.',
+        });
+      }
     }
-  }, [material, materialIntensity]);
+  }, [material, surfaceOpacity, materialBlur, systemReducedTransparency, windowMaterial]);
+
+  // El material nativo solo cambia con el material, no con la intensidad.
+  useEffect(() => {
+    if (IS_TAURI_RUNTIME) {
+      void dataAdapter.setWindowMaterial(material).catch((err: unknown) => {
+        const cause = err instanceof Error ? err.message : '';
+        const key = `material-error:${material}:${cause}`;
+        if (materialNoticeRef.current === key) return;
+        materialNoticeRef.current = key;
+        pushBanner({
+          intent: 'warning',
+          title: 'No se pudo aplicar el cristal',
+          body: `Windows tiene las transparencias desactivadas o este equipo no admite ese material; se usa fondo sólido.${cause ? ` (${cause})` : ''}`,
+        });
+      });
+    }
+    // pushBanner es estable en la práctica; no debe re-disparar el efecto.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [material]);
 
   // Copia automática configurable: al abrir (una vez por sesión) y cada cierto tiempo.
   const autoBackupDoneRef = useRef<string>('');
@@ -317,18 +374,18 @@ function WorkspaceShell() {
   }, [sessionUser, backupPrefs]);
   const accentHex = resolveAccentSwatch(accentPreset);
 
-  const materialAlpha = 1 - ((materialIntensity ?? 60) / 100) * 0.45;
   const sidebarBg = material === 'solido'
     ? tokens.colorNeutralBackground2
     : effectiveMode === 'dark'
-      ? `rgba(24, 30, 36, ${materialAlpha})`
-      : `rgba(255, 255, 255, ${materialAlpha})`;
+      ? `rgba(24, 30, 36, ${surfaceOpacity})`
+      : `rgba(255, 255, 255, ${surfaceOpacity})`;
 
+  const topBarOpacity = Math.max(0.12, surfaceOpacity - 0.08);
   const topBarBg = material === 'solido'
     ? tokens.colorNeutralBackground1
     : effectiveMode === 'dark'
-      ? `rgba(24, 30, 36, ${Math.max(0.35, materialAlpha - 0.07)})`
-      : `rgba(255, 255, 255, ${Math.max(0.35, materialAlpha - 0.06)})`;
+      ? `rgba(24, 30, 36, ${topBarOpacity})`
+      : `rgba(255, 255, 255, ${topBarOpacity})`;
 
   const visibleNav = NAV_ITEMS.filter((n) => !n.adminOnly || sessionUser?.role === 'admin');
 

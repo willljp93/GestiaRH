@@ -25,7 +25,8 @@ use gestiarh_core::excel::{
 use gestiarh_core::models::{
     AdminUserSaveInput, AdminUserSaveResult, ApprovedPosition, ApprovedPositionsOverview,
     AuditBatchResult, AuditItem, AuditStatus, AuthAuditEntry, BackupInfo, BootstrapResult,
-    CatalogItem, CatalogUsage, ComparisonReport, DashboardFilter, DashboardSummaryResponse,
+    CatalogItem, CatalogUsage, ColumnTextFormat, ComparisonReport, DashboardFilter,
+    DashboardSummaryResponse,
     DashboardWidget, ExcelSheetAnalysis, ExportScope, ImportExecutionOptions, ImportSheetMapping,
     ImportSummary, LoginUserProfile, MonthRecord, PasswordResetResult, ReportTemplate,
     RestoreBackupResult, Role, SalaryScale, SchemaColumn, SessionInfo, SheetPreview,
@@ -33,7 +34,7 @@ use gestiarh_core::models::{
     WindowStateConfig, WorkHistoryPeriod, WorkHistorySummary, WorkerExtraProfile, WorkerPageResult,
     WorkerQuery, WorkerRecord,
 };
-use gestiarh_core::pdf::build_report_pdf;
+use gestiarh_core::pdf::{build_report_pdf, PdfOrientation};
 use gestiarh_core::service::{
     apply_salary_scales_to_open_months, bulk_reclassify_workers, clear_month_with_backup,
     compare_months_from_db, compute_dashboard_summary, copy_month, create_empty_month,
@@ -808,23 +809,140 @@ async fn cmd_create_backup_to(
 }
 
 /// Material de ventana (cristal suave/marcado/desenfocado/sólido).
-/// Si el sistema no lo admite, queda sólido sin error visible.
+///
+/// Como en LanEco, se aplica directo con DWM
+/// (`DwmSetWindowAttribute(DWMWA_SYSTEMBACKDROP_TYPE)` +
+/// `DwmExtendFrameIntoClientArea` con márgenes -1) y se comprueba el
+/// HRESULT: el `set_effects` de Tauri traga el error de vibrancy y en un
+/// Windows sin soporte el cristal simplemente no aparecía. Devuelve el
+/// material efectivo aplicado o un error llano para la interfaz.
 #[tauri::command]
-fn cmd_set_window_material(window: tauri::WebviewWindow, material: String) {
-    use tauri::window::{Effect, EffectsBuilder};
-    let effect = match material.as_str() {
-        "mica" => Some(Effect::Mica),
-        "acrilico" => Some(Effect::Acrylic),
-        "desenfoque" => Some(Effect::Blur),
-        _ => None,
+fn cmd_set_window_material(
+    window: tauri::WebviewWindow,
+    material: String,
+) -> Result<String, ErrorPayload> {
+    use tauri::window::Color;
+
+    // DWMSBT_*: NONE=1, MAINWINDOW (Mica)=2, TRANSIENTWINDOW (acrílico)=3,
+    // TABBEDWINDOW (Mica translúcido/desenfoque)=4.
+    let (backdrop, label): (u32, &str) = match material.trim().to_ascii_lowercase().as_str() {
+        "mica" => (2, "mica"),
+        "acrilico" | "acrílico" => (3, "acrilico"),
+        "desenfoque" => (4, "desenfoque"),
+        "solido" | "sólido" | "" => (1, "solido"),
+        other => {
+            return Err(ErrorPayload {
+                code: "VALIDATION_ERROR",
+                message: format!("Material de ventana no conocido: «{other}»."),
+            });
+        }
     };
-    let applied = match effect {
-        Some(e) => window.set_effects(Some(EffectsBuilder::new().effect(e).build())),
-        None => window.set_effects(None),
-    };
-    if applied.is_err() {
-        // Sin aviso al usuario (queda sólido); solo registro diagnóstico.
-        gestiarh_core::diag_log::log_diag("window_material", "apply_failed");
+    let solid = backdrop == 1;
+
+    #[cfg(windows)]
+    {
+        #[repr(C)]
+        struct DwmMargins {
+            cx_left_width: i32,
+            cx_right_width: i32,
+            cy_top_height: i32,
+            cy_bottom_height: i32,
+        }
+        #[link(name = "dwmapi")]
+        extern "system" {
+            fn DwmSetWindowAttribute(
+                hwnd: *mut std::ffi::c_void,
+                attr: u32,
+                pv_attribute: *const std::ffi::c_void,
+                cb_attribute: u32,
+            ) -> i32;
+            fn DwmExtendFrameIntoClientArea(
+                hwnd: *mut std::ffi::c_void,
+                margins: *const DwmMargins,
+            ) -> i32;
+            fn DwmIsCompositionEnabled(enabled: *mut i32) -> i32;
+        }
+        const DWMWA_SYSTEMBACKDROP_TYPE: u32 = 38;
+
+        let hwnd = window.hwnd().map_err(|e| ErrorPayload {
+            code: "WINDOW_ERROR",
+            message: format!("No se pudo obtener la ventana para aplicar el cristal: {e}"),
+        })?;
+        let hwnd_ptr = hwnd.0;
+
+        let mut composition: i32 = 0;
+        // SAFETY: punteros válidos durante la llamada; hwnd es el de la ventana principal.
+        let comp_hr = unsafe { DwmIsCompositionEnabled(&mut composition) };
+        if !solid && (comp_hr < 0 || composition == 0) {
+            return Err(ErrorPayload {
+                code: "WINDOW_MATERIAL_UNSUPPORTED",
+                message: "Este Windows no admite el cristal (composición desactivada);                           se mantiene el fondo sólido."
+                    .into(),
+            });
+        }
+
+        // Fondo transparente para que el backdrop se vea a través del WebView;
+        // en sólido se restablece el fondo por defecto.
+        let bg = if solid {
+            window.set_background_color(None)
+        } else {
+            window.set_background_color(Some(Color(0, 0, 0, 0)))
+        };
+        if let Err(e) = bg {
+            gestiarh_core::diag_log::log_diag("window_material", "background_failed");
+            return Err(ErrorPayload {
+                code: "WINDOW_ERROR",
+                message: format!("No se pudo preparar el fondo de la ventana: {e}"),
+            });
+        }
+
+        // SAFETY: backdrop y márgenes viven durante las llamadas DWM.
+        let hr = unsafe {
+            DwmSetWindowAttribute(
+                hwnd_ptr,
+                DWMWA_SYSTEMBACKDROP_TYPE,
+                (&raw const backdrop).cast(),
+                std::mem::size_of::<u32>() as u32,
+            )
+        };
+        if hr < 0 {
+            gestiarh_core::diag_log::log_diag("window_material", "apply_failed");
+            return Err(ErrorPayload {
+                code: "WINDOW_MATERIAL_UNSUPPORTED",
+                message: "Este Windows no admite ese cristal (hace falta Windows 11);                           se mantiene el fondo sólido."
+                    .into(),
+            });
+        }
+        let margin = if solid { 0 } else { -1 };
+        let margins = DwmMargins {
+            cx_left_width: margin,
+            cx_right_width: margin,
+            cy_top_height: margin,
+            cy_bottom_height: margin,
+        };
+        // SAFETY: márgenes válidos durante la llamada.
+        let extend_hr = unsafe { DwmExtendFrameIntoClientArea(hwnd_ptr, &margins) };
+        if extend_hr < 0 && !solid {
+            gestiarh_core::diag_log::log_diag("window_material", "extend_failed");
+            return Err(ErrorPayload {
+                code: "WINDOW_MATERIAL_UNSUPPORTED",
+                message: "Windows no dejó extender el cristal a toda la ventana;                           se mantiene el fondo sólido."
+                    .into(),
+            });
+        }
+        Ok(label.to_string())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (window, backdrop);
+        if solid {
+            Ok(label.to_string())
+        } else {
+            Err(ErrorPayload {
+                code: "WINDOW_MATERIAL_UNSUPPORTED",
+                message: "El cristal de ventana solo está disponible en Windows.".into(),
+            })
+        }
     }
 }
 
@@ -1054,6 +1172,7 @@ async fn cmd_export_excel(
     state: State<'_, AppState>,
     output_path: String,
     scope: ExportScope,
+    column_formats: Option<BTreeMap<String, ColumnTextFormat>>,
     token: Option<String>,
 ) -> Result<usize, ErrorPayload> {
     let conn_arc = Arc::clone(&state.conn);
@@ -1061,7 +1180,13 @@ async fn cmd_export_excel(
         let conn = lock_conn_arc(&conn_arc)?;
         let actor = require_session(&conn, token)?;
         let path = validate_file_path(&output_path, false, &["xlsx"])?;
-        export_workbook_from_db(&conn, &actor, &path, scope).map_err(map_err)
+        export_workbook_from_db(
+            &conn,
+            &actor,
+            &path,
+            scope,
+            &column_formats.unwrap_or_default(),
+        ).map_err(map_err)
     })
     .await
     .map_err(join_err)?
@@ -1121,6 +1246,7 @@ async fn cmd_generate_report_pdf(
     title: String,
     subtitle: String,
     lines: Vec<String>,
+    orientation: Option<String>,
     token: Option<String>,
 ) -> Result<(), ErrorPayload> {
     let conn_arc = Arc::clone(&state.conn);
@@ -1137,7 +1263,13 @@ async fn cmd_generate_report_pdf(
         }
         drop(conn);
         let path = validate_file_path(&output_path, false, &["pdf"])?;
-        let bytes = build_report_pdf(&institution, &title, &subtitle, &lines);
+        let bytes = build_report_pdf(
+            &institution,
+            &title,
+            &subtitle,
+            &lines,
+            PdfOrientation::from_frontend(orientation.as_deref()),
+        );
         let tmp = path.with_extension(format!("pdf.{}.tmp", Uuid::new_v4()));
         fs::write(&tmp, &bytes).map_err(|e| ErrorPayload {
             code: "IO_ERROR",

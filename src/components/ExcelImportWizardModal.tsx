@@ -179,15 +179,20 @@ const EXTRA_CORE_OVERRIDE_KEYS = [
   { key: 'id_tarjeta', label: 'ID Tarjeta' },
   { key: 'categoria', label: 'Categoría' },
   { key: 'grupo', label: 'Escala salarial' },
-  { key: 'plaza', label: 'Plaza' },
   { key: 'estamento', label: 'Área' },
   { key: 'es_cuadro', label: 'Es Cuadro' },
   { key: 'vinculo', label: 'Situación laboral' },
-  { key: 'certificado_medico', label: 'Cert. Médico' },
-  { key: 'licencia_maternidad', label: 'Lic. Maternidad' },
   { key: '__plaza_ocupada', label: 'Plaza cubierta' },
   { key: '__en_mision', label: 'En misión' },
 ] as const;
+
+/** Columnas eliminadas (y Sexo, que se deriva del carné): no se mapean. */
+const REMOVED_MAPPING_KEYS = new Set([
+  'plaza',
+  'certificado_medico',
+  'licencia_maternidad',
+  'sexo',
+]);
 
 function buildTargetPeriodsMap(forms: Record<string, SheetFormState>): Record<string, string> {
   const out: Record<string, string> = {};
@@ -208,6 +213,7 @@ function buildOverridesMap(
   for (const [sheet, form] of Object.entries(forms)) {
     const clean: Record<string, string> = {};
     for (const [k, v] of Object.entries(form.columnOverrides ?? {})) {
+      if (REMOVED_MAPPING_KEYS.has(k)) continue;
       const trimmed = v.trim().toUpperCase();
       if (trimmed) clean[k] = trimmed;
     }
@@ -222,6 +228,7 @@ function validateSheetOverrides(
 ): string | null {
   const seenLetters = new Map<string, string>();
   for (const [key, rawVal] of Object.entries(overrides)) {
+    if (REMOVED_MAPPING_KEYS.has(key)) continue;
     const letter = rawVal.trim().toUpperCase();
     if (!letter) continue;
     if (!/^[A-Z]{1,2}$/.test(letter)) {
@@ -244,6 +251,7 @@ function buildAnalysisSignature(forms: Record<string, SheetFormState>): string {
       const ovKeys = Object.keys(f.columnOverrides ?? {}).sort();
       const ov: Record<string, string> = {};
       for (const k of ovKeys) {
+        if (REMOVED_MAPPING_KEYS.has(k)) continue;
         const val = (f.columnOverrides[k] ?? '').trim().toUpperCase();
         if (val) ov[k] = val;
       }
@@ -259,7 +267,7 @@ function friendlyFieldLabel(key?: string | null): string {
     categoria: 'Categoría',
     grupo: 'Grupo Salarial',
     ci: 'Carné de identidad',
-    plaza: 'Plaza',
+    sexo: 'Sexo',
     cargo: 'Cargo',
     estamento: 'Área',
     vinculo: 'Situación laboral',
@@ -331,7 +339,9 @@ function groupRowWarnings(errors: string[]): GroupedRowWarning[] {
     const invalidMoney = body.match(/monto inválido en '([^']+)'/i);
     const fieldError = body.match(/^'([^']+)'\s*\((.+)\)\.?$/);
     if (/duplicad/i.test(body)) {
-      label = 'Carné duplicado en la misma plaza';
+      label = 'Carné duplicado en la misma área';
+    } else if (/plantilla/i.test(body) && /(situaci|v[ií]nculo)/i.test(body)) {
+      label = 'Situación laboral «Plantilla» en el archivo: se toma como sin situación';
     } else if (invalidMoney) {
       label = `Monto no válido en «${friendlyFieldLabel(invalidMoney[1])}»`;
     } else if (fieldError) {
@@ -392,6 +402,7 @@ export function ExcelImportWizardModal({
         (c) =>
           !quickSet.has(c.key) &&
           !coreSet.has(c.key) &&
+          !REMOVED_MAPPING_KEYS.has(c.key) &&
           c.key !== 'g_elec' &&
           c.label.trim().toLowerCase().replace(/\s+/g, '') !== 'g.elec'
       )
@@ -659,6 +670,7 @@ export function ExcelImportWizardModal({
         const m = (f.month.trim() || '01').padStart(2, '0');
         const cleanOv: Record<string, string> = {};
         for (const [k, v] of Object.entries(f.columnOverrides ?? {})) {
+          if (REMOVED_MAPPING_KEYS.has(k)) continue;
           if (v.trim()) cleanOv[k] = v.trim().toUpperCase();
         }
         return {
@@ -723,6 +735,7 @@ export function ExcelImportWizardModal({
                   key={s.num}
                   type="button"
                   className={`${styles.stepBtn} ${step === s.num ? styles.stepBtnActive : ''}`}
+                  aria-current={step === s.num ? 'step' : undefined}
                   disabled={
                     (visibleAnalyses.length === 0 && s.num > 1) ||
                     (isAnalysisDirty && s.num > 1) ||
@@ -842,6 +855,7 @@ export function ExcelImportWizardModal({
                         <Input
                           size="small"
                           className="mono-num"
+                          aria-label={`${ov.label}: letra de la columna en el Excel`}
                           style={{ width: '100%', minWidth: 0 }}
                           placeholder={detectedLetter(ov.key) ?? 'Letra'}
                           value={form?.columnOverrides?.[ov.key] ?? ''}
@@ -997,7 +1011,9 @@ export function ExcelImportWizardModal({
                                 {sh.detectedColumns.map((dc) => (
                                   <Badge key={`${dc.letter}-${dc.index}`} appearance="outline">
                                     {dc.letter}: {dc.headerText || '—'}
-                                    {dc.mappedKey ? ` → ${friendlyFieldLabel(dc.mappedKey)}` : ''}
+                                    {dc.mappedKey && !REMOVED_MAPPING_KEYS.has(dc.mappedKey)
+                                      ? ` → ${friendlyFieldLabel(dc.mappedKey)}`
+                                      : ''}
                                     {dc.inferredType ? ` (${friendlyTypeLabel(dc.inferredType)})` : ''}
                                   </Badge>
                                 ))}
@@ -1391,8 +1407,11 @@ export function ExcelImportWizardModal({
                           overflow: 'hidden',
                         }}
                       >
-                        <div
+                        <button
+                          type="button"
                           className={styles.areaGroupHeader}
+                          aria-expanded={!isCollapsed}
+                          style={{ width: '100%', border: 'none', font: 'inherit', textAlign: 'left' }}
                           onClick={() =>
                             setCollapsedAreas((p) => ({ ...p, [areaName]: !p[areaName] }))
                           }
@@ -1404,7 +1423,7 @@ export function ExcelImportWizardModal({
                           <span style={{ color: tokens.colorNeutralForeground3 }}>
                             {list.length} fila(s) en vista previa
                           </span>
-                        </div>
+                        </button>
                         {!isCollapsed &&
                           list.slice(0, 25).map((w) => (
                             <div
@@ -1422,8 +1441,12 @@ export function ExcelImportWizardModal({
                                 {w.esCuadro && <Badge size="small" color="brand">Cuadro</Badge>}
                                 {!w.plazaOcupada && <Badge size="small" color="subtle">Vacante</Badge>}
                                 {w.enMision && <Badge size="small" color="informative">Misión</Badge>}
-                                {w.certificadoMedico && <Badge size="small" color="warning">Cert. Méd.</Badge>}
-                                {w.licenciaMaternidad && <Badge size="small" color="important">Maternidad</Badge>}
+                                {/^cert(\.|ificado) médico$/i.test(w.vinculo.trim()) && (
+                                  <Badge size="small" color="warning">Cert. Méd.</Badge>
+                                )}
+                                {/^lic(\.|encia de) maternidad$/i.test(w.vinculo.trim()) && (
+                                  <Badge size="small" color="important">Maternidad</Badge>
+                                )}
                               </span>
                               <span className="mono-num">{w.ci || '—'}</span>
                               <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>

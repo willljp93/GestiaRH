@@ -19,3 +19,6 @@ rand_core.workspace = true
 sha2.workspace = true
 hex.workspace = true
 dirs.workspace = true
+
+[dev-dependencies]
+zip = "9"

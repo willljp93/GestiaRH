@@ -62,7 +62,7 @@ import {
   INDICATOR_META,
   useAppStore,
 } from '../store/useAppStore';
-import { ageFromCi, sexFromCi } from '../utils/ci';
+import { ageFromCi, sexCodeFromCi, sexFromCi, sexNameFromCode } from '../utils/ci';
 import { formatCubanCents, formatIntegerLocale } from '../utils/format';
 import { normalizeGrupoLabel, romanToInt } from '../utils/roman';
 
@@ -159,7 +159,6 @@ const GROUP_BY_OPTIONS = [
   { value: 'categoria', label: 'Agrupar: Categoría' },
   { value: 'grupo', label: 'Agrupar: Escala salarial' },
   { value: 'cargo', label: 'Agrupar: Cargo' },
-  { value: 'plaza', label: 'Agrupar: Plaza' },
   { value: 'vinculo', label: 'Agrupar: Situación laboral' },
   { value: 'none', label: 'Sin agrupar' },
 ];
@@ -172,7 +171,7 @@ const HEADER_TOOLTIPS: Record<string, string> = {
   categoria: 'Categoría ocupacional (pase el cursor por cada fila para ver el código)',
   grupo: 'Grupo de escala salarial (pase el cursor por cada fila para ver el otro formato y el salario)',
   estamento: 'Área o departamento al que pertenece la plaza',
-  vinculo: 'Situación laboral del trabajador (Plantilla, Pluriempleo, Contrato Determinado, Misión, Prestaciones, Subsidio, Peritaje o Licencia sin Sueldo)',
+  vinculo: 'Situación laboral del trabajador; puede quedar vacía (Pluriempleo, Contrato Determinado, Misión, Prestaciones, Subsidio, Peritaje, Licencia sin Sueldo, Cert. médico o Lic. maternidad)',
   sal_escala: 'Salario escala básico mensual en pesos cubanos (CUP)',
   sal_cargo: 'Salario por el cargo desempeñado (CUP)',
   antig_anios: 'Antigüedad acumulada del historial laboral en formato años.meses',
@@ -196,6 +195,7 @@ const HEADER_TOOLTIPS: Record<string, string> = {
 const ALT_NAME_COLUMNS = [
   { key: 'categoria', label: 'Categorías', trueLabel: 'Nombre', falseLabel: 'Código', trueFirst: false },
   { key: 'grupo', label: 'Grupo', trueLabel: 'Número', falseLabel: 'Romano', trueFirst: true },
+  { key: 'sexo', label: 'Sexo', trueLabel: 'Nombre', falseLabel: 'F/M', trueFirst: false },
   { key: 'vinculo', label: 'Situación laboral', trueLabel: 'Nombre', falseLabel: 'Código', trueFirst: false },
   { key: 'cargo', label: 'Cargos', trueLabel: 'Nombre', falseLabel: 'Código', trueFirst: false },
 ];
@@ -220,7 +220,6 @@ function filterWidth(text: string, active: boolean, max = 230): number {
 }
 
 const BUILTIN_SITUACIONES = [
-  'Plantilla',
   'Pluriempleo',
   'Contrato Determinado',
   'Misión',
@@ -229,6 +228,8 @@ const BUILTIN_SITUACIONES = [
   'Subsidio',
   'Peritaje',
   'Licencia sin Sueldo',
+  'Cert. médico',
+  'Lic. maternidad',
 ];
 
 function formatAntigAniosTooltip(raw: unknown): string {
@@ -280,13 +281,11 @@ function isIndicatorActive(
       return w.vinculo === 'Pluriempleo';
     case 'certificado_medico':
       return (
-        w.certificadoMedico ||
         w.vinculo.trim() === 'Cert. médico' ||
         w.vinculo.trim() === 'Certificado médico'
       );
     case 'licencia_maternidad':
       return (
-        w.licenciaMaternidad ||
         w.vinculo.trim() === 'Lic. maternidad' ||
         w.vinculo.trim() === 'Licencia de maternidad'
       );
@@ -303,11 +302,9 @@ function isIndicatorActive(
   }
 }
 
-const INDICATOR_GOVERNED_SCHEMA_KEYS = new Set([
-  'es_cuadro',
-  'certificado_medico',
-  'licencia_maternidad',
-]);
+const INDICATOR_GOVERNED_SCHEMA_KEYS = new Set(['es_cuadro']);
+/** Columnas eliminadas en CI #132: no salen aunque un esquema viejo las traiga. */
+const REMOVED_SCHEMA_KEYS = new Set(['plaza', 'certificado_medico', 'licencia_maternidad']);
 
 const MONTH_NAMES = [
   'Enero',
@@ -332,14 +329,22 @@ function getMonthShortName(period: string): string {
 const PAGE_SIZE = 200;
 
 /** Columnas calculadas desde el carné; no existen en el esquema ni en el servidor. */
-const DERIVED_CI_COLUMN_IDS = new Set(['edad', 'sexo']);
+/** Solo Edad es derivada local; Sexo es columna del esquema (fields.sexo). */
+const DERIVED_CI_COLUMN_IDS = new Set(['edad']);
 
 function edadDe(w: WorkerRecord): number | null {
   return w.plazaOcupada ? ageFromCi(w.ci) : null;
 }
 
 function sexoDe(w: WorkerRecord): 'Masculino' | 'Femenino' | null {
-  return w.plazaOcupada ? sexFromCi(w.ci) : null;
+  if (!w.plazaOcupada) return null;
+  return sexNameFromCode(w.fields.sexo) ?? sexFromCi(w.ci);
+}
+
+function sexoCodigoDe(w: WorkerRecord): 'F' | 'M' | '' {
+  if (!w.plazaOcupada) return '';
+  const stored = String(w.fields.sexo ?? '').trim().toUpperCase();
+  return stored === 'F' || stored === 'M' ? stored : sexCodeFromCi(w.ci);
 }
 
 export function PlantillaPage() {
@@ -373,6 +378,7 @@ export function PlantillaPage() {
         grupo: true,
         vinculo: true,
         cargo: true,
+        sexo: false,
         ...(rawPrefs?.showAltNamesByColumn ?? {}),
       },
       indicatorDisplay: {
@@ -486,7 +492,7 @@ export function PlantillaPage() {
             ? true
             : undefined;
     const primarySort = sorting[0];
-    // Edad/Sexo se calculan desde el carné y el servidor no los conoce:
+    // Edad se calcula desde el carné y el servidor no la conoce:
     // se trae todo el conjunto filtrado y se ordena y pagina aquí abajo.
     const derivedSort =
       primarySort && DERIVED_CI_COLUMN_IDS.has(primarySort.id) ? primarySort : undefined;
@@ -557,7 +563,7 @@ export function PlantillaPage() {
   }, [pageResult?.groupSummaries]);
   const totalPages = Math.max(1, Math.ceil(filteredCount / PAGE_SIZE));
 
-  // Filas a mostrar: con orden por Edad/Sexo, `workers` trae todo el
+  // Filas a mostrar: con orden por Edad, `workers` trae todo el
   // conjunto filtrado (ver queryParams) y aquí se ordena y se pagina.
   // Vacante o sin carné (—) queda siempre al final, en ambos sentidos.
   const displayWorkers = useMemo(() => {
@@ -630,6 +636,7 @@ export function PlantillaPage() {
     }
     for (const c of catalogs.filter((x) => x.catalogKey === 'vinculos' && x.active)) {
       const lbl = c.label.trim();
+      if (lbl.toLowerCase() === 'plantilla') continue;
       if (lbl && !seen.has(lbl.toLowerCase())) {
         seen.add(lbl.toLowerCase());
         list.push(lbl);
@@ -670,7 +677,7 @@ export function PlantillaPage() {
     const sortedSchema = [...schema].sort((a, b) => a.sortOrder - b.sortOrder);
 
     for (const col of sortedSchema) {
-      if (INDICATOR_GOVERNED_SCHEMA_KEYS.has(col.key)) continue;
+      if (INDICATOR_GOVERNED_SCHEMA_KEYS.has(col.key) || REMOVED_SCHEMA_KEYS.has(col.key)) continue;
 
       if (col.key === 'id_tarjeta') {
         baseCols.push({
@@ -851,11 +858,11 @@ export function PlantillaPage() {
         baseCols.push({
           id: 'grupo',
           accessorFn: (w) => romanToInt(w.grupo || '') ?? 0,
-          header: 'Grupo',
+          header: col.label,
           meta: {
-            label: 'Grupo',
-            defaultWidth: 84,
-            minWidth: 72,
+            label: col.label,
+            defaultWidth: 108,
+            minWidth: 92,
             align: 'center',
             tooltip: HEADER_TOOLTIPS.grupo,
           } satisfies DataTableColumnMeta,
@@ -925,22 +932,29 @@ export function PlantillaPage() {
             );
           },
         });
-      } else if (col.key === 'plaza') {
+      } else if (col.key === 'sexo') {
+        const showName = prefs.showAltNamesByColumn.sexo === true;
         baseCols.push({
-          id: 'plaza',
-          accessorKey: 'plaza',
+          id: 'sexo',
+          accessorFn: (w) => sexoCodigoDe(w),
           header: col.label,
           meta: {
             label: col.label,
-            defaultWidth: col.width,
-            minWidth: 64,
-            align: 'left',
+            defaultWidth: showName ? 96 : 58,
+            minWidth: 48,
+            align: 'center',
+            tooltip: HEADER_TOOLTIPS.sexo,
           } satisfies DataTableColumnMeta,
-          cell: ({ row }) => (
-            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-              {row.original.plaza || '—'}
-            </span>
-          ),
+          cell: ({ row }) => {
+            const code = sexoCodigoDe(row.original);
+            if (!code) return <span style={{ color: tokens.colorNeutralForeground4 }}>—</span>;
+            const full = code === 'F' ? 'Femenino' : 'Masculino';
+            return (
+              <Tooltip content={full} relationship="description">
+                <span>{showName ? full : code}</span>
+              </Tooltip>
+            );
+          },
         });
       } else if (col.key === 'antig_anios') {
         baseCols.push({
@@ -1030,16 +1044,35 @@ export function PlantillaPage() {
             label: col.label,
             defaultWidth: col.width,
             minWidth: 48,
-            align: 'center',
+            align: col.fieldType === 'integer' ? 'center' : 'left',
             tooltip: HEADER_TOOLTIPS[col.key],
           } satisfies DataTableColumnMeta,
+          cell: ({ row }) => {
+            const raw = row.original.fields[col.key];
+            if (raw == null || raw === '') {
+              return <span style={{ color: tokens.colorNeutralForeground4 }}>—</span>;
+            }
+            if (col.fieldType === 'boolean') {
+              const yes =
+                typeof raw === 'boolean' ? raw : /^(s[ií]|true|1)$/i.test(String(raw));
+              return <span>{yes ? 'Sí' : 'No'}</span>;
+            }
+            if (col.fieldType === 'integer') {
+              const n = typeof raw === 'number' ? Math.trunc(raw) : Number.parseInt(String(raw), 10);
+              return <span className="mono-num">{Number.isFinite(n) ? n : String(raw)}</span>;
+            }
+            return (
+              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                {String(raw)}
+              </span>
+            );
+          },
         });
       }
     }
 
-    // Edad y Sexo calculados desde el carné, junto a la columna del carné.
-    // Visibles por defecto (no están en el esquema ni en hiddenColumns) y
-    // ocultables desde «Columnas y alineación» como las demás.
+    // Edad calculada desde el carné, junto a Sexo (columna del esquema).
+    // Visible por defecto y ocultable desde «Columnas y alineación».
     const derivedCiCols: DataColumnDef<WorkerRecord>[] = [
       {
         id: 'edad',
@@ -1061,29 +1094,11 @@ export function PlantillaPage() {
           );
         },
       },
-      {
-        id: 'sexo',
-        accessorFn: (w) => sexoDe(w),
-        header: 'Sexo',
-        meta: {
-          label: 'Sexo',
-          defaultWidth: 94,
-          minWidth: 78,
-          align: 'left',
-          tooltip: HEADER_TOOLTIPS.sexo,
-        } satisfies DataTableColumnMeta,
-        cell: ({ row }) => {
-          const sexo = sexoDe(row.original);
-          return sexo == null ? (
-            <span style={{ color: tokens.colorNeutralForeground4 }}>—</span>
-          ) : (
-            <span>{sexo}</span>
-          );
-        },
-      },
     ];
+    const sexoIndex = baseCols.findIndex((c) => c.id === 'sexo');
     const ciIndex = baseCols.findIndex((c) => c.id === 'ci');
-    if (ciIndex >= 0) baseCols.splice(ciIndex + 1, 0, ...derivedCiCols);
+    const anchor = sexoIndex >= 0 ? sexoIndex : ciIndex;
+    if (anchor >= 0) baseCols.splice(anchor + 1, 0, ...derivedCiCols);
     else baseCols.push(...derivedCiCols);
 
     // Columnas dinámicas para indicadores configurados como 'column'
@@ -1148,7 +1163,7 @@ export function PlantillaPage() {
       return schemaDefaultHidden;
     }
     // La antigua columna «Romano» ya no existe: se descarta de preferencias guardadas.
-    return prefs.hiddenColumns.filter((c) => c !== 'grupo_romano');
+    return prefs.hiddenColumns.filter((c) => c !== 'grupo_romano' && !REMOVED_SCHEMA_KEYS.has(c));
   }, [schema, prefs.hiddenColumns]);
 
   const toggleColumn = (colId: string) => {
@@ -1259,7 +1274,7 @@ export function PlantillaPage() {
       ? 'Solo vacantes'
       : filterVacante === 'cubierta'
         ? 'Solo cubiertas'
-        : 'Plaza';
+        : 'Cubiertas/Vacantes';
 
   const indicatorHalf = Math.ceil(INDICATOR_META.length / 2);
   const indicatorColumns = [
@@ -1279,7 +1294,7 @@ export function PlantillaPage() {
       id: '',
       idTarjeta: null,
       ci: '',
-      plaza: 'Plantilla',
+      fields: { ...w.fields, sexo: '' },
       nombre: `${w.nombre} (Copia)`,
     });
     setModalOpen(true);
@@ -1289,7 +1304,7 @@ export function PlantillaPage() {
     (w: WorkerRecord) => {
       setDeleteTargetIds([w.id]);
       setDeleteTargetSummary(
-        `¿Eliminar a "${w.nombre}" (${w.ci || 'Sin carné'} · ${w.plaza}) del mes ${activeMonthLabel}?`
+        `¿Eliminar a "${w.nombre}" (${w.ci || 'Sin carné'} · ${w.estamento}) del mes ${activeMonthLabel}?`
       );
     },
     [activeMonthLabel]
@@ -1325,7 +1340,6 @@ export function PlantillaPage() {
       if (prefs.groupBy === 'categoria') return w.categoria;
       if (prefs.groupBy === 'grupo') return w.grupo;
       if (prefs.groupBy === 'cargo') return w.cargo;
-      if (prefs.groupBy === 'plaza') return w.plaza;
       if (prefs.groupBy === 'vinculo') return w.vinculo;
       return w.estamento;
     },
@@ -1505,13 +1519,13 @@ export function PlantillaPage() {
         zebraRows={zebraRows}
         pinnedColumnIds={prefs.pinnedColumnIds ?? ['id_tarjeta','nombre']}
         onTogglePinColumn={handleTogglePinColumn}
-        searchPlaceholder="Buscar por tarjeta, nombre, carné, cargo o plaza…"
+        searchPlaceholder="Buscar por tarjeta, nombre, carné o cargo…"
         searchValue={searchText}
         onSearchChange={(val) => {
           setSearchText(val);
           setPage(1);
         }}
-        getSearchText={(w) => `${w.idTarjeta ?? ''} ${w.nombre} ${w.ci} ${w.cargo} ${w.plaza}`}
+        getSearchText={(w) => `${w.idTarjeta ?? ''} ${w.nombre} ${w.ci} ${w.cargo}`}
         disableClientSearchFilter
         manualSorting
         sorting={sorting}
@@ -1645,12 +1659,12 @@ export function PlantillaPage() {
 
             <FilterShell
               active={filterVacante !== 'all'}
-              clearLabel="Limpiar filtro de plaza"
+              clearLabel="Limpiar filtro de cubiertas y vacantes"
               onClear={() => { setFilterVacante('all'); setPage(1); }}
             >
               <Dropdown
                 size="small"
-                aria-label="Filtrar por estado de plaza"
+                aria-label="Filtrar por cubiertas o vacantes"
                 value={plazaFilterText}
                 selectedOptions={[filterVacante]}
                 onOptionSelect={(_, d) => {
@@ -1659,7 +1673,7 @@ export function PlantillaPage() {
                 }}
                 style={{ width: `${filterWidth(plazaFilterText, filterVacante !== 'all')}px`, minWidth: `${filterWidth(plazaFilterText, filterVacante !== 'all')}px`, flexShrink: 0 }}
               >
-                <Option value="all">Todas las plazas</Option>
+                <Option value="all">Cubiertas y vacantes</Option>
                 <Option value="cubierta">Solo cubiertas</Option>
                 <Option value="vacante">Solo vacantes</Option>
               </Dropdown>
@@ -1670,6 +1684,7 @@ export function PlantillaPage() {
                 size="small"
                 appearance={filterAuditOnly ? 'subtle' : 'outline'}
                 aria-pressed={filterAuditOnly}
+                style={{ height: '24px', minHeight: '24px' }}
                 onClick={() => {
                   setFilterAuditOnly((v) => !v);
                   setPage(1);
@@ -1953,7 +1968,7 @@ export function PlantillaPage() {
                     const one = workers.find((w) => w.id === selectedIds[0]);
                     setDeleteTargetSummary(
                       one
-                        ? `¿Eliminar a "${one.nombre}" (${one.ci || 'Sin carné'} · ${one.plaza}) del mes ${activeMonth?.label ?? ''}?`
+                        ? `¿Eliminar a "${one.nombre}" (${one.ci || 'Sin carné'} · ${one.estamento}) del mes ${activeMonth?.label ?? ''}?`
                         : `¿Eliminar el registro seleccionado del mes ${activeMonth?.label ?? ''}?`
                     );
                   } else {

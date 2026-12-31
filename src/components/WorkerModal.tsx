@@ -38,24 +38,25 @@ import type {
   WorkerRecord,
 } from '../api/types';
 import { formatCubanCents, isValidCi11, normalizeCi11, parseCubanMoneyToCents } from '../utils/format';
+import { sexFromCi } from '../utils/ci';
 import { AvatarCropModal } from './AvatarCropModal';
 
 const useStyles = makeStyles({
   sectionTitle: {
     display: 'block',
-    marginBottom: '6px',
-    marginTop: '6px',
+    marginBottom: '4px',
+    marginTop: '8px',
     color: tokens.colorNeutralForeground2,
   },
   twoColCompact: {
     display: 'grid',
-    gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))',
-    gap: '8px 16px',
-    marginBottom: '10px',
+    gridTemplateColumns: 'repeat(auto-fit, minmax(330px, 1fr))',
+    gap: '5px 14px',
+    marginBottom: '4px',
   },
   hRow: {
     display: 'grid',
-    gridTemplateColumns: '128px minmax(0, 1fr)',
+    gridTemplateColumns: '118px minmax(0, 1fr)',
     alignItems: 'center',
     gap: '8px',
   },
@@ -74,35 +75,37 @@ const useStyles = makeStyles({
     color: tokens.colorPaletteRedForeground1,
     marginTop: '-4px',
   },
-  switchesBar: {
+  topBar: {
     display: 'flex',
-    gap: '8px 12px',
+    alignItems: 'center',
+    gap: '6px 16px',
     flexWrap: 'wrap',
-    padding: '6px 8px',
+    padding: '5px 8px',
     fontSize: '12px',
     borderRadius: '6px',
     backgroundColor: tokens.colorNeutralBackground2,
     border: `1px solid ${tokens.colorNeutralStroke2}`,
-    marginBottom: '10px',
+    marginBottom: '6px',
   },
   gridMoney: {
     display: 'grid',
-    gridTemplateColumns: 'repeat(auto-fit, minmax(235px, 1fr))',
-    gap: '10px 16px',
-    marginBottom: '6px',
+    gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))',
+    gap: '3px 14px',
+    marginBottom: '2px',
   },
   moneyGroupTitle: {
     display: 'block',
-    marginTop: '10px',
-    marginBottom: '6px',
+    marginTop: '6px',
+    marginBottom: '3px',
     color: tokens.colorNeutralForeground3,
     textTransform: 'uppercase',
     letterSpacing: '0.04em',
   },
   moneyField: {
-    display: 'flex',
-    flexDirection: 'column',
-    gap: '4px',
+    display: 'grid',
+    gridTemplateColumns: 'minmax(105px, 1fr) 132px',
+    alignItems: 'center',
+    gap: '2px 8px',
     minWidth: 0,
   },
   moneyLabel: {
@@ -113,32 +116,15 @@ const useStyles = makeStyles({
     textOverflow: 'ellipsis',
     whiteSpace: 'nowrap',
   },
-  photoRow: {
-    display: 'flex',
-    alignItems: 'center',
-    gap: '10px',
-    flexWrap: 'wrap',
-    marginBottom: '10px',
-  },
-  totalStrip: {
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    padding: '9px 14px',
-    borderRadius: '6px',
-    backgroundColor: tokens.colorSubtleBackgroundSelected,
-    border: `1px solid ${tokens.colorBrandStroke2}`,
-    marginTop: '8px',
-  },
   historyCard: {
     display: 'flex',
     flexDirection: 'column',
-    gap: '12px',
-    padding: '12px',
+    gap: '7px',
+    padding: '8px',
     borderRadius: '8px',
     backgroundColor: tokens.colorNeutralBackground2,
     border: `1px solid ${tokens.colorNeutralStroke2}`,
-    marginBottom: '12px',
+    marginBottom: '4px',
   },
   historySummaryBar: {
     display: 'flex',
@@ -152,7 +138,7 @@ const useStyles = makeStyles({
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: '8px',
-    padding: '8px 12px',
+    padding: '4px 8px',
     borderRadius: '6px',
     backgroundColor: tokens.colorNeutralBackground1,
     border: `1px solid ${tokens.colorNeutralStroke2}`,
@@ -163,7 +149,7 @@ const useStyles = makeStyles({
     gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))',
     gap: '8px',
     alignItems: 'end',
-    padding: '10px',
+    padding: '7px',
     borderRadius: '6px',
     backgroundColor: tokens.colorNeutralBackground1,
     border: `1px solid ${tokens.colorNeutralStroke2}`,
@@ -178,17 +164,14 @@ const workerSchema = z
       .string()
       .trim()
       .refine((v) => v.length === 0 || isValidCi11(v), 'Si indica CI debe contener exactamente 11 dígitos.'),
-    plaza: z.string().trim().min(1, 'Seleccione la plaza.'),
     categoria: z.string().min(1, 'Seleccione categoría.'),
     grupo: z.string().min(1, 'Seleccione la escala salarial.'),
     estamento: z.string().min(1, 'Seleccione Área.'),
-    vinculo: z.string().trim().min(1, 'Seleccione situación laboral.'),
+    vinculo: z.string().trim(),
     cargo: z.string().min(2, 'Seleccione o escriba cargo.'),
     plazaOcupada: z.boolean(),
     enMision: z.boolean(),
     esCuadro: z.boolean(),
-    certificadoMedico: z.boolean(),
-    licenciaMaternidad: z.boolean(),
     direccion: z.string().trim(),
     movil1: z.string().trim(),
     movil2: z.string().trim(),
@@ -227,6 +210,12 @@ interface WorkerModalProps {
   onSave: (worker: WorkerRecord) => Promise<void>;
 }
 
+/** «Plantilla» ya no es una situación laboral: se trata como sin situación. */
+function normalizeVinculo(value: string | null | undefined): string {
+  const clean = (value ?? '').trim();
+  return clean.toLowerCase() === 'plantilla' ? '' : clean;
+}
+
 const BASE_KEYS = new Set([
   'id_tarjeta',
   'nombre',
@@ -236,6 +225,9 @@ const BASE_KEYS = new Set([
   'cargo',
   'estamento',
   'vinculo',
+  'sexo',
+  'edad',
+  // Columnas eliminadas del esquema: si un esquema viejo aún las trae, no se editan.
   'plaza',
   'es_cuadro',
   'en_mision',
@@ -247,10 +239,18 @@ const BASE_KEYS = new Set([
   'g_elec',
 ]);
 
-/** G.ELEC ya no se muestra ni se edita; Plaza vive solo en la sección 1. */
+/** Columnas que ya no se muestran ni se editan en el formulario. */
 function isHiddenOtherColumn(col: SchemaColumn): boolean {
   const label = col.label.trim().toLowerCase().replace(/\s+/g, '');
-  return col.key === 'g_elec' || label === 'g.elec' || label === 'gelec' || label === 'plaza';
+  return (
+    col.key === 'g_elec' ||
+    label === 'g.elec' ||
+    label === 'gelec' ||
+    col.key === 'plaza' ||
+    col.key === 'certificado_medico' ||
+    col.key === 'licencia_maternidad' ||
+    col.key === 'sexo'
+  );
 }
 
 /** Agrupa los importes por conceptos parecidos para leerlos de un vistazo. */
@@ -336,7 +336,20 @@ export function WorkerModal({
   const extraColumns = useMemo(
     () =>
       schema
-        .filter((c) => !BASE_KEYS.has(c.key) && !isHiddenOtherColumn(c) && c.fieldType !== 'money' && !schema.some((m) => m.fieldType === 'money' && m.label.trim().toLowerCase() === c.label.trim().toLowerCase()))
+        .filter(
+          (c) =>
+            !BASE_KEYS.has(c.key) &&
+            !isHiddenOtherColumn(c) &&
+            c.fieldType !== 'money' &&
+            // Una columna base que repite la etiqueta de un importe ya se ve
+            // en Importes; una personalizada nueva se muestra siempre.
+            (!c.lockedBase ||
+              !schema.some(
+                (m) =>
+                  m.fieldType === 'money' &&
+                  m.label.trim().toLowerCase() === c.label.trim().toLowerCase()
+              ))
+        )
         .sort((a, b) => a.sortOrder - b.sortOrder),
     [schema]
   );
@@ -354,17 +367,14 @@ export function WorkerModal({
       nombre: '',
       idTarjetaText: '',
       ci: '',
-      plaza: 'Plantilla',
       categoria: '',
       grupo: '',
       estamento: '',
-      vinculo: 'Plantilla',
+      vinculo: '',
       cargo: '',
       plazaOcupada: true,
       enMision: false,
       esCuadro: false,
-      certificadoMedico: false,
-      licenciaMaternidad: false,
       direccion: '', movil1: '', movil2: '', telefonoFijo: '',
     },
   });
@@ -386,19 +396,14 @@ export function WorkerModal({
         nombre: initialWorker.nombre,
         idTarjetaText: initialWorker.idTarjeta != null ? String(initialWorker.idTarjeta) : '',
         ci: initialWorker.ci,
-        plaza:
-          initialWorker.plaza ||
-          (initialWorker.vinculo === 'Pluriempleo' ? 'Pluriempleo' : 'Plantilla'),
         categoria: initialWorker.categoria,
         grupo: initialWorker.grupo,
         estamento: initialWorker.estamento === 'Cuadros' ? '' : initialWorker.estamento,
-        vinculo: initialWorker.vinculo,
+        vinculo: normalizeVinculo(initialWorker.vinculo),
         cargo: initialWorker.cargo,
         plazaOcupada: initialWorker.plazaOcupada,
         enMision: initialWorker.enMision,
         esCuadro: initialWorker.esCuadro,
-        certificadoMedico: initialWorker.certificadoMedico,
-        licenciaMaternidad: initialWorker.licenciaMaternidad,
         direccion: initialWorker.direccion ?? '',
         movil1: initialWorker.movil1 ?? '',
         movil2: initialWorker.movil2 ?? '',
@@ -425,17 +430,14 @@ export function WorkerModal({
         nombre: '',
         idTarjetaText: '',
         ci: '',
-        plaza: 'Plantilla',
         categoria: '',
         grupo: '',
         estamento: '',
-        vinculo: 'Plantilla',
+        vinculo: '',
         cargo: '',
         plazaOcupada: true,
         enMision: false,
         esCuadro: false,
-        certificadoMedico: false,
-        licenciaMaternidad: false,
         direccion: '', movil1: '', movil2: '', telefonoFijo: '',
       });
       setMoneyInputs({});
@@ -488,6 +490,30 @@ export function WorkerModal({
     plazaOcupada && idTarjetaNum !== null
       ? existingWorkers.find((w) => w.idTarjeta === idTarjetaNum && w.id !== initialWorker?.id)
       : undefined;
+  const ciDupSameArea =
+    cleanWatchedCi && watchedEstamento.trim()
+      ? existingWorkers.find(
+          (w) =>
+            w.id !== initialWorker?.id &&
+            w.ci.trim() !== '' &&
+            normalizeCi11(w.ci) === cleanWatchedCi &&
+            w.estamento.trim().toLowerCase() === watchedEstamento.trim().toLowerCase()
+        )
+      : undefined;
+  const ciOtherArea =
+    cleanWatchedCi && !ciDupSameArea
+      ? existingWorkers.find(
+          (w) =>
+            w.id !== initialWorker?.id &&
+            w.ci.trim() !== '' &&
+            normalizeCi11(w.ci) === cleanWatchedCi &&
+            w.estamento.trim().toLowerCase() !== watchedEstamento.trim().toLowerCase()
+        )
+      : undefined;
+  const sexoDerivado = plazaOcupada ? sexFromCi(watchedCi.trim()) : null;
+  const sexoDisplay = sexoDerivado
+    ? `${sexoDerivado === 'Femenino' ? 'F' : 'M'} · ${sexoDerivado}`
+    : '—';
   useEffect(() => {
     if (!open || !selectedGrupo) return;
     const scale = scales.find((s) => s.grupo === selectedGrupo);
@@ -513,10 +539,11 @@ export function WorkerModal({
     const seen = new Set<string>();
     const list: string[] = [];
     const defaults = [
-      'Plantilla',
       'Pluriempleo',
       'Contrato Determinado',
       'Misión',
+      'Cert. médico',
+      'Lic. maternidad',
       'Prestación Económica',
       'Prestación Social',
       'Subsidio',
@@ -524,7 +551,7 @@ export function WorkerModal({
       'Licencia sin Sueldo',
     ];
     for (const c of catalogs.filter((x) => x.catalogKey === 'vinculos' && x.active)) {
-      const lbl = c.label.trim();
+      const lbl = normalizeVinculo(c.label);
       if (lbl && !seen.has(lbl.toLowerCase())) {
         seen.add(lbl.toLowerCase());
         list.push(lbl);
@@ -549,17 +576,14 @@ export function WorkerModal({
       idTarjeta: null,
       nombre: '',
       ci: cleanWatchedCi,
-      plaza: 'Plantilla',
       categoria: watchedCategoria,
       grupo: selectedGrupo,
       estamento: watchedEstamento,
-      vinculo: watchedVinculo,
+      vinculo: normalizeVinculo(watchedVinculo),
       cargo: '',
       plazaOcupada,
       enMision: false,
       esCuadro: false,
-      certificadoMedico: false,
-      licenciaMaternidad: false,
       excelTotalCents: null,
       fields: {},
       calculatedTotalCents: 0,
@@ -630,23 +654,24 @@ export function WorkerModal({
   const onSubmit = async (vals: WorkerFormValues) => {
     setFormError(null);
     const cleanCi = vals.plazaOcupada && vals.ci.trim() ? normalizeCi11(vals.ci) : '';
-    const cleanPlaza = vals.plaza.trim();
     const parsedCardId =
       vals.plazaOcupada && vals.idTarjetaText.trim()
         ? Number.parseInt(vals.idTarjetaText.trim(), 10)
         : null;
 
     if (cleanCi) {
+      // El mismo carné en otra área es pluriempleo y se permite; en la misma
+      // área sería la misma persona registrada dos veces.
       const dup = existingWorkers.find(
         (w) =>
-          w.ci === cleanCi &&
-          (w.plaza || 'Plantilla').trim().toLowerCase() === cleanPlaza.toLowerCase() &&
+          w.ci.trim() !== '' &&
+          normalizeCi11(w.ci) === cleanCi &&
           w.estamento.trim().toLowerCase() === vals.estamento.trim().toLowerCase() &&
           w.id !== initialWorker?.id
       );
       if (dup) {
         setFormError(
-          `Ya existe el CI ${cleanCi} en la plaza "${cleanPlaza}" del área "${vals.estamento}" (${dup.nombre}). Para pluriempleo elija otra área.`
+          `Ya existe una persona con el carné ${cleanCi} en el área «${vals.estamento}» (${dup.nombre}). Si trabaja también en otra área (pluriempleo), regístrela en esa otra área.`
         );
         return;
       }
@@ -712,6 +737,14 @@ export function WorkerModal({
       }
     }
 
+    // Sexo se deriva del carné (F/M) y no se edita a mano; las columnas
+    // eliminadas no vuelven a guardarse aunque el registro viejo las traiga.
+    const sexo = cleanCi ? sexFromCi(cleanCi) : null;
+    nextFields.sexo = sexo ? (sexo === 'Femenino' ? 'F' : 'M') : null;
+    delete nextFields.plaza;
+    delete nextFields.certificado_medico;
+    delete nextFields.licencia_maternidad;
+
     if (Object.keys(nextMoneyErrors).length > 0 || Object.keys(nextDynErrors).length > 0) {
       setMoneyErrors(nextMoneyErrors);
       setDynamicErrors(nextDynErrors);
@@ -728,17 +761,14 @@ export function WorkerModal({
         idTarjeta: parsedCardId,
         nombre: vals.plazaOcupada ? vals.nombre.trim() : vals.nombre.trim() || 'Vacante',
         ci: cleanCi,
-        plaza: cleanPlaza,
         categoria: vals.categoria,
         grupo: vals.grupo,
         estamento: vals.estamento,
-        vinculo: vals.vinculo,
+        vinculo: normalizeVinculo(vals.vinculo),
         cargo: vals.cargo,
         plazaOcupada: vals.plazaOcupada,
         enMision: vals.plazaOcupada && (vals.enMision || vals.vinculo === 'Misión'),
         esCuadro: vals.plazaOcupada && vals.esCuadro,
-        certificadoMedico: vals.plazaOcupada && vals.certificadoMedico,
-        licenciaMaternidad: vals.plazaOcupada && vals.licenciaMaternidad,
         photoData: vals.plazaOcupada || vals.vinculo === 'Pluriempleo' ? photoData : null,
         direccion: vals.plazaOcupada ? vals.direccion : '',
         movil1: vals.plazaOcupada ? vals.movil1 : '',
@@ -760,19 +790,72 @@ export function WorkerModal({
   return (
     <>
       <Dialog open={open} onOpenChange={(_, d) => !d.open && onClose()}>
-        <DialogSurface style={{ maxWidth: '920px', width: '94vw' }}>
+        <DialogSurface style={{ maxWidth: '980px', width: '94vw' }}>
         <form onSubmit={handleSubmit(onSubmit)}>
           <DialogBody>
-            <DialogTitle>{initialWorker ? 'Editar plaza / trabajador' : 'Nueva plaza / trabajador'}</DialogTitle>
-            <DialogContent style={{ overflowX: 'hidden', maxHeight: '76vh' }}>
+            <DialogTitle>{initialWorker ? 'Editar trabajador' : 'Nuevo trabajador'}</DialogTitle>
+            <DialogContent style={{ overflowX: 'hidden', maxHeight: '80vh' }}>
               {formError && (
                 <MessageBar intent="error" style={{ marginBottom: '10px' }}>
                   <MessageBarBody>{formError}</MessageBarBody>
                 </MessageBar>
               )}
 
-              <Text size={300} weight="semibold" className={styles.sectionTitle}>1 · Persona y plaza</Text>
-              <div className={styles.switchesBar}>
+              <Text size={300} weight="semibold" className={styles.sectionTitle}>1 · Persona</Text>
+              <div className={styles.topBar}>
+                {photoData ? (
+                  <img
+                    src={photoData}
+                    alt="Foto del trabajador"
+                    style={{
+                      width: '40px',
+                      height: '40px',
+                      borderRadius: '50%',
+                      objectFit: 'cover',
+                      border: `2px solid ${tokens.colorBrandStroke1}`,
+                    }}
+                  />
+                ) : (
+                  <span
+                    aria-hidden="true"
+                    style={{
+                      width: '40px',
+                      height: '40px',
+                      borderRadius: '50%',
+                      backgroundColor: tokens.colorNeutralBackground3,
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      fontSize: '10px',
+                      color: tokens.colorNeutralForeground3,
+                      border: `1px solid ${tokens.colorNeutralStroke2}`,
+                    }}
+                  >
+                    Sin foto
+                  </span>
+                )}
+                <span style={{ display: 'inline-flex', gap: '2px', alignItems: 'center' }}>
+                  <Button
+                    type="button"
+                    size="small"
+                    appearance="secondary"
+                    disabled={!plazaOcupada}
+                    onClick={() => setPhotoCropOpen(true)}
+                  >
+                    {photoData ? 'Cambiar foto' : 'Agregar foto'}
+                  </Button>
+                  {photoData && (
+                    <Button
+                      type="button"
+                      size="small"
+                      appearance="subtle"
+                      disabled={!plazaOcupada}
+                      onClick={() => setPhotoData(null)}
+                    >
+                      Quitar
+                    </Button>
+                  )}
+                </span>
                 <Controller
                   name="plazaOcupada"
                   control={control}
@@ -786,8 +869,6 @@ export function WorkerModal({
                           setValue('idTarjetaText', '');
                           setValue('enMision', false);
                           setValue('esCuadro', false);
-                          setValue('certificadoMedico', false);
-                          setValue('licenciaMaternidad', false);
                           setPhotoData(null);
                           if (!watch('nombre').trim()) setValue('nombre', 'Vacante');
                         } else if (watch('nombre') === 'Vacante') {
@@ -798,9 +879,6 @@ export function WorkerModal({
                     />
                   )}
                 />
-                <Badge appearance="tint" color={plazaOcupada ? 'success' : 'warning'}>
-                  {plazaOcupada ? 'Cubierta' : 'Vacante'}
-                </Badge>
                 <Controller
                   name="esCuadro"
                   control={control}
@@ -809,64 +887,10 @@ export function WorkerModal({
                       checked={field.value}
                       onChange={(_, d) => field.onChange(d.checked)}
                       disabled={!plazaOcupada}
-                      label="Dirigente"
+                      label="Dirigente / cuadro"
                     />
                   )}
                 />
-              </div>
-
-              <div className={styles.photoRow}>
-                <span className={styles.hLabel}>Foto</span>
-                {photoData ? (
-                  <img
-                    src={photoData}
-                    alt="Foto del trabajador"
-                    style={{
-                      width: '44px',
-                      height: '44px',
-                      borderRadius: '50%',
-                      objectFit: 'cover',
-                      border: `2px solid ${tokens.colorBrandStroke1}`,
-                    }}
-                  />
-                ) : (
-                  <span
-                    style={{
-                      width: '44px',
-                      height: '44px',
-                      borderRadius: '50%',
-                      backgroundColor: tokens.colorNeutralBackground3,
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      fontSize: '11px',
-                      color: tokens.colorNeutralForeground3,
-                      border: `1px solid ${tokens.colorNeutralStroke2}`,
-                    }}
-                  >
-                    Sin foto
-                  </span>
-                )}
-                <Button
-                  type="button"
-                  size="small"
-                  appearance="secondary"
-                  disabled={!plazaOcupada}
-                  onClick={() => setPhotoCropOpen(true)}
-                >
-                  {photoData ? 'Cambiar / recortar foto' : 'Agregar foto'}
-                </Button>
-                {photoData && (
-                  <Button
-                    type="button"
-                    size="small"
-                    appearance="subtle"
-                    disabled={!plazaOcupada}
-                    onClick={() => setPhotoData(null)}
-                  >
-                    Quitar
-                  </Button>
-                )}
               </div>
 
               <div className={styles.twoColCompact}>
@@ -875,8 +899,9 @@ export function WorkerModal({
                   control={control}
                   render={({ field }) => (
                     <div className={styles.hRow}>
-                      <span className={styles.hLabel}>{plazaOcupada ? 'Nombre *' : 'Etiqueta plaza'}</span>
+                      <label className={styles.hLabel} htmlFor="wm-nombre">{plazaOcupada ? 'Nombre *' : 'Etiqueta de la vacante'}</label>
                       <Input
+                        id="wm-nombre"
                         size="small"
                         {...field}
                         placeholder={plazaOcupada ? 'Nombre y apellidos' : 'Vacante'}
@@ -891,14 +916,16 @@ export function WorkerModal({
                   control={control}
                   render={({ field }) => (
                     <div className={styles.hRow}>
-                      <span className={styles.hLabel}>N.º de tarjeta</span>
+                      <label className={styles.hLabel} htmlFor="wm-tarjeta">N.º de tarjeta</label>
                       <Input
+                        id="wm-tarjeta"
                         size="small"
                         className="mono-num"
+                        inputMode="numeric"
                         disabled={!plazaOcupada}
                         {...field}
-                        placeholder={plazaOcupada ? 'Vacío = siguiente número' : 'No aplica en vacante'}
-                        style={{ maxWidth: '170px' }}
+                        placeholder={plazaOcupada ? 'Vacío = siguiente' : 'No aplica'}
+                        style={{ maxWidth: '150px' }}
                       />
                       {errors.idTarjetaText && (
                         <span className={styles.fieldErr}>{errors.idTarjetaText.message}</span>
@@ -922,29 +949,55 @@ export function WorkerModal({
                   control={control}
                   render={({ field }) => (
                     <div className={styles.hRow}>
-                      <span className={styles.hLabel}>Carné (11 dígitos)</span>
+                      <label className={styles.hLabel} htmlFor="wm-ci">Carné (11 dígitos)</label>
                       <Input
+                        id="wm-ci"
                         size="small"
                         maxLength={11}
                         className="mono-num"
+                        inputMode="numeric"
                         disabled={!plazaOcupada}
                         {...field}
                         placeholder={plazaOcupada ? 'Puede quedar vacío' : 'Vacante sin carné'}
-                        style={{ maxWidth: '180px' }}
+                        style={{ maxWidth: '175px' }}
                       />
                       {errors.ci && <span className={styles.fieldErr}>{errors.ci.message}</span>}
+                      {!errors.ci && ciDupSameArea && (
+                        <span className={styles.fieldErr} role="alert">
+                          Ese carné ya está en esta área ({ciDupSameArea.nombre}). En otra área sí se permite (pluriempleo).
+                        </span>
+                      )}
+                      {!errors.ci && !ciDupSameArea && ciOtherArea && (
+                        <span style={{ gridColumn: '2 / 3', fontSize: '11px', color: tokens.colorNeutralForeground3 }}>
+                          Ese carné ya está en el área «{ciOtherArea.estamento}»: quedará como pluriempleo.
+                        </span>
+                      )}
                     </div>
                   )}
                 />
+
+                <div className={styles.hRow}>
+                  <label className={styles.hLabel} htmlFor="wm-sexo">Sexo</label>
+                  <Input
+                    id="wm-sexo"
+                    size="small"
+                    readOnly
+                    value={sexoDisplay}
+                    title="Se calcula desde el carné de identidad"
+                    aria-label="Sexo, calculado desde el carné"
+                    style={{ maxWidth: '150px' }}
+                  />
+                </div>
 
                 <Controller
                   name="cargo"
                   control={control}
                   render={({ field }) => (
                     <div className={styles.hRow}>
-                      <span className={styles.hLabel}>Cargo actual *</span>
+                      <label className={styles.hLabel} htmlFor="wm-cargo">Cargo actual *</label>
                       <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
                         <Combobox
+                          id="wm-cargo"
                           size="small"
                           freeform
                           value={field.value}
@@ -982,8 +1035,9 @@ export function WorkerModal({
                   control={control}
                   render={({ field }) => (
                     <div className={styles.hRow}>
-                      <span className={styles.hLabel}>Área *</span>
+                      <label className={styles.hLabel} htmlFor="wm-area">Área *</label>
                       <Combobox
+                        id="wm-area"
                         size="small"
                         value={field.value}
                         onOptionSelect={(_, d) => d.optionValue && field.onChange(d.optionValue)}
@@ -1007,25 +1061,23 @@ export function WorkerModal({
                   control={control}
                   render={({ field }) => (
                     <div className={styles.hRow}>
-                      <span className={styles.hLabel}>Situación laboral *</span>
+                      <label className={styles.hLabel} htmlFor="wm-vinculo">Situación laboral</label>
                       <Combobox
+                        id="wm-vinculo"
                         size="small"
-                        value={field.value}
+                        value={field.value || 'Sin situación'}
+                        placeholder="Sin situación"
+                        style={{ maxWidth: '240px' }}
                         onOptionSelect={(_, d) => {
-                          if (d.optionValue) {
-                            field.onChange(d.optionValue);
-                            setValue('enMision', d.optionValue === 'Misión');
-                            if (d.optionValue === 'Pluriempleo' && watch('plaza') === 'Plantilla') {
-                              setValue('plaza', 'Pluriempleo');
-                            } else if (
-                              d.optionValue === 'Plantilla' &&
-                              watch('plaza') === 'Pluriempleo'
-                            ) {
-                              setValue('plaza', 'Plantilla');
-                            }
-                          }
+                          if (d.optionValue === undefined) return;
+                          const next = d.optionValue === '__sin_situacion__' ? '' : d.optionValue;
+                          field.onChange(next);
+                          setValue('enMision', next === 'Misión');
                         }}
                       >
+                        <Option value="__sin_situacion__" text="Sin situación">
+                          Sin situación
+                        </Option>
                         {vinculoOpts.map((v) => (
                           <Option key={v} value={v}>
                             {v}
@@ -1041,13 +1093,14 @@ export function WorkerModal({
                   control={control}
                   render={({ field }) => (
                     <div className={styles.hRow}>
-                      <span className={styles.hLabel}>Categoría *</span>
+                      <label className={styles.hLabel} htmlFor="wm-categoria">Categoría *</label>
                       <Combobox
+                        id="wm-categoria"
                         size="small"
                         value={field.value}
                         onOptionSelect={(_, d) => d.optionValue && field.onChange(d.optionValue)}
-                        placeholder="Seleccione la categoría"
-                        style={{ maxWidth: '240px' }}
+                        placeholder="Seleccione"
+                        style={{ maxWidth: '210px' }}
                       >
                         {categoriaOpts.map((c) => (
                           <Option key={c.id} value={c.code} text={c.altName?.trim() || c.label}>
@@ -1067,8 +1120,9 @@ export function WorkerModal({
                   control={control}
                   render={({ field }) => (
                     <div className={styles.hRow}>
-                      <span className={styles.hLabel}>Escala salarial *</span>
+                      <label className={styles.hLabel} htmlFor="wm-grupo">Escala salarial *</label>
                       <Combobox
+                        id="wm-grupo"
                         size="small"
                         value={field.value}
                         onOptionSelect={(_, d) => {
@@ -1083,7 +1137,7 @@ export function WorkerModal({
                           }
                         }}
                         placeholder="Seleccione"
-                        style={{ maxWidth: '210px' }}
+                        style={{ maxWidth: '200px' }}
                       >
                         {scales.map((s) => (
                           <Option key={s.grupo} value={s.grupo} text={s.grupo}>
@@ -1096,29 +1150,6 @@ export function WorkerModal({
                   )}
                 />
 
-                <Controller
-                  name="plaza"
-                  control={control}
-                  render={({ field }) => (
-                    <div className={styles.hRow}>
-                      <span className={styles.hLabel}>Plaza *</span>
-                      <Combobox
-                        size="small"
-                        freeform
-                        disabled={!plazaOcupada}
-                        value={field.value}
-                        onOptionSelect={(_, d) => d.optionValue && field.onChange(d.optionValue)}
-                        onInput={(e) => field.onChange((e.target as HTMLInputElement).value)}
-                        placeholder="Ej.: Plantilla o Pluriempleo"
-                        style={{ maxWidth: '240px' }}
-                      >
-                        <Option value="Plantilla">Plantilla</Option>
-                        <Option value="Pluriempleo">Pluriempleo</Option>
-                      </Combobox>
-                      {errors.plaza && <span className={styles.fieldErr}>{errors.plaza.message}</span>}
-                    </div>
-                  )}
-                />
               </div>
 
               <Text size={200} weight="semibold" className={styles.sectionTitle}>
@@ -1137,8 +1168,8 @@ export function WorkerModal({
                     control={control}
                     render={({ field }) => (
                       <div className={styles.hRow}>
-                        <span className={styles.hLabel}>{label}</span>
-                        <Input size="small" {...field} disabled={!plazaOcupada} placeholder={ph} style={name === 'direccion' ? undefined : { maxWidth: '220px' }} />
+                        <label className={styles.hLabel} htmlFor={`wm-${name}`}>{label}</label>
+                        <Input id={`wm-${name}`} size="small" {...field} disabled={!plazaOcupada} placeholder={ph} style={name === 'direccion' ? undefined : { maxWidth: '200px' }} />
                       </div>
                     )}
                   />
@@ -1156,12 +1187,14 @@ export function WorkerModal({
                   <div className={styles.gridMoney}>
                     {group.columns.map((col) => (
                       <div key={col.key} className={styles.moneyField}>
-                        <span className={styles.moneyLabel} title={col.label}>
+                        <label className={styles.moneyLabel} htmlFor={`wm-money-${col.key}`} title={col.label}>
                           {col.label}
                           {!col.visible ? ' (oculto)' : ''}
-                        </span>
+                        </label>
                         <Input
+                          id={`wm-money-${col.key}`}
                           size="small"
+                          inputMode="decimal"
                           value={moneyInputs[col.key] ?? ''}
                           onChange={(_, d) => {
                             setMoneyInputs((prev) => ({ ...prev, [col.key]: d.value }));
@@ -1181,7 +1214,7 @@ export function WorkerModal({
                           }
                         />
                         {moneyErrors[col.key] && (
-                          <span style={{ fontSize: '11px', color: tokens.colorPaletteRedForeground1 }}>
+                          <span style={{ gridColumn: '2 / 3', fontSize: '11px', color: tokens.colorPaletteRedForeground1 }}>
                             {moneyErrors[col.key]}
                           </span>
                         )}
@@ -1197,7 +1230,7 @@ export function WorkerModal({
               <div className={styles.historyCard}>
                 {!cleanWatchedCi ? (
                   <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
-                    Ingrese un carné de identidad válido de 11 dígitos en una plaza cubierta para consultar o registrar períodos laborales y calcular automáticamente los años y meses acumulados.
+                    Ingrese un carné de identidad válido de 11 dígitos para consultar o registrar períodos laborales y calcular los años y meses acumulados.
                   </Text>
                 ) : (
                   <>
@@ -1255,10 +1288,11 @@ export function WorkerModal({
 
                     <div className={styles.historyFormGrid}>
                       <div>
-                        <Text size={100} style={{ display: 'block', marginBottom: '4px' }}>
+                        <label htmlFor="wm-hist-inicio" style={{ display: 'block', marginBottom: '3px', fontSize: '12px' }}>
                           Fecha de inicio *
-                        </Text>
+                        </label>
                         <Input
+                          id="wm-hist-inicio"
                           size="small"
                           type="date"
                           value={histInicio}
@@ -1267,10 +1301,11 @@ export function WorkerModal({
                         />
                       </div>
                       <div>
-                        <Text size={100} style={{ display: 'block', marginBottom: '4px' }}>
+                        <label htmlFor="wm-hist-fin" style={{ display: 'block', marginBottom: '3px', fontSize: '12px' }}>
                           Fecha de fin (vacío si continúa)
-                        </Text>
+                        </label>
                         <Input
+                          id="wm-hist-fin"
                           size="small"
                           type="date"
                           value={histFin}
@@ -1279,10 +1314,11 @@ export function WorkerModal({
                         />
                       </div>
                       <div>
-                        <Text size={100} style={{ display: 'block', marginBottom: '4px' }}>
+                        <label htmlFor="wm-hist-cargo" style={{ display: 'block', marginBottom: '3px', fontSize: '12px' }}>
                           Cargo (opcional)
-                        </Text>
+                        </label>
                         <Input
+                          id="wm-hist-cargo"
                           size="small"
                           value={histCargo}
                           onChange={(_, d) => setHistCargo(d.value)}
@@ -1322,7 +1358,7 @@ export function WorkerModal({
                     </div>
 
                     {(workHistorySummary?.periods.length ?? 0) > 0 && (
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
                         {workHistorySummary!.periods.map((p) => (
                           <div key={p.id} className={styles.historyPeriodRow}>
                             <div style={{ minWidth: 0, flex: 1 }}>
@@ -1395,9 +1431,9 @@ export function WorkerModal({
                     {extraColumns.map((col) => {
                       if (col.fieldType === 'boolean') {
                         return (
-                          <div key={col.key} className={styles.hRow}>
-                            <span className={styles.hLabel}>{col.label}</span>
+                          <div key={col.key}>
                             <Switch
+                              label={col.label}
                               checked={Boolean(dynamicInputs[col.key])}
                               onChange={(_, d) =>
                                 setDynamicInputs((prev) => ({ ...prev, [col.key]: d.checked }))
@@ -1409,11 +1445,12 @@ export function WorkerModal({
                       if (col.fieldType === 'long_text') {
                         return (
                           <div key={col.key} className={styles.hRow} style={{ gridColumn: '1 / -1' }}>
-                            <span className={styles.hLabel}>
+                            <label className={styles.hLabel} htmlFor={`wm-extra-${col.key}`}>
                               {col.label}
                               {col.required ? ' *' : ''}
-                            </span>
+                            </label>
                             <Textarea
+                              id={`wm-extra-${col.key}`}
                               size="small"
                               value={String(dynamicInputs[col.key] ?? '')}
                               onChange={(_, d) => {
@@ -1438,13 +1475,15 @@ export function WorkerModal({
                         );
                         return (
                           <div key={col.key} className={styles.hRow}>
-                            <span className={styles.hLabel}>
+                            <label className={styles.hLabel} htmlFor={`wm-extra-${col.key}`}>
                               {col.label}
                               {col.required ? ' *' : ''}
-                            </span>
+                            </label>
                             <Combobox
+                              id={`wm-extra-${col.key}`}
                               size="small"
                               freeform
+                              style={{ maxWidth: '240px' }}
                               value={String(dynamicInputs[col.key] ?? '')}
                               onOptionSelect={(_, d) =>
                                 d.optionValue &&
@@ -1475,8 +1514,8 @@ export function WorkerModal({
                       if (col.fieldType === 'calculated') {
                         return (
                           <div key={col.key} className={styles.hRow}>
-                            <span className={styles.hLabel}>{col.label}</span>
-                            <Input size="small" readOnly value={String(dynamicInputs[col.key] ?? '')} />
+                            <label className={styles.hLabel} htmlFor={`wm-extra-${col.key}`}>{col.label}</label>
+                            <Input id={`wm-extra-${col.key}`} size="small" readOnly value={String(dynamicInputs[col.key] ?? '')} style={{ maxWidth: '200px' }} />
                           </div>
                         );
                       }
@@ -1486,7 +1525,7 @@ export function WorkerModal({
                         );
                         return (
                           <div key={col.key} className={styles.hRow}>
-                            <span className={styles.hLabel}>{col.label}</span>
+                            <label className={styles.hLabel} htmlFor={`wm-extra-${col.key}`}>{col.label}</label>
                             <Tooltip
                               content={
                                 workHistorySummary?.tooltip ??
@@ -1495,9 +1534,11 @@ export function WorkerModal({
                               relationship="description"
                             >
                               <Input
+                                id={`wm-extra-${col.key}`}
                                 size="small"
                                 readOnly={hasHistory}
                                 className="mono-num"
+                                style={{ maxWidth: '150px' }}
                                 placeholder="0.00"
                                 value={
                                   hasHistory
@@ -1515,14 +1556,26 @@ export function WorkerModal({
                       }
                       return (
                         <div key={col.key} className={styles.hRow}>
-                          <span className={styles.hLabel}>
+                          <label className={styles.hLabel} htmlFor={`wm-extra-${col.key}`}>
                             {col.label}
                             {col.required ? ' *' : ''}
-                          </span>
+                          </label>
                           <Input
+                            id={`wm-extra-${col.key}`}
                             size="small"
                             type={col.fieldType === 'date' ? 'date' : 'text'}
-                            inputMode={col.fieldType === 'integer' ? 'numeric' : undefined}
+                            inputMode={
+                              col.fieldType === 'integer'
+                                ? 'numeric'
+                                : col.fieldType === 'decimal_percent'
+                                  ? 'decimal'
+                                  : undefined
+                            }
+                            style={
+                              col.fieldType === 'text'
+                                ? undefined
+                                : { maxWidth: col.fieldType === 'date' ? '180px' : '160px' }
+                            }
                             maxLength={col.fieldType === 'ci11' ? 11 : undefined}
                             className={
                               col.fieldType === 'integer' ||
