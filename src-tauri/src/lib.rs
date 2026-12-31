@@ -816,7 +816,6 @@ async fn cmd_create_backup_to(
 /// Windows sin soporte el cristal simplemente no aparecía. Devuelve el
 /// material efectivo aplicado o un error llano para la interfaz.
 #[tauri::command]
-#[allow(clippy::all)]
 fn cmd_set_window_material(
     window: tauri::WebviewWindow,
     material: String,
@@ -1240,17 +1239,33 @@ async fn cmd_save_worker_card_png(
 
 // El generador PDF con codificación WinAnsi vive en `gestiarh_core::pdf::build_report_pdf`.
 
-#[tauri::command]
-async fn cmd_generate_report_pdf(
-    state: State<'_, AppState>,
+/// Petición de informe PDF: agrupa los datos del informe en un solo
+/// parámetro del comando (el token de sesión viaja aparte).
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ReportPdfRequest {
     output_path: String,
     institution: String,
     title: String,
     subtitle: String,
     lines: Vec<String>,
     orientation: Option<String>,
+}
+
+#[tauri::command]
+async fn cmd_generate_report_pdf(
+    state: State<'_, AppState>,
+    request: ReportPdfRequest,
     token: Option<String>,
 ) -> Result<(), ErrorPayload> {
+    let ReportPdfRequest {
+        output_path,
+        institution,
+        title,
+        subtitle,
+        lines,
+        orientation,
+    } = request;
     let conn_arc = Arc::clone(&state.conn);
     tauri::async_runtime::spawn_blocking(move || {
         let conn = lock_conn_arc(&conn_arc)?;

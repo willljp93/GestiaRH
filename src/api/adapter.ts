@@ -2182,7 +2182,7 @@ export const dataAdapter = {
     if (IS_TAURI_RUNTIME) {
       const outputPath = await saveDialog({ defaultPath: defaultFilename, filters: [{ name: 'Informe PDF (.pdf)', extensions: ['pdf'] }] });
       if (!outputPath) return { cancelled: true };
-      await tauriInvoke<void>('cmd_generate_report_pdf', { outputPath, institution, title, subtitle, lines, orientation });
+      await tauriInvoke<void>('cmd_generate_report_pdf', { request: { outputPath, institution, title, subtitle, lines, orientation } });
       return { cancelled: false };
     }
     const landscape = orientation === 'horizontal';
