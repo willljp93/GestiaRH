@@ -2368,7 +2368,14 @@ fn export_experimental_area_hidden_col_and_formulas_roundtrip() {
     let out_xlsx = tmp_dir.join("experimental_formulas.xlsx");
     let month_id = m.month_id;
     let scope = ExportScope::SingleMonth { month_id };
-    let count = export_workbook_from_db(&conn, &admin, &out_xlsx, scope, &std::collections::BTreeMap::new()).unwrap();
+    let count = export_workbook_from_db(
+        &conn,
+        &admin,
+        &out_xlsx,
+        scope,
+        &std::collections::BTreeMap::new(),
+    )
+    .unwrap();
     assert_eq!(count, 1);
 
     let analysis = analyze_xlsx_with_db(&conn, &out_xlsx, None, None).unwrap();

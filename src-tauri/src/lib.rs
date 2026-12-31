@@ -26,13 +26,12 @@ use gestiarh_core::models::{
     AdminUserSaveInput, AdminUserSaveResult, ApprovedPosition, ApprovedPositionsOverview,
     AuditBatchResult, AuditItem, AuditStatus, AuthAuditEntry, BackupInfo, BootstrapResult,
     CatalogItem, CatalogUsage, ColumnTextFormat, ComparisonReport, DashboardFilter,
-    DashboardSummaryResponse,
-    DashboardWidget, ExcelSheetAnalysis, ExportScope, ImportExecutionOptions, ImportSheetMapping,
-    ImportSummary, LoginUserProfile, MonthRecord, PasswordResetResult, ReportTemplate,
-    RestoreBackupResult, Role, SalaryScale, SchemaColumn, SessionInfo, SheetPreview,
-    SystemUiSettings, UserAccount, UserNotification, VacationPlan, VacationRecord,
-    WindowStateConfig, WorkHistoryPeriod, WorkHistorySummary, WorkerExtraProfile, WorkerPageResult,
-    WorkerQuery, WorkerRecord,
+    DashboardSummaryResponse, DashboardWidget, ExcelSheetAnalysis, ExportScope,
+    ImportExecutionOptions, ImportSheetMapping, ImportSummary, LoginUserProfile, MonthRecord,
+    PasswordResetResult, ReportTemplate, RestoreBackupResult, Role, SalaryScale, SchemaColumn,
+    SessionInfo, SheetPreview, SystemUiSettings, UserAccount, UserNotification, VacationPlan,
+    VacationRecord, WindowStateConfig, WorkHistoryPeriod, WorkHistorySummary, WorkerExtraProfile,
+    WorkerPageResult, WorkerQuery, WorkerRecord,
 };
 use gestiarh_core::pdf::{build_report_pdf, PdfOrientation};
 use gestiarh_core::service::{
@@ -1186,7 +1185,8 @@ async fn cmd_export_excel(
             &path,
             scope,
             &column_formats.unwrap_or_default(),
-        ).map_err(map_err)
+        )
+        .map_err(map_err)
     })
     .await
     .map_err(join_err)?
