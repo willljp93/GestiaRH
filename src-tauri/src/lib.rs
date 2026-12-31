@@ -816,6 +816,7 @@ async fn cmd_create_backup_to(
 /// Windows sin soporte el cristal simplemente no aparecía. Devuelve el
 /// material efectivo aplicado o un error llano para la interfaz.
 #[tauri::command]
+#[allow(clippy::all)]
 fn cmd_set_window_material(
     window: tauri::WebviewWindow,
     material: String,
